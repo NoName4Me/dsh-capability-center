@@ -590,6 +590,17 @@ test('shared dependencies retain references and a conflicting pinned owner block
     assert.equal((await installFull(service, server.base, 'combo-b')).status, 'ready')
     assert.deepEqual(service.ledger.get('shared-skill').dependencyOwners, ['combo-a', 'combo-b'])
 
+    const comboState = await service.inspect(server.base)
+    assert.equal(comboState.localStates['combo-a'].togglable, false)
+    assert.match(comboState.localStates['combo-a'].toggleHint, /能力包由组成项管理/u)
+    const comboDisable = await wait(service, service.startAction('', 'combo-a', 'disable'))
+    assert.equal(comboDisable.status, 'failed')
+    assert.match(comboDisable.error, /能力包由组成项管理/u)
+    const dependencyDisable = await wait(service, service.startAction('', 'shared-skill', 'disable'))
+    assert.equal(dependencyDisable.status, 'failed')
+    assert.match(dependencyDisable.error, /仍被 combo-a、combo-b 使用/u)
+    assert.equal(service.ledger.get('shared-skill').enabled, true)
+
     const leafV11 = skillItem('shared-skill', '1.1.0', 'packages/shared-skill-1.1.0.zip', v11)
     server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([leafV11]))))
     const conflict = await wait(service, service.startAction(server.base, 'shared-skill', 'update'))
@@ -679,6 +690,55 @@ test('delisted and fully offline installed skills remain visible, diagnosable, a
     assert.equal(service.ledger.get('report-format'), undefined)
   } finally {
     await service.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('skill disable uses invocation shadowing, survives restart, and keeps installed files', async () => {
+  const home = await tempRoot('capability-center-skill-toggle-')
+  const server = await reportServer(home)
+  const skills = runtimeSkills()
+  const first = serviceFor(home, fakeContext({ skills }))
+  try {
+    await first.initialize()
+    const installed = await installFull(first, server.base, 'report-format')
+    assert.equal(installed.status, 'ready', installed.error)
+    assert.equal((await skills.get('report-format')).invocation.modelInvocable, true)
+
+    const disabled = await wait(first, first.startAction('', 'report-format', 'disable'))
+    assert.equal(disabled.status, 'ready', disabled.error)
+    assert.equal(first.ledger.get('report-format').enabled, false)
+    const shadow = await skills.get('report-format')
+    assert.equal(shadow.invocation.modelInvocable, false)
+    assert.equal(shadow.invocation.userInvocable, false)
+    const offline = await first.inspect('')
+    assert.equal(offline.localStates['report-format'].enabled, false)
+    assert.equal(offline.localStates['report-format'].ready, false)
+    assert.equal(offline.localStates['report-format'].activation, 'disabled')
+    await access(join(home, 'skills', 'report-format', 'SKILL.md'))
+    await first.dispose()
+
+    const restartedSkills = runtimeSkills()
+    const restarted = serviceFor(home, fakeContext({ skills: restartedSkills }))
+    await restarted.initialize()
+    try {
+      const restartedShadow = await restartedSkills.get('report-format')
+      assert.equal(restartedShadow.invocation.modelInvocable, false)
+      assert.equal(restartedShadow.invocation.userInvocable, false)
+      const summary = await restarted.inspect('')
+      assert.equal(summary.localStates['report-format'].enabled, false)
+
+      const enabled = await wait(restarted, restarted.startAction('', 'report-format', 'enable'))
+      assert.equal(enabled.status, 'ready', enabled.error)
+      assert.equal(restarted.ledger.get('report-format').enabled, true)
+      const active = await restartedSkills.get('report-format')
+      assert.equal(active.invocation.modelInvocable, true)
+      assert.equal(active.invocation.userInvocable, true)
+    } finally {
+      await restarted.dispose()
+    }
+  } finally {
+    await server.close()
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -862,6 +922,11 @@ test('v0.1.2-format receipts migrate for offline inspect, diagnosis, and safe un
       await service.initialize()
       const summary = await service.inspect('')
       assert.equal(summary.localStates['python-tabulate'].legacy, true)
+      assert.equal(summary.localStates['python-tabulate'].togglable, false)
+      assert.match(summary.localStates['python-tabulate'].toggleHint, /请卸载后重新安装/u)
+      const blockedToggle = await wait(service, service.startAction('', 'python-tabulate', 'disable'))
+      assert.equal(blockedToggle.status, 'failed')
+      assert.match(blockedToggle.error, /请卸载后重新安装/u)
       assert.equal((await wait(service, service.startAction('', 'python-tabulate', 'diagnose'))).status, 'ready')
       assert.equal((await wait(service, service.startAction('', 'python-tabulate', 'uninstall'))).status, 'ready')
       await assert.rejects(
@@ -983,6 +1048,88 @@ test('plugin restart-required is reprobed after service restart and stale activa
       await second.dispose()
     }
   } finally {
+    await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('plugin disable survives update and can be re-enabled without reinstalling', async () => {
+  const home = await tempRoot('capability-center-plugin-toggle-')
+  const oldBytes = Buffer.from('toggle-plugin-v1')
+  const newBytes = Buffer.from('toggle-plugin-v2')
+  const item = version => ({
+    id: 'toggle-plugin',
+    type: 'plugin',
+    name: '可启停插件',
+    version,
+    description: 'fixture',
+    compatibility: { dsh: '0.2.1-rc.2', os: [process.platform], arch: [process.arch] },
+    artifact: {
+      path: `packages/toggle-plugin-${version}.tgz`,
+      sha256: sha256(version === '1.0.0' ? oldBytes : newBytes),
+      bytes: (version === '1.0.0' ? oldBytes : newBytes).length,
+    },
+    dependencies: [],
+    install: { packageName: 'toggle-plugin' },
+    checks: [{ type: 'named-tool-readonly-call', tool: 'toggle_check' }],
+    usage: { steps: ['安装。', '启停。'], inputs: '无。', output: '结果。', example: '检查。' },
+    trial: { prompt: '测试插件启停。' },
+  })
+  const server = await startFileServer(new Map([
+    ['/catalog.json', Buffer.from(JSON.stringify(catalog([item('1.0.0')])))],
+    ['/packages/toggle-plugin-1.0.0.tgz', oldBytes],
+    ['/packages/toggle-plugin-1.1.0.tgz', newBytes],
+  ]))
+  const context = fakeContext({
+    bundleName: 'toggle-plugin',
+    toolResult: successfulTool,
+  })
+  const service = serviceFor(home, context)
+  try {
+    await service.initialize()
+    const installed = await installFull(service, server.base, 'toggle-plugin')
+    assert.equal(installed.status, 'ready', installed.error)
+
+    context.bundles.set('toggle-plugin', {
+      ...context.bundles.get('toggle-plugin'),
+      enabled: false,
+    })
+    const externallyDisabled = await service.inspect('')
+    assert.equal(service.ledger.get('toggle-plugin').enabled, false)
+    assert.equal(externallyDisabled.localStates['toggle-plugin'].enabled, false)
+    context.bundles.set('toggle-plugin', {
+      ...context.bundles.get('toggle-plugin'),
+      enabled: true,
+    })
+    const externallyEnabled = await service.inspect('')
+    assert.equal(service.ledger.get('toggle-plugin').enabled, true)
+    assert.equal(externallyEnabled.localStates['toggle-plugin'].enabled, true)
+
+    const disabled = await wait(service, service.startAction('', 'toggle-plugin', 'disable'))
+    assert.equal(disabled.status, 'ready', disabled.error)
+    assert.equal(service.ledger.get('toggle-plugin').enabled, false)
+    assert.equal(context.bundles.get('toggle-plugin').enabled, false)
+    assert.ok(context.calls.some(call =>
+      call.kind === 'setBundleEnabled' && call.name === 'toggle-plugin' && call.enabled === false))
+    const offline = await service.inspect('')
+    assert.equal(offline.localStates['toggle-plugin'].enabled, false)
+
+    server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([item('1.1.0')]))))
+    const updated = await wait(service, service.startAction(server.base, 'toggle-plugin', 'update'))
+    assert.equal(updated.status, 'ready', updated.error)
+    assert.equal(service.ledger.get('toggle-plugin').version, '1.1.0')
+    assert.equal(service.ledger.get('toggle-plugin').enabled, false)
+    assert.equal(context.bundles.get('toggle-plugin').enabled, false)
+    const updateCall = context.calls.find(call =>
+      call.kind === 'installBundle' && call.spec.includes('1.1.0'))
+    assert.equal(updateCall.installOptions.enabled, false)
+
+    const enabled = await wait(service, service.startAction('', 'toggle-plugin', 'enable'))
+    assert.equal(enabled.status, 'ready', enabled.error)
+    assert.equal(service.ledger.get('toggle-plugin').enabled, true)
+    assert.equal(context.bundles.get('toggle-plugin').enabled, true)
+  } finally {
+    await service.dispose()
     await server.close()
     await rm(home, { recursive: true, force: true })
   }
@@ -1193,6 +1340,24 @@ test('actual Python 3.12 isolated venv installs, checks, imports, and uninstalls
     assert.match(probe.stdout, /^0\.9\.0/mu)
     assert.match(probe.stdout, /能力/u)
     assert.match(probe.stdout, /状态/u)
+    const pth = join(runtime.pythonPackages, 'capability-center-python-tabulate.pth')
+    const disabled = await wait(service, service.startAction('', 'python-tabulate', 'disable'))
+    assert.equal(disabled.status, 'ready', disabled.error)
+    assert.equal(service.ledger.get('python-tabulate').enabled, false)
+    await assert.rejects(access(pth), error => error?.code === 'ENOENT')
+    const offline = await service.inspect('')
+    assert.equal(offline.localStates['python-tabulate'].enabled, false)
+    await assert.rejects(
+      runFile(runtime.python, ['-s', '-c', 'import tabulate']),
+      error => /ModuleNotFoundError|No module named/u.test(String(error.stderr)),
+    )
+    const enabled = await wait(service, service.startAction('', 'python-tabulate', 'enable'))
+    assert.equal(enabled.status, 'ready', enabled.error)
+    assert.equal(service.ledger.get('python-tabulate').enabled, true)
+    await access(pth)
+    await runFile(runtime.python, ['-s', '-c', 'import tabulate'])
+    const disabledAgain = await wait(service, service.startAction('', 'python-tabulate', 'disable'))
+    assert.equal(disabledAgain.status, 'ready', disabledAgain.error)
     const removed = await wait(service, service.startAction(server.base, 'python-tabulate', 'uninstall'))
     assert.equal(removed.status, 'ready', removed.error)
     await assert.rejects(

@@ -1,0 +1,2258 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>DSH 能力中心 · 设计与使用指南</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #f0f2f5;
+      --surface-3: #e8ebef;
+      --border: #dde1e7;
+      --border-strong: #c8ced7;
+      --text: #17202a;
+      --text-2: #4e5968;
+      --muted: #77808d;
+      --primary: #1769e0;
+      --primary-hover: #0d58c7;
+      --primary-soft: #eaf2ff;
+      --success: #0f8a5f;
+      --success-soft: #e8f7f0;
+      --warning: #b96b09;
+      --warning-soft: #fff4df;
+      --danger: #c53a44;
+      --danger-soft: #fff0f1;
+      --shadow: 0 1px 2px rgb(15 23 42 / 4%), 0 8px 28px rgb(15 23 42 / 4%);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --sidebar: 244px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #101318;
+      --surface: #171b21;
+      --surface-2: #1d222a;
+      --surface-3: #252c35;
+      --border: #2c3440;
+      --border-strong: #3c4654;
+      --text: #edf1f5;
+      --text-2: #b3bdc9;
+      --muted: #8995a3;
+      --primary: #6ca7ff;
+      --primary-hover: #8ab9ff;
+      --primary-soft: #172a46;
+      --success: #58c99a;
+      --success-soft: #15352a;
+      --warning: #f0b455;
+      --warning-soft: #392b17;
+      --danger: #ff8189;
+      --danger-soft: #3c2023;
+      --shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 36px rgb(0 0 0 / 16%);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background: var(--bg);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.65;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { color: inherit; }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); }
+    code {
+      padding: 2px 5px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--surface-2);
+      font-size: .9em;
+      word-break: break-word;
+    }
+    pre {
+      margin: 0;
+      padding: 16px 18px;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-size: 12.5px;
+      line-height: 1.7;
+    }
+    ::selection { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+    .skip-link {
+      position: fixed;
+      z-index: 100;
+      top: -44px;
+      left: 12px;
+      padding: 8px 12px;
+      border-radius: 0 0 8px 8px;
+      background: var(--text);
+      color: var(--surface);
+    }
+    .skip-link:focus { top: 0; }
+
+    .reading-progress {
+      position: fixed;
+      z-index: 90;
+      inset: 0 auto auto 0;
+      width: 0;
+      height: 2px;
+      background: var(--primary);
+    }
+
+    .app-shell { min-height: 100vh; }
+    .sidebar {
+      position: fixed;
+      z-index: 60;
+      inset: 0 auto 0 0;
+      display: flex;
+      width: var(--sidebar);
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .brand {
+      display: flex;
+      gap: 11px;
+      align-items: center;
+      min-height: 62px;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-mark {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      border-radius: 8px;
+      background: var(--text);
+      color: var(--surface);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: -.04em;
+    }
+    .brand-copy strong { display: block; font-size: 13px; line-height: 1.25; }
+    .brand-copy span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+
+    .side-search { position: relative; padding: 14px 12px 8px; }
+    .search-box {
+      display: flex;
+      height: 34px;
+      align-items: center;
+      gap: 8px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .search-box:focus-within {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent);
+    }
+    .search-box svg { flex: none; }
+    .search-box input {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--text);
+    }
+    .search-box kbd {
+      padding: 1px 5px;
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      border-radius: 4px;
+      color: var(--muted);
+      font: 10px var(--mono);
+    }
+    .search-results {
+      position: absolute;
+      z-index: 20;
+      top: 53px;
+      right: 12px;
+      left: 12px;
+      display: none;
+      max-height: 360px;
+      overflow: auto;
+      padding: 5px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .search-results.is-open { display: block; }
+    .search-result {
+      display: block;
+      width: 100%;
+      padding: 8px 9px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .search-result:hover { background: var(--surface-2); }
+    .search-result strong { display: block; font-size: 12px; }
+    .search-result span {
+      display: block;
+      overflow: hidden;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .search-empty { padding: 12px; color: var(--muted); font-size: 12px; text-align: center; }
+
+    .side-nav { flex: 1; overflow: auto; padding: 6px 10px 16px; }
+    .nav-label {
+      padding: 11px 9px 5px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .nav-link {
+      display: flex;
+      min-height: 34px;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      color: var(--text-2);
+      text-decoration: none;
+    }
+    .nav-link:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+    .nav-link.is-active { background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+    .nav-index {
+      width: 20px;
+      color: var(--muted);
+      font: 10px var(--mono);
+      text-align: center;
+    }
+    .nav-link.is-active .nav-index { color: var(--primary); }
+    .side-foot {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 13px 18px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--success);
+      box-shadow: 0 0 0 3px var(--success-soft);
+    }
+
+    .main-shell { min-height: 100vh; margin-left: var(--sidebar); }
+    .topbar {
+      position: sticky;
+      z-index: 50;
+      top: 0;
+      display: flex;
+      min-height: 62px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    .crumb { color: var(--muted); font-size: 12px; }
+    .crumb b { color: var(--text); font-weight: 650; }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .theme-switch {
+      display: inline-flex;
+      padding: 3px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+    .theme-switch button {
+      min-height: 27px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .theme-switch button[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 3px rgb(15 23 42 / 9%);
+    }
+    .icon-button {
+      display: inline-grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text-2);
+      cursor: pointer;
+    }
+    .icon-button:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .menu-button { display: none; }
+
+    main { width: min(1160px, calc(100% - 48px)); margin: 0 auto; padding: 30px 0 72px; }
+    .hero {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(280px, .65fr);
+      gap: 40px;
+      align-items: end;
+      min-height: 320px;
+      padding: 46px 44px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .hero::after {
+      position: absolute;
+      top: -150px;
+      right: -110px;
+      width: 360px;
+      height: 360px;
+      border: 1px solid color-mix(in srgb, var(--primary) 12%, transparent);
+      border-radius: 50%;
+      content: "";
+      box-shadow:
+        0 0 0 45px color-mix(in srgb, var(--primary) 3%, transparent),
+        0 0 0 90px color-mix(in srgb, var(--primary) 2%, transparent);
+      pointer-events: none;
+    }
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+    .eyebrow::before { width: 18px; height: 1px; background: currentColor; content: ""; }
+    h1 {
+      max-width: 660px;
+      margin: 0;
+      font-size: clamp(32px, 5vw, 54px);
+      font-weight: 760;
+      letter-spacing: -.045em;
+      line-height: 1.08;
+    }
+    .hero p {
+      max-width: 660px;
+      margin: 18px 0 0;
+      color: var(--text-2);
+      font-size: 15px;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 26px; }
+    .button {
+      display: inline-flex;
+      min-height: 36px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0 13px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 620;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .button:hover { border-color: var(--border-strong); background: var(--surface-2); text-decoration: none; }
+    .button.primary { border-color: var(--primary); background: var(--primary); color: #fff; }
+    html[data-theme="dark"] .button.primary { color: #0d1726; }
+    .button.primary:hover { border-color: var(--primary-hover); background: var(--primary-hover); }
+    .button.ghost { border-color: transparent; background: transparent; }
+    .button.small { min-height: 31px; padding: 0 10px; font-size: 11px; }
+    .button[disabled] { opacity: .52; cursor: not-allowed; }
+    .hero-facts {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      gap: 10px;
+    }
+    .fact {
+      padding: 15px 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+    }
+    .fact strong { display: block; font-size: 20px; letter-spacing: -.03em; }
+    .fact span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+
+    .section { padding-top: 68px; scroll-margin-top: 78px; }
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 18px;
+    }
+    .section-kicker {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font: 10px var(--mono);
+      letter-spacing: .08em;
+    }
+    h2 {
+      margin: 0;
+      font-size: 25px;
+      font-weight: 720;
+      letter-spacing: -.025em;
+      line-height: 1.25;
+    }
+    .section-head p {
+      max-width: 600px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: right;
+    }
+    .card {
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-head strong { font-size: 13px; }
+    .card-body { padding: 18px; }
+    .two-col {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+    .three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 11px; }
+    .nowrap { white-space: nowrap; }
+    .tag {
+      display: inline-flex;
+      min-height: 22px;
+      align-items: center;
+      padding: 1px 7px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-size: 10px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .tag.blue { border-color: color-mix(in srgb, var(--primary) 24%, var(--border)); background: var(--primary-soft); color: var(--primary); }
+    .tag.green { border-color: color-mix(in srgb, var(--success) 24%, var(--border)); background: var(--success-soft); color: var(--success); }
+    .tag.amber { border-color: color-mix(in srgb, var(--warning) 24%, var(--border)); background: var(--warning-soft); color: var(--warning); }
+    .tag.red { border-color: color-mix(in srgb, var(--danger) 24%, var(--border)); background: var(--danger-soft); color: var(--danger); }
+
+    .architecture-card { min-width: 0; max-width: 100%; overflow: hidden; }
+    .diagram-scroll { width: 100%; max-width: 100%; overflow: auto; }
+    .architecture-map {
+      display: block;
+      width: 100%;
+      min-width: 760px;
+      height: auto;
+      background:
+        linear-gradient(var(--border) 1px, transparent 1px),
+        linear-gradient(90deg, var(--border) 1px, transparent 1px);
+      background-size: 28px 28px;
+      background-position: -1px -1px;
+    }
+    .arch-zone { fill: color-mix(in srgb, var(--surface-2) 78%, transparent); stroke: var(--border); }
+    .arch-label { fill: var(--muted); font: 10px var(--font); font-weight: 650; letter-spacing: .04em; }
+    .arch-edge { fill: none; stroke: var(--border-strong); stroke-width: 1.4; marker-end: url(#arrow); }
+    .arch-edge.return { stroke-dasharray: 5 5; marker-end: none; }
+    .arch-edge-label { fill: var(--muted); font: 9px var(--font); }
+    .arch-node { cursor: pointer; outline: none; }
+    .arch-node rect { fill: var(--surface); stroke: var(--border-strong); transition: fill .16s, stroke .16s; }
+    .arch-node:hover rect, .arch-node:focus-visible rect { stroke: var(--primary); }
+    .arch-node.is-selected rect { fill: var(--primary-soft); stroke: var(--primary); stroke-width: 1.6; }
+    .arch-node-title { fill: var(--text); font: 650 11px var(--font); pointer-events: none; }
+    .arch-node-sub { fill: var(--muted); font: 8.5px var(--font); pointer-events: none; }
+    .detail-card { display: flex; min-height: 100%; flex-direction: column; }
+    .detail-card .card-body { flex: 1; }
+    .detail-icon {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      margin-bottom: 14px;
+      place-items: center;
+      border-radius: 9px;
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .detail-card h3, .step-detail h3, .storage-detail h3, .artifact-detail h3 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: -.015em;
+    }
+    .detail-card p, .step-detail p, .storage-detail p, .artifact-detail p {
+      margin: 8px 0 0;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+    .detail-list, .check-list, .rule-list {
+      display: grid;
+      gap: 8px;
+      margin: 14px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .detail-list li, .check-list li, .rule-list li {
+      position: relative;
+      padding-left: 17px;
+      color: var(--text-2);
+      font-size: 12px;
+    }
+    .detail-list li::before, .check-list li::before, .rule-list li::before {
+      position: absolute;
+      top: .64em;
+      left: 1px;
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--primary);
+      content: "";
+    }
+    .check-list li::before { background: var(--success); }
+    .rule-list li::before { border: 1px solid var(--warning); background: transparent; }
+
+    .flow-card { padding: 20px; }
+    .stepper { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .stepper.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .step-button {
+      position: relative;
+      min-height: 78px;
+      padding: 13px 12px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--text-2);
+      text-align: left;
+      cursor: pointer;
+    }
+    .step-button:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .step-button.is-active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .step-button.is-complete::after {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      color: var(--success);
+      font-size: 11px;
+      content: "✓";
+    }
+    .step-number { display: block; margin-bottom: 6px; font: 10px var(--mono); opacity: .72; }
+    .step-name { display: block; font-size: 12px; font-weight: 680; line-height: 1.35; }
+    .flow-line {
+      height: 2px;
+      margin: 16px 0;
+      overflow: hidden;
+      border-radius: 999px;
+      background: var(--surface-3);
+    }
+    .flow-line span { display: block; width: 0; height: 100%; background: var(--primary); transition: width .2s; }
+    .step-detail {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 20px;
+      align-items: start;
+      min-height: 154px;
+      padding: 18px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-2);
+    }
+    .step-meta { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; }
+    .step-controls { display: flex; gap: 7px; align-self: end; }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 5px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface-2);
+    }
+    .tab {
+      min-height: 32px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.is-active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(15 23 42 / 8%); }
+    .artifact-layout {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      gap: 16px;
+      margin-top: 14px;
+    }
+    .artifact-detail { padding: 22px; }
+    .artifact-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 16px;
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .artifact-badge span {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      border-radius: 8px;
+      background: var(--primary-soft);
+      font: 700 10px var(--mono);
+    }
+
+    .storage-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .68fr); gap: 16px; }
+    .file-tree { padding: 10px; }
+    .tree-row {
+      display: flex;
+      width: 100%;
+      min-height: 34px;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-2);
+      font: 11.5px var(--mono);
+      text-align: left;
+      cursor: pointer;
+    }
+    .tree-row:hover { background: var(--surface-2); color: var(--text); }
+    .tree-row.is-active { background: var(--primary-soft); color: var(--primary); }
+    .tree-row.depth-1 { padding-left: 30px; }
+    .tree-row.depth-2 { padding-left: 50px; }
+    .tree-row.depth-3 { padding-left: 70px; }
+    .tree-icon { color: var(--muted); }
+    .tree-row.is-active .tree-icon { color: var(--primary); }
+    .storage-detail, .artifact-detail { min-height: 100%; }
+    .path {
+      display: block;
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font: 11px var(--mono);
+      overflow-wrap: anywhere;
+    }
+
+    .install-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; }
+    .step-list { display: grid; gap: 5px; padding: 10px; }
+    .step-list .step-button { min-height: 58px; }
+    .install-detail { min-height: 100%; padding: 20px; }
+    .event-box {
+      margin-top: 18px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .event-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .event-row {
+      display: grid;
+      grid-template-columns: 22px minmax(0, 1fr) auto;
+      gap: 9px;
+      align-items: center;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+    }
+    .event-row:last-child { border-bottom: 0; }
+    .event-row.current { background: var(--primary-soft); }
+    .event-dot {
+      display: grid;
+      width: 18px;
+      height: 18px;
+      place-items: center;
+      border-radius: 999px;
+      background: var(--surface-3);
+      color: var(--muted);
+      font: 9px var(--mono);
+    }
+    .event-row.done .event-dot { background: var(--success-soft); color: var(--success); }
+    .event-row.current .event-dot { background: var(--primary); color: #fff; }
+
+    .version-board {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 9px;
+      margin: 16px 0;
+    }
+    .version-node {
+      position: relative;
+      min-height: 74px;
+      padding: 13px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      text-align: left;
+      cursor: pointer;
+    }
+    .version-node:not(:last-child)::after {
+      position: absolute;
+      z-index: 2;
+      top: 50%;
+      right: -13px;
+      color: var(--muted);
+      content: "→";
+      transform: translateY(-50%);
+    }
+    .version-node.is-active { border-color: var(--primary); background: var(--primary-soft); }
+    .version-node strong { display: block; font-size: 12px; }
+    .version-node span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; }
+    table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 12px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+    tr:last-child td { border-bottom: 0; }
+
+    .product-mock {
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .mock-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--border);
+    }
+    .mock-toolbar strong { font-size: 12px; }
+    .mock-actions { display: flex; gap: 5px; }
+    .mock-icon {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text-2);
+      cursor: pointer;
+    }
+    .mock-body { padding: 18px; }
+    .search-row { display: flex; gap: 8px; }
+    .ai-search-shell {
+      position: relative;
+      flex: 1;
+      padding: 1px;
+      border-radius: 9px;
+    }
+    .ai-search-shell.is-on::before {
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      background: conic-gradient(from var(--angle), #5b8cff, #c65cff, #ff5d8f, #ffb547, #33c9a5, #5b8cff);
+      content: "";
+      filter: blur(3px);
+      opacity: .92;
+      animation: spin 3s linear infinite;
+    }
+    @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+    @keyframes spin { to { --angle: 360deg; } }
+    .ai-search-field {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      min-height: 38px;
+      align-items: center;
+      gap: 9px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+    }
+    .ai-search-field input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); }
+    .ai-search-button {
+      min-width: 72px;
+      min-height: 40px;
+      padding: 0 12px;
+      border: 1px solid var(--primary);
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    html[data-theme="dark"] .ai-search-button { color: #0d1726; }
+    .ai-search-button.stop { border-color: var(--danger); background: var(--danger); color: #fff; }
+    .ai-search-button.clear { border-color: var(--border); background: var(--surface); color: var(--text); }
+    .search-meta {
+      display: flex;
+      min-height: 26px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 7px;
+    }
+    .ai-toggle { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 11px; }
+    .switch {
+      position: relative;
+      width: 31px;
+      height: 18px;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      background: var(--surface-3);
+      cursor: pointer;
+      transition: .15s;
+    }
+    .switch::after {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--muted);
+      content: "";
+      transition: .15s;
+    }
+    .switch[aria-checked="true"] { border-color: var(--primary); background: var(--primary); }
+    .switch[aria-checked="true"]::after { left: 15px; background: #fff; }
+    .search-status { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10.5px; }
+    .search-status.working { color: var(--primary); }
+    .search-status.success { color: var(--success); }
+    .search-status.error { color: var(--danger); }
+    .spinner {
+      width: 10px;
+      height: 10px;
+      border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+      border-top-color: currentColor;
+      border-radius: 50%;
+      animation: rotate .7s linear infinite;
+    }
+    @keyframes rotate { to { transform: rotate(360deg); } }
+    .capability-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .capability-card {
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      text-align: left;
+    }
+    .capability-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .capability-title { display: flex; align-items: center; gap: 9px; }
+    .capability-symbol {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      flex: none;
+      place-items: center;
+      border-radius: 7px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font: 700 9px var(--mono);
+    }
+    .capability-name { display: block; font-size: 12px; font-weight: 680; }
+    .capability-id { display: block; margin-top: 1px; color: var(--muted); font: 9.5px var(--mono); }
+    .capability-card p { margin: 10px 0 0; color: var(--text-2); font-size: 11px; line-height: 1.55; }
+    .capability-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 11px; }
+    .empty-state { grid-column: 1 / -1; padding: 36px 16px; color: var(--muted); text-align: center; }
+    .demo-note {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-left: 2px solid var(--primary);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .admin-shell {
+      display: grid;
+      grid-template-columns: 176px minmax(0, 1fr);
+      min-height: 390px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .admin-nav {
+      padding: 12px;
+      border-right: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .admin-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 7px 15px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .admin-logo { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 6px; background: var(--text); color: var(--surface); font: 800 8px var(--mono); }
+    .admin-tab {
+      display: flex;
+      width: 100%;
+      min-height: 34px;
+      align-items: center;
+      gap: 8px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-2);
+      text-align: left;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .admin-tab:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
+    .admin-tab.is-active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(15 23 42 / 6%); font-weight: 650; }
+    .admin-content { padding: 18px; }
+    .admin-panel { display: none; }
+    .admin-panel.is-active { display: block; }
+    .admin-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+    .admin-heading h3 { margin: 0; font-size: 16px; }
+    .admin-heading p { margin: 3px 0 0; color: var(--muted); font-size: 10.5px; }
+    .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+    .metric {
+      padding: 13px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+    .metric strong { display: block; font-size: 20px; }
+    .metric span { color: var(--muted); font-size: 10px; }
+    .admin-table td button { border: 0; background: transparent; color: var(--primary); font-size: 11px; cursor: pointer; }
+    .cap-detail {
+      display: none;
+      margin-top: 10px;
+      padding: 12px;
+      border: 1px solid var(--primary);
+      border-radius: 8px;
+      background: var(--primary-soft);
+    }
+    .cap-detail.is-open { display: block; }
+    .upload-zone {
+      display: grid;
+      min-height: 150px;
+      place-items: center;
+      padding: 20px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .env-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 16px; }
+    .command-block { position: relative; }
+    .copy-button {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      min-height: 25px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 9px;
+      cursor: pointer;
+    }
+    .office-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+    .office-item { padding: 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+    .office-item strong { display: block; font-size: 12px; }
+    .office-item ul { margin: 8px 0 0; padding-left: 17px; color: var(--text-2); font-size: 11px; }
+    .office-item li + li { margin-top: 4px; }
+    .split-note {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px;
+      align-items: start;
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      font-size: 11px;
+    }
+    .split-note strong { color: var(--primary); }
+
+    .accordion-list { display: grid; gap: 8px; }
+    details.accordion {
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+    }
+    details.accordion summary {
+      display: flex;
+      min-height: 46px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 0 15px;
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      list-style: none;
+    }
+    details.accordion summary::-webkit-details-marker { display: none; }
+    details.accordion summary::after { color: var(--muted); content: "+"; }
+    details.accordion[open] summary::after { content: "−"; }
+    details.accordion .accordion-body {
+      padding: 0 15px 15px;
+      border-top: 1px solid var(--border);
+      color: var(--text-2);
+      font-size: 11.5px;
+    }
+    .check-progress {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+    .progress-track { width: 100px; height: 5px; overflow: hidden; border-radius: 99px; background: var(--surface-3); }
+    .progress-track span { display: block; width: 0; height: 100%; background: var(--success); transition: width .2s; }
+    .check-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .check-item {
+      display: flex;
+      gap: 9px;
+      align-items: flex-start;
+      padding: 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text-2);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .check-item input { margin: 3px 0 0; accent-color: var(--success); }
+    .check-item:has(input:checked) { border-color: color-mix(in srgb, var(--success) 35%, var(--border)); background: var(--success-soft); color: var(--success); }
+
+    .source-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .source-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text-2);
+      font-size: 11px;
+      text-decoration: none;
+    }
+    .source-link:hover { border-color: var(--border-strong); background: var(--surface-2); text-decoration: none; }
+    .source-link span:last-child { color: var(--muted); font-family: var(--mono); }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      padding-top: 28px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+    .toast {
+      position: fixed;
+      z-index: 80;
+      right: 20px;
+      bottom: 20px;
+      padding: 10px 13px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--text);
+      color: var(--surface);
+      box-shadow: var(--shadow);
+      font-size: 11px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: .18s;
+      pointer-events: none;
+    }
+    .toast.is-visible { opacity: 1; transform: translateY(0); }
+    [hidden] { display: none !important; }
+    .mobile-scrim { display: none; }
+
+    @media (max-width: 1050px) {
+      :root { --sidebar: 218px; }
+      .hero { grid-template-columns: 1fr; }
+      .hero-facts { grid-template-columns: repeat(3, 1fr); }
+      .two-col, .env-grid { grid-template-columns: 1fr; }
+      .detail-card { min-height: auto; }
+      .stepper, .stepper.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .office-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .sidebar { transform: translateX(-102%); transition: transform .2s ease; box-shadow: 24px 0 60px rgb(0 0 0 / 18%); }
+      body.nav-open .sidebar { transform: translateX(0); }
+      .mobile-scrim {
+        position: fixed;
+        z-index: 55;
+        inset: 0;
+        display: block;
+        border: 0;
+        background: rgb(0 0 0 / 35%);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity .2s;
+      }
+      body.nav-open .mobile-scrim { opacity: 1; pointer-events: auto; }
+      .main-shell { margin-left: 0; }
+      .menu-button { display: inline-grid; }
+      .topbar { padding: 0 14px; }
+      .crumb { display: none; }
+      .top-actions { width: 100%; justify-content: space-between; }
+      main { width: calc(100% - 28px); padding-top: 16px; }
+      .hero { min-height: auto; padding: 30px 23px; }
+      .hero-facts { grid-template-columns: 1fr; }
+      .section { padding-top: 52px; }
+      .section-head { align-items: flex-start; flex-direction: column; }
+      .section-head p { text-align: left; }
+      .three-col, .storage-layout, .install-layout, .artifact-layout, .admin-shell { grid-template-columns: 1fr; }
+      .version-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .version-node:nth-child(2)::after { display: none; }
+      .admin-nav { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+      .admin-brand { display: none; }
+      .admin-tab { width: auto; flex: none; white-space: nowrap; }
+      .capability-grid, .check-grid, .source-list { grid-template-columns: 1fr; }
+      .metric-grid { grid-template-columns: 1fr; }
+      .step-detail { grid-template-columns: 1fr; }
+      .step-controls { align-self: auto; }
+      .theme-switch button { padding: 0 7px; }
+      footer { flex-direction: column; }
+    }
+    @media (max-width: 460px) {
+      .stepper, .stepper.five, .version-board, .office-grid { grid-template-columns: 1fr; }
+      .version-node::after { display: none !important; }
+      .search-row { flex-direction: column; }
+      .ai-search-button { width: 100%; }
+      .hero-actions .button { width: 100%; }
+      .topbar { min-height: 56px; }
+      .theme-switch { order: 2; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+    }
+    @media print {
+      .sidebar, .topbar, .reading-progress, .mobile-scrim, .toast, .mock-actions, .theme-switch, .copy-button { display: none !important; }
+      .main-shell { margin: 0; }
+      main { width: 100%; padding: 0; }
+      .app-shell { background: #fff; }
+      .card, .hero, .product-mock, .admin-shell { box-shadow: none; break-inside: avoid; }
+      .section { padding-top: 32px; }
+      a { color: inherit; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <div class="reading-progress" id="readingProgress" aria-hidden="true"></div>
+  <button class="mobile-scrim" id="mobileScrim" aria-label="关闭导航"></button>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="文档导航">
+      <div class="brand">
+        <div class="brand-mark">DSH</div>
+        <div class="brand-copy">
+          <strong>能力中心</strong>
+          <span>设计与使用指南</span>
+        </div>
+      </div>
+
+      <div class="side-search">
+        <label class="search-box" for="docSearch">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-linecap="round"/></svg>
+          <input id="docSearch" type="search" placeholder="查找文档" autocomplete="off">
+          <kbd>⌘K</kbd>
+        </label>
+        <div class="search-results" id="searchResults" role="listbox" aria-label="文档搜索结果"></div>
+      </div>
+
+      <nav class="side-nav">
+        <div class="nav-label">理解系统</div>
+        <a class="nav-link" href="#overview"><span class="nav-index">01</span>系统概览</a>
+        <a class="nav-link" href="#architecture"><span class="nav-index">02</span>部署架构</a>
+        <a class="nav-link" href="#artifact-model"><span class="nav-index">03</span>能力类型</a>
+        <a class="nav-link" href="#storage"><span class="nav-index">04</span>制品与存储</a>
+        <div class="nav-label">发布与运行</div>
+        <a class="nav-link" href="#publish-flow"><span class="nav-index">05</span>发布流程</a>
+        <a class="nav-link" href="#install-flow"><span class="nav-index">06</span>安装时序</a>
+        <a class="nav-link" href="#version-flow"><span class="nav-index">07</span>版本流转</a>
+        <div class="nav-label">产品界面</div>
+        <a class="nav-link" href="#capability-center"><span class="nav-index">08</span>能力中心页</a>
+        <a class="nav-link" href="#admin-console"><span class="nav-index">09</span>管理台</a>
+        <a class="nav-link" href="#office-enhancement"><span class="nav-index">10</span>Office 增强</a>
+        <div class="nav-label">落地</div>
+        <a class="nav-link" href="#deployment"><span class="nav-index">11</span>启动与部署</a>
+        <a class="nav-link" href="#acceptance"><span class="nav-index">12</span>验收与恢复</a>
+        <a class="nav-link" href="#references"><span class="nav-index">13</span>资料入口</a>
+      </nav>
+      <div class="side-foot"><span class="status-dot"></span>单文件 · 离线可用</div>
+    </aside>
+
+    <div class="main-shell">
+      <header class="topbar">
+        <div class="crumb">DSH <span>/</span> <b>能力中心</b></div>
+        <div class="top-actions">
+          <button class="icon-button menu-button" id="menuButton" aria-label="打开导航">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-linecap="round"/></svg>
+          </button>
+          <div class="theme-switch" aria-label="主题">
+            <button type="button" data-theme-choice="system" aria-pressed="false">系统</button>
+            <button type="button" data-theme-choice="light" aria-pressed="true">浅色</button>
+            <button type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+          </div>
+          <button class="icon-button" id="printButton" aria-label="打印文档" title="打印 / 导出 PDF">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6V2.5h8V6M4 10H2.5V6.5h11V10H12M4 8.5h8v5H4z" stroke="currentColor" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main id="main">
+        <section class="hero" id="overview">
+          <div>
+            <div class="eyebrow">一体部署 · DSH 0.2.1-rc.2 基线</div>
+            <h1>能力分发、安装与管理<br>都收敛到一个服务。</h1>
+            <p>能力中心用 Node 服务、本地制品目录和 SQLite 管理版本，终端通过 HTTP(S) 获取签名目录和不可变制品。构建期闭合依赖，运行期不在线补齐 npm 或 Python 包。</p>
+            <div class="hero-actions">
+              <a class="button primary" href="#architecture">从部署架构开始</a>
+              <a class="button" href="#publish-flow">查看发布流程</a>
+            </div>
+          </div>
+          <div class="hero-facts">
+            <div class="fact"><strong>1 个服务</strong><span>管理台、API、目录与制品下载同源</span></div>
+            <div class="fact"><strong>4 类能力</strong><span>插件、Skill、组合与核心更新</span></div>
+            <div class="fact"><strong>0 私服</strong><span>不使用 Nexus、Verdaccio 或 PyPI 代理</span></div>
+          </div>
+        </section>
+
+        <section class="section" id="architecture">
+          <div class="section-head">
+            <div><span class="section-kicker">02 / SYSTEM BOUNDARY</span><h2>系统由哪些部分组成</h2></div>
+            <p>点击任一节点，在右侧直接查看职责与边界。图在窄屏内横向滚动，不使用弹窗。</p>
+          </div>
+          <div class="two-col">
+            <article class="card architecture-card">
+              <div class="card-head"><strong>一体部署拓扑</strong><span class="tag blue">HTTP(S)</span></div>
+              <div class="diagram-scroll">
+                <svg class="architecture-map" viewBox="0 0 920 500" role="img" aria-label="能力中心一体部署架构图">
+                  <defs>
+                    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--border-strong)"></path>
+                    </marker>
+                  </defs>
+
+                  <rect class="arch-zone" x="20" y="28" width="250" height="442" rx="14"></rect>
+                  <rect class="arch-zone" x="318" y="28" width="270" height="442" rx="14"></rect>
+                  <rect class="arch-zone" x="636" y="28" width="264" height="442" rx="14"></rect>
+                  <text class="arch-label" x="36" y="50">界面与客户端</text>
+                  <text class="arch-label" x="334" y="50">一体服务</text>
+                  <text class="arch-label" x="652" y="50">终端运行时</text>
+
+                  <path class="arch-edge" d="M270 116 H335"></path>
+                  <path class="arch-edge" d="M270 282 H335"></path>
+                  <path class="arch-edge" d="M545 150 H600 V190 H670"></path>
+                  <path class="arch-edge" d="M588 282 H670"></path>
+                  <path class="arch-edge return" d="M670 336 H600 V310 H545"></path>
+                  <path class="arch-edge" d="M790 250 V282"></path>
+                  <text class="arch-edge-label" x="285" y="108">上传 ZIP</text>
+                  <text class="arch-edge-label" x="285" y="274">读取目录</text>
+                  <text class="arch-edge-label" x="552" y="140">生成目录</text>
+                  <text class="arch-edge-label" x="600" y="274">下载制品</text>
+
+                  <g class="arch-node" data-node="admin" tabindex="0" role="button" aria-label="管理台">
+                    <rect x="55" y="80" width="190" height="72" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="108">管理台</text>
+                    <text class="arch-node-sub" x="75" y="128">上传、检查、发布、撤回</text>
+                  </g>
+                  <g class="arch-node" data-node="center" tabindex="0" role="button" aria-label="能力中心页面">
+                    <rect x="55" y="245" width="190" height="72" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="273">能力中心页面</text>
+                    <text class="arch-node-sub" x="75" y="293">发现、安装、AI 筛选</text>
+                  </g>
+
+                  <g class="arch-node is-selected" data-node="service" tabindex="0" role="button" aria-label="一体服务">
+                    <rect x="350" y="80" width="190" height="72" rx="9"></rect>
+                    <text class="arch-node-title" x="370" y="108">Node 一体服务</text>
+                    <text class="arch-node-sub" x="370" y="128">管理 API、目录、制品下载</text>
+                  </g>
+                  <g class="arch-node" data-node="store" tabindex="0" role="button" aria-label="持久数据">
+                    <rect x="350" y="245" width="190" height="72" rx="9"></rect>
+                    <text class="arch-node-title" x="370" y="273">SQLite + 本地文件</text>
+                    <text class="arch-node-sub" x="370" y="293">状态、上传原件、不可变制品</text>
+                  </g>
+
+                  <g class="arch-node" data-node="catalog" tabindex="0" role="button" aria-label="目录与签名">
+                    <rect x="680" y="190" width="180" height="72" rx="9"></rect>
+                    <text class="arch-node-title" x="700" y="218">目录与签名</text>
+                    <text class="arch-node-sub" x="700" y="238">revision、SHA-256、Ed25519</text>
+                  </g>
+                  <g class="arch-node" data-node="core" tabindex="0" role="button" aria-label="DSH 终端核心">
+                    <rect x="680" y="315" width="180" height="72" rx="9"></rect>
+                    <text class="arch-node-title" x="700" y="343">DSH 终端核心</text>
+                    <text class="arch-node-sub" x="700" y="363">同步、校验、安装与回滚</text>
+                  </g>
+                  <g class="arch-node" data-node="host" tabindex="0" role="button" aria-label="DSH 宿主">
+                    <rect x="680" y="405" width="180" height="54" rx="9"></rect>
+                    <text class="arch-node-title" x="700" y="430">DSH 宿主与运行时</text>
+                    <text class="arch-node-sub" x="700" y="447">pluginManager、Skill、venv</text>
+                  </g>
+                  <path class="arch-edge" d="M770 387 V405"></path>
+
+                  <g class="arch-node" data-node="llm" tabindex="0" role="button" aria-label="DSH 默认模型">
+                    <rect x="55" y="365" width="190" height="62" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="391">DSH 默认模型</text>
+                    <text class="arch-node-sub" x="75" y="409">仅 AI 筛选显式提交时调用</text>
+                  </g>
+                  <path class="arch-edge return" d="M150 317 V365"></path>
+                </svg>
+              </div>
+            </article>
+
+            <aside class="card detail-card" aria-live="polite">
+              <div class="card-head"><strong>节点详情</strong><span class="tag" id="archRole">核心服务</span></div>
+              <div class="card-body">
+                <div class="detail-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="3" y="4" width="14" height="12" rx="2" stroke="currentColor"/><path d="M6 8h8M6 11h5" stroke="currentColor" stroke-linecap="round"/></svg>
+                </div>
+                <h3 id="archTitle">Node 一体服务</h3>
+                <p id="archText">单一进程同时提供管理接口、公开目录、核心索引和制品下载。部署边界只有反向代理、持久目录和备份策略。</p>
+                <ul class="detail-list" id="archPoints">
+                  <li>管理与终端访问共用服务，但权限分离。</li>
+                  <li>终端只读取已发布目录，不需要管理令牌。</li>
+                  <li>制品下载与目录校验保持同源。</li>
+                </ul>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="section" id="artifact-model">
+          <div class="section-head">
+            <div><span class="section-kicker">03 / ARTIFACT MODEL</span><h2>四类能力，共用一条发布链</h2></div>
+            <p>切换类型即可查看包内容、安装方式和不能做的事情。</p>
+          </div>
+          <article class="card">
+            <div class="card-body">
+              <div class="tabs" role="tablist" aria-label="能力类型">
+                <button class="tab is-active" role="tab" aria-selected="true" data-artifact="plugin">插件</button>
+                <button class="tab" role="tab" aria-selected="false" data-artifact="skill">Skill</button>
+                <button class="tab" role="tab" aria-selected="false" data-artifact="composite">组合</button>
+                <button class="tab" role="tab" aria-selected="false" data-artifact="core">核心更新</button>
+              </div>
+              <div class="artifact-layout">
+                <div class="pattern-list" id="artifactAside">
+                  <button class="tree-row is-active" data-artifact="plugin">● 插件包</button>
+                  <button class="tree-row" data-artifact="skill">● Skill 包</button>
+                  <button class="tree-row" data-artifact="composite">● 组合声明</button>
+                  <button class="tree-row" data-artifact="core">● 核心包</button>
+                </div>
+                <div class="artifact-detail" aria-live="polite">
+                  <div class="artifact-badge"><span>PLG</span><b id="artifactType">原生插件</b></div>
+                  <h3 id="artifactTitle">npm TGZ，由宿主安装</h3>
+                  <p id="artifactText">完整第三方 npm 运行依赖进入 TGZ。构建完成后上传 ZIP，服务只校验并分发，不在终端查询 npm registry。</p>
+                  <ul class="check-list" id="artifactPoints">
+                    <li>声明真实 packageName、版本、兼容矩阵和制品哈希。</li>
+                    <li>安装由 DSH pluginManager 执行，能力中心不模拟插件加载。</li>
+                    <li>运行态未生效时如实显示刷新或重启要求。</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="section" id="storage">
+          <div class="section-head">
+            <div><span class="section-kicker">04 / STORAGE</span><h2>制品按能力 ID 和版本落盘</h2></div>
+            <p>点击文件树中的路径，直接查看用途和写入规则。</p>
+          </div>
+          <div class="storage-layout">
+            <article class="card">
+              <div class="card-head"><strong>&lt;CAPABILITY_CENTER_ADMIN_DATA&gt;</strong><span class="tag green">持久</span></div>
+              <div class="file-tree">
+                <button class="tree-row depth-0 is-active" data-storage="root"><span class="tree-icon">▾</span>管理数据目录/</button>
+                <button class="tree-row depth-1" data-storage="db"><span class="tree-icon">◇</span>catalog.sqlite</button>
+                <button class="tree-row depth-1" data-storage="uploads"><span class="tree-icon">▾</span>uploads/</button>
+                <button class="tree-row depth-2" data-storage="upload-path"><span class="tree-icon">└</span>&lt;能力 ID&gt;/&lt;版本&gt;/source.zip</button>
+                <button class="tree-row depth-1" data-storage="packages"><span class="tree-icon">▾</span>packages/</button>
+                <button class="tree-row depth-2" data-storage="plugin-path"><span class="tree-icon">├</span>&lt;能力 ID&gt;/&lt;版本&gt;/plugin.tgz</button>
+                <button class="tree-row depth-2" data-storage="skill-path"><span class="tree-icon">├</span>&lt;能力 ID&gt;/&lt;版本&gt;/skill.zip</button>
+                <button class="tree-row depth-2" data-storage="core-path"><span class="tree-icon">├</span>&lt;能力 ID&gt;/&lt;版本&gt;/core.zip</button>
+                <button class="tree-row depth-2" data-storage="assets"><span class="tree-icon">└</span>&lt;能力 ID&gt;/&lt;版本&gt;/assets/</button>
+                <button class="tree-row depth-3" data-storage="wheelhouse"><span class="tree-icon">└</span>wheelhouse.zip</button>
+              </div>
+            </article>
+            <aside class="card storage-detail" aria-live="polite">
+              <div class="card-head"><strong>路径说明</strong><span class="tag blue" id="storageBadge">根目录</span></div>
+              <div class="card-body">
+                <span class="path" id="storagePath">&lt;CAPABILITY_CENTER_ADMIN_DATA&gt;/</span>
+                <h3 id="storageTitle" style="margin-top:16px">一次备份整棵目录</h3>
+                <p id="storageText">SQLite、上传原件和发布制品必须作为一致快照一起备份。开发默认目录是仓库根下的 .admin-data，删除 .dev 或 .build* 不影响已发布内容。</p>
+                <ul class="rule-list" id="storageRules">
+                  <li>同能力同版本不可覆盖。</li>
+                  <li>原始 ZIP 仅服务端留存，用于审计和回查。</li>
+                  <li>终端只下载发布后生成的内部制品路径。</li>
+                </ul>
+              </div>
+            </aside>
+          </div>
+          <div class="split-note">
+            <strong>Python 依赖</strong>
+            <span>一个能力版本的全部 wheel 进入同一个 <code>assets/wheelhouse.zip</code>。终端在独立 venv 中执行 <code>pip --no-index --find-links --require-hashes --no-deps</code>，不建立 PyPI 私服，也不在终端补解依赖。</span>
+          </div>
+        </section>
+
+        <section class="section" id="publish-flow">
+          <div class="section-head">
+            <div><span class="section-kicker">05 / RELEASE</span><h2>发布流程在页面内逐步查看</h2></div>
+            <p>点击阶段或使用上一页、下一页。详情始终在正文内展开。</p>
+          </div>
+          <article class="card flow-card">
+            <div class="stepper" id="publishSteps">
+              <button class="step-button is-active" data-publish="0"><span class="step-number">01</span><span class="step-name">构建上传 ZIP</span></button>
+              <button class="step-button" data-publish="1"><span class="step-number">02</span><span class="step-name">解析与校验</span></button>
+              <button class="step-button" data-publish="2"><span class="step-number">03</span><span class="step-name">保存草稿</span></button>
+              <button class="step-button" data-publish="3"><span class="step-number">04</span><span class="step-name">人工发布</span></button>
+            </div>
+            <div class="flow-line"><span id="publishProgress"></span></div>
+            <div class="step-detail">
+              <div>
+                <div class="step-meta"><span class="tag blue" id="publishStageTag">作者侧</span><span class="muted small" id="publishStageCount">1 / 4</span></div>
+                <h3 id="publishTitle">生成自包含上传包</h3>
+                <p id="publishText">官方能力运行 pnpm pack:target &lt;目标&gt;；第三方通过 SDK 生成 capability.json 和 payload/ 目录。构建工具计算真实字节大小与 SHA-256。</p>
+                <ul class="detail-list" id="publishPoints">
+                  <li>版本一经发布不可覆盖。</li>
+                  <li>npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。</li>
+                  <li>组合只引用已发布能力，不重复打包子能力。</li>
+                </ul>
+              </div>
+              <div class="step-controls">
+                <button class="button small" id="publishPrev" disabled>上一步</button>
+                <button class="button small primary" id="publishNext">下一步</button>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="section" id="install-flow">
+          <div class="section-head">
+            <div><span class="section-kicker">06 / INSTALL</span><h2>终端从目录走到运行环境</h2></div>
+            <p>逐步查看每个动作产生的可验证结果，并明确“文件已安装”和“运行态已生效”的区别。</p>
+          </div>
+          <div class="install-layout">
+            <article class="card">
+              <div class="card-head"><strong>安装阶段</strong><span class="tag blue">5 步</span></div>
+              <div class="step-list" id="installSteps">
+                <button class="step-button is-active" data-install="0"><span class="step-number">01</span><span class="step-name">同步目录</span></button>
+                <button class="step-button" data-install="1"><span class="step-number">02</span><span class="step-name">下载并校验</span></button>
+                <button class="step-button" data-install="2"><span class="step-number">03</span><span class="step-name">记录操作意图</span></button>
+                <button class="step-button" data-install="3"><span class="step-number">04</span><span class="step-name">交给 DSH 安装</span></button>
+                <button class="step-button" data-install="4"><span class="step-number">05</span><span class="step-name">检查并呈现</span></button>
+              </div>
+            </article>
+            <article class="card install-detail" aria-live="polite">
+              <div class="step-meta"><span class="tag blue" id="installPhase">目录</span><span class="muted small" id="installCount">1 / 5</span></div>
+              <h3 id="installTitle">读取最近一次可信目录</h3>
+              <p id="installText">核心比较 revision，按配置验证目录签名。网络失败时保留上一个可信快照，已安装能力仍可诊断、卸载和管理。</p>
+              <div class="event-box">
+                <div class="event-head"><span>本机执行结果</span><span id="installEventLabel">示例</span></div>
+                <div id="installEvents">
+                  <div class="event-row current"><span class="event-dot">1</span><span>目录 revision 已同步</span><span class="tag blue">当前</span></div>
+                  <div class="event-row"><span class="event-dot">2</span><span>等待选择能力版本</span><span class="tag">待执行</span></div>
+                  <div class="event-row"><span class="event-dot">3</span><span>等待安装结果</span><span class="tag">待执行</span></div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="section" id="version-flow">
+          <div class="section-head">
+            <div><span class="section-kicker">07 / LIFECYCLE</span><h2>版本状态与允许动作</h2></div>
+            <p>下架停止新分发，但不会删除终端上的已安装版本。</p>
+          </div>
+          <article class="card">
+            <div class="card-body">
+              <div class="version-board" id="versionBoard">
+                <button class="version-node is-active" data-version="draft"><strong>草稿</strong><span>校验完成，尚未出现在终端目录</span></button>
+                <button class="version-node" data-version="published"><strong>已发布</strong><span>终端可发现并安装</span></button>
+                <button class="version-node" data-version="delisted"><strong>已下架</strong><span>停止新安装，可恢复上架</span></button>
+                <button class="version-node" data-version="withdrawn"><strong>已撤回</strong><span>阻止继续分发，用于止损</span></button>
+              </div>
+              <div class="two-col">
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>当前状态</th><th>允许动作</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>草稿</td><td>发布</td><td>进入已发布</td></tr>
+                      <tr><td>已发布</td><td>下架 / 撤回</td><td>停止或阻止分发</td></tr>
+                      <tr><td>已下架</td><td>重新发布 / 撤回</td><td>恢复或止损</td></tr>
+                      <tr><td>已打回</td><td>修正后重新上传</td><td>生成新草稿</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <aside class="card detail-card" style="box-shadow:none" aria-live="polite">
+                  <div class="card-head"><strong>状态详情</strong><span class="tag blue" id="versionTag">当前选择</span></div>
+                  <div class="card-body">
+                    <h3 id="versionTitle">草稿</h3>
+                    <p id="versionText">上传包已解析、摘要和依赖检查通过，但不会出现在普通终端目录。</p>
+                    <ul class="detail-list" id="versionPoints">
+                      <li>管理员可以继续查看文件路径和校验结果。</li>
+                      <li>发布后生成新 revision。</li>
+                      <li>同一 ID 和 version 不能被覆盖。</li>
+                    </ul>
+                  </div>
+                </aside>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="section" id="capability-center">
+          <div class="section-head">
+            <div><span class="section-kicker">08 / END USER</span><h2>能力中心页的关键交互</h2></div>
+            <p>下面的搜索区是页面内演示：关闭 AI 时即时本地筛选；开启后按回车或发送才调用模型。</p>
+          </div>
+          <div class="product-mock">
+            <div class="mock-toolbar">
+              <strong>能力中心</strong>
+              <div class="mock-actions">
+                <button class="mock-icon" id="mockFeedback" aria-label="反馈" title="反馈">?</button>
+                <button class="mock-icon" id="mockSettings" aria-label="设置" title="设置">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-linecap="round"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="mock-body">
+              <form id="aiSearchForm">
+                <div class="search-row">
+                  <div class="ai-search-shell" id="aiSearchShell">
+                    <label class="ai-search-field">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-linecap="round"/></svg>
+                      <input id="capabilityQuery" type="search" placeholder="搜索能力，例如“本地文档处理”" autocomplete="off" aria-label="搜索能力">
+                    </label>
+                  </div>
+                  <button class="ai-search-button" id="aiSearchButton" type="submit">本地筛选</button>
+                </div>
+                <div class="search-meta">
+                  <div class="ai-toggle">
+                    <button class="switch" id="aiToggle" type="button" role="switch" aria-checked="false" aria-label="AI 筛选"></button>
+                    <span>AI 筛选</span>
+                    <span class="muted" title="开启后会把当前能力清单和搜索问题发送给 DSH 默认模型；只有显式提交时才发送。">?</span>
+                  </div>
+                  <div class="search-status" id="searchStatus">输入关键词即时匹配名称、说明和标签</div>
+                </div>
+              </form>
+              <div class="capability-grid" id="capabilityGrid"></div>
+              <div class="demo-note">演示只模拟交互状态，不调用模型。真实页面使用当前 DSH 默认模型，只发送精简能力清单和用户问题；失败时显示错误，不伪装成本地匹配成功。</div>
+              <div class="demo-note">已安装的插件 / MCP、技能与 Python 库在卡片和详情中提供启停开关：停用只撤销运行态入口，保留安装文件、版本与账本，可原位重新启用；能力包不单独启停，由组成项分别管理。</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="admin-console">
+          <div class="section-head">
+            <div><span class="section-kicker">09 / ADMIN</span><h2>管理台的信息架构</h2></div>
+            <p>点击左侧栏目和能力名称，详情在当前面板内展开。</p>
+          </div>
+          <div class="admin-shell">
+            <nav class="admin-nav" aria-label="管理台栏目">
+              <div class="admin-brand"><span class="admin-logo">DSH</span><span>能力中心管理</span></div>
+              <button class="admin-tab is-active" data-admin-tab="overview">概览</button>
+              <button class="admin-tab" data-admin-tab="capabilities">能力</button>
+              <button class="admin-tab" data-admin-tab="audit">操作记录</button>
+              <button class="admin-tab" data-admin-tab="upload">上传版本</button>
+            </nav>
+            <div class="admin-content">
+              <section class="admin-panel is-active" data-admin-panel="overview">
+                <div class="admin-heading"><div><h3>发布状态</h3><p>当前目录与最近操作</p></div><span class="tag green">服务正常</span></div>
+                <div class="metric-grid">
+                  <div class="metric"><strong>12</strong><span>已发布能力</span></div>
+                  <div class="metric"><strong>3</strong><span>待发布草稿</span></div>
+                  <div class="metric"><strong>48</strong><span>历史版本</span></div>
+                </div>
+              </section>
+              <section class="admin-panel" data-admin-panel="capabilities">
+                <div class="admin-heading"><div><h3>能力与版本</h3><p>按稳定 ID 聚合，点击名称查看版本历史</p></div><span class="tag">12 项</span></div>
+                <div class="table-wrap">
+                  <table class="admin-table">
+                    <thead><tr><th>能力</th><th>最新版本</th><th>状态</th><th></th></tr></thead>
+                    <tbody>
+                      <tr><td>Office 增强</td><td>1.2.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="office">查看详情</button></td></tr>
+                      <tr><td>Draw.io 画布</td><td>0.3.1</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="drawio">查看详情</button></td></tr>
+                      <tr><td>离线 OCR</td><td>1.0.0-rc.1</td><td><span class="tag amber">草稿</span></td><td><button data-admin-item="ocr">查看详情</button></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="cap-detail" id="adminCapabilityDetail"></div>
+              </section>
+              <section class="admin-panel" data-admin-panel="audit">
+                <div class="admin-heading"><div><h3>操作记录</h3><p>发布、下架、撤回和恢复均有记录</p></div></div>
+                <div class="accordion-list" style="display:block">
+                  <table>
+                    <thead><tr><th>时间</th><th>操作</th><th>能力</th><th>结果</th></tr></thead>
+                    <tbody>
+                      <tr><td>09:42</td><td>发布</td><td>Office 增强 1.2.0</td><td>完成</td></tr>
+                      <tr><td>09:31</td><td>上传草稿</td><td>离线 OCR 1.0.0-rc.1</td><td>校验通过</td></tr>
+                      <tr><td>昨天</td><td>下架</td><td>Draw.io 0.3.0</td><td>完成</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <section class="admin-panel" data-admin-panel="upload">
+                <div class="admin-heading"><div><h3>上传新版本</h3><p>上传后先进入草稿，不会立即进入终端目录</p></div><button class="button primary small">选择 ZIP</button></div>
+                <div class="upload-zone"><div><strong>拖入能力上传 ZIP</strong><div class="muted small" style="margin-top:6px">上传包最大 128 MiB，单个 payload 最大 96 MiB；上传代码不会在服务端执行</div></div></div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="office-enhancement">
+          <div class="section-head">
+            <div><span class="section-kicker">10 / EXAMPLE</span><h2>Office 增强补在哪些空白上</h2></div>
+            <p>DSH 0.2.1-rc.2 已提供通用 Office 技能和 LibreOffice Kit。增强包是一个独立 Skill，用固定脚本补批处理与 PDF 操作。</p>
+          </div>
+          <div class="office-grid">
+            <article class="office-item"><strong>PDF</strong><ul><li>合并、拆分</li><li>抽页、旋转</li><li>文字层提取</li></ul></article>
+            <article class="office-item"><strong>Word</strong><ul><li>模板占位符填充</li><li>正文、表格、页眉页脚</li><li>确定性查找替换</li></ul></article>
+            <article class="office-item"><strong>Excel</strong><ul><li>规范化数据合并</li><li>按主键比较与去重</li><li>工作表拆分</li></ul></article>
+            <article class="office-item"><strong>PowerPoint</strong><ul><li>文字占位符</li><li>本地图片替换</li><li>保留既有幻灯片对象</li></ul></article>
+          </div>
+          <div class="split-note">
+            <strong>边界</strong>
+            <span>安装形态是单个 Skill 加固定 wheelhouse，只额外安装 pypdf，并继承 DSH 内置的 python-docx、openpyxl 和 python-pptx。可复现的批处理优先使用 Python；Office 转 PDF、页面渲染和 Excel 公式重算可继续调用 DSH 内置技能。</span>
+          </div>
+          <div class="split-note">
+            <strong>不保真</strong>
+            <span>Excel 合并、去重和拆表生成规范化数据工作簿，不迁移原样式、图表、图片、合并单元格、数据验证和条件格式。复杂 Word 域、真实修订、PPT 动画和 SmartArt、Excel 宏及加密文件仍需专项实机验收。</span>
+          </div>
+          <div class="split-note">
+            <strong>原生兼容</strong>
+            <span>1.2.0 为 Windows 终端提供可选原生后端。若安装了可安全自动化的 Microsoft Office 或 WPS，可用源应用执行 Word 域更新、Excel 公式重算和 PDF 导出；固定 PDF 与表格批处理仍优先使用本地 Python。动画、SmartArt、复杂排版和内容控件继续交给 DSH 内置 Office 技能。原生应用不是安装依赖，默认禁用宏和外部数据刷新。</span>
+          </div>
+        </section>
+
+        <section class="section" id="deployment">
+          <div class="section-head">
+            <div><span class="section-kicker">11 / OPERATIONS</span><h2>本地开发与一体部署</h2></div>
+            <p>开发默认开启局域网访问；构建期把终端使用的分发地址注入引导包。</p>
+          </div>
+          <div class="env-grid">
+            <article class="card">
+              <div class="card-head"><strong>常用命令</strong><span class="tag blue">本地</span></div>
+              <div class="card-body" style="display:grid;gap:12px">
+                <div class="command-block"><button class="copy-button" data-copy="#devCommand">复制</button><pre id="devCommand">cp .env.example .env
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm dev</pre></div>
+                <div class="command-block"><button class="copy-button" data-copy="#buildCommand">复制</button><pre id="buildCommand">CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
+  pnpm pack:target center
+
+pnpm pack:target office-enhancement</pre></div>
+              </div>
+            </article>
+            <article class="card">
+              <div class="card-head"><strong>关键环境变量</strong><span class="tag">生产必配</span></div>
+              <div class="table-wrap" style="margin:14px">
+                <table>
+                  <thead><tr><th>变量</th><th>用途</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>CAPABILITY_CENTER_ADMIN_TOKEN</code></td><td>管理台登录令牌，生产至少 24 字符</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_ADMIN_DATA</code></td><td>SQLite、上传原件与制品目录</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_CATALOG_URL</code></td><td>打包进终端的分发地址</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_ADMIN_HOST</code></td><td>服务监听地址</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_ADMIN_PORT</code></td><td>服务端口，默认 8780</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_DEV_HOST</code></td><td>开发服务局域网绑定，默认 0.0.0.0</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="section" id="acceptance">
+          <div class="section-head">
+            <div><span class="section-kicker">12 / QUALITY</span><h2>验收、失败恢复与检查清单</h2></div>
+            <p>勾选状态只保存在当前浏览器本地；自动化结论不能替代目标 Windows 机器的真实安装。</p>
+          </div>
+          <div class="accordion-list">
+            <details class="accordion" open>
+              <summary>发布或下载失败时怎样恢复</summary>
+              <div class="accordion-body">
+                每次修改先写操作日志和回滚意图。下载或哈希校验失败时不进入安装；安装后检查失败时回滚文件、注册表和账本；核心候选启动失败时隔离候选并恢复旧核心。操作日志无法确认时不继续自动修改，保留现场。
+              </div>
+            </details>
+            <details class="accordion">
+              <summary>目录暂时不可用时还能做什么</summary>
+              <div class="accordion-body">
+                终端保留最近一次可信目录快照。已安装能力仍可检查、诊断和卸载；远端目录恢复后继续按 revision 与签名同步。不会为了“看起来有新版本”而伪造更新。
+              </div>
+            </details>
+            <details class="accordion">
+              <summary>为什么不在终端做 npm/pip 依赖求解</summary>
+              <div class="accordion-body">
+                内网终端没有稳定的包源和传递依赖闭包。npm 依赖必须在构建时进入 TGZ，Python 依赖必须作为固定 wheel 集合进入 wheelhouse；终端只使用本地制品与固定哈希，避免运行时回源和隐式升级。
+              </div>
+            </details>
+            <details class="accordion">
+              <summary>AI 筛选会发送哪些内容</summary>
+              <div class="accordion-body">
+                只有用户显式点击发送或按回车时，才把用户问题和精简能力清单发送给当前 DSH 默认模型。不发送管理令牌、下载路径或本机安装细节。模型失败时展示错误并允许重试，不自动把关键词筛选冒充 AI 结果。
+              </div>
+            </details>
+          </div>
+          <article class="card" style="margin-top:14px">
+            <div class="card-head">
+              <strong>交付前检查</strong>
+              <div class="check-progress"><div class="progress-track"><span id="checkBar"></span></div><span id="checkText">0 / 8</span></div>
+            </div>
+            <div class="card-body">
+              <div class="check-grid" id="checkGrid">
+                <label class="check-item"><input type="checkbox" data-check="manifest"><span>上传 ZIP 的 ID、版本、哈希和依赖声明一致。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="npm"><span>npm 传递依赖已进入 TGZ，Python 依赖已进入 wheelhouse。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="draft"><span>管理台完成草稿检查后才发布。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="offline"><span>终端在断网环境完成下载、安装、检查与卸载。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="runtime"><span>刷新、重启和运行态结果按 DSH 真实返回展示。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="recovery"><span>核心更新失败可以回退，目录快照可以保留。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="security"><span>生产环境已配置 HTTPS、管理令牌、目录签名和终端公钥。</span></label>
+                <label class="check-item"><input type="checkbox" data-check="backup"><span>管理数据目录有一致性备份与恢复演练。</span></label>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="section" id="references">
+          <div class="section-head">
+            <div><span class="section-kicker">13 / REFERENCES</span><h2>继续查看详细资料</h2></div>
+            <p>静态页负责全局理解，以下文件保留协议细节和调研证据。</p>
+          </div>
+          <div class="source-list">
+            <a class="source-link" href="../README.md"><span>开发、构建与快速启动</span><span>README.md</span></a>
+            <a class="source-link" href="../PRODUCT.md"><span>产品定位与页面行为</span><span>PRODUCT.md</span></a>
+            <a class="source-link" href="../DESIGN.md"><span>宿主兼容与实现基线</span><span>DESIGN.md</span></a>
+            <a class="source-link" href="architecture/target-design.md"><span>上传协议与离线包格式</span><span>target-design.md</span></a>
+            <a class="source-link" href="development/offline-deployment.md"><span>部署、环境变量和联调</span><span>offline-deployment.md</span></a>
+            <a class="source-link" href="research/dsh-builtin-capabilities.md"><span>DSH 内置能力清单</span><span>dsh-builtin-capabilities.md</span></a>
+            <a class="source-link" href="research/dsh-builtin-office-rc2.md"><span>DSH 0.2.1-rc.2 Office 核查</span><span>dsh-builtin-office-rc2.md</span></a>
+            <a class="source-link" href="../capabilities/office-enhancement/SKILL.md"><span>Office 增强技能</span><span>SKILL.md</span></a>
+          </div>
+          <footer>
+            <span>DSH 能力中心 · 一体部署设计文档</span>
+            <span>兼容基线：DSH 0.2.1-rc.2 · 当前文档可离线打开</span>
+          </footer>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const $ = (selector, root = document) => root.querySelector(selector);
+      const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+      const html = (value) => String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+
+      let toastTimer;
+      function showToast(message) {
+        const toast = $("#toast");
+        toast.textContent = message;
+        toast.classList.add("is-visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 1800);
+      }
+
+      const themeKey = "dsh-doc-theme";
+      const themeMedia = matchMedia("(prefers-color-scheme: dark)");
+      function resolveTheme(choice) {
+        return choice === "system" ? (themeMedia.matches ? "dark" : "light") : choice;
+      }
+      function applyTheme(choice) {
+        localStorage.setItem(themeKey, choice);
+        document.documentElement.dataset.theme = resolveTheme(choice);
+        $$("[data-theme-choice]").forEach((button) => {
+          button.setAttribute("aria-pressed", String(button.dataset.themeChoice === choice));
+        });
+      }
+      applyTheme(localStorage.getItem(themeKey) || "system");
+      $$("[data-theme-choice]").forEach((button) => {
+        button.addEventListener("click", () => applyTheme(button.dataset.themeChoice));
+      });
+      themeMedia.addEventListener("change", () => {
+        if ((localStorage.getItem(themeKey) || "system") === "system") applyTheme("system");
+      });
+
+      const progress = $("#readingProgress");
+      const sections = $$("main section[id]");
+      const navLinks = $$(".nav-link");
+      function updateScrollUI() {
+        const max = document.documentElement.scrollHeight - innerHeight;
+        progress.style.width = `${max > 0 ? Math.min(100, scrollY / max * 100) : 0}%`;
+        let active = sections[0]?.id;
+        for (const section of sections) {
+          if (section.getBoundingClientRect().top <= 130) active = section.id;
+        }
+        navLinks.forEach((link) => link.classList.toggle("is-active", link.getAttribute("href") === `#${active}`));
+      }
+      addEventListener("scroll", updateScrollUI, { passive: true });
+      addEventListener("resize", updateScrollUI);
+      updateScrollUI();
+
+      const body = document.body;
+      const sidebar = $("#sidebar");
+      function closeNav() {
+        body.classList.remove("nav-open");
+        $("#menuButton").setAttribute("aria-expanded", "false");
+      }
+      $("#menuButton").addEventListener("click", () => {
+        const open = body.classList.toggle("nav-open");
+        $("#menuButton").setAttribute("aria-expanded", String(open));
+      });
+      $("#mobileScrim").addEventListener("click", closeNav);
+      navLinks.forEach((link) => link.addEventListener("click", closeNav));
+
+      const searchIndex = sections.map((section) => {
+        const title = $("h1, h2", section)?.textContent?.trim() || section.id;
+        return {
+          id: section.id,
+          title,
+          text: section.textContent.replace(/\s+/g, " ").trim().slice(0, 220)
+        };
+      });
+      const docSearch = $("#docSearch");
+      const searchResults = $("#searchResults");
+      function renderSearch() {
+        const query = docSearch.value.trim().toLowerCase();
+        if (!query) {
+          searchResults.classList.remove("is-open");
+          searchResults.innerHTML = "";
+          return;
+        }
+        const matches = searchIndex.filter((item) => `${item.title} ${item.text}`.toLowerCase().includes(query)).slice(0, 7);
+        searchResults.classList.add("is-open");
+        searchResults.innerHTML = matches.length
+          ? matches.map((item) => `<button class="search-result" role="option" data-target="${html(item.id)}"><strong>${html(item.title)}</strong><span>${html(item.text)}</span></button>`).join("")
+          : `<div class="search-empty">没有找到相关内容</div>`;
+      }
+      docSearch.addEventListener("input", renderSearch);
+      docSearch.addEventListener("focus", renderSearch);
+      searchResults.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-target]");
+        if (!button) return;
+        $(`#${button.dataset.target}`).scrollIntoView({ behavior: "smooth", block: "start" });
+        docSearch.value = "";
+        searchResults.classList.remove("is-open");
+      });
+      document.addEventListener("click", (event) => {
+        if (!event.target.closest(".side-search")) searchResults.classList.remove("is-open");
+      });
+      document.addEventListener("keydown", (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+          event.preventDefault();
+          docSearch.focus();
+          docSearch.select();
+        }
+        if (event.key === "Escape") {
+          searchResults.classList.remove("is-open");
+          closeNav();
+        }
+      });
+
+      $("#printButton").addEventListener("click", () => print());
+
+      const archData = {
+        admin: { role: "发布入口", title: "管理台", text: "管理员在这里上传构建产物、检查草稿、维护版本并执行发布、下架或撤回。", points: ["管理令牌只保护管理与发布 API。", "上传代码不会在服务端执行。", "能力详情展示完整版本历史和文件路径。"] },
+        center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装和检查本机能力，也可提交反馈与配置分发地址。", points: ["普通搜索在本地即时执行。", "AI 筛选只在显式发送时调用默认模型。", "设置入口内置默认分发地址，用户无需理解服务细节。"] },
+        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理接口、公开目录、核心索引和制品下载。部署边界只有反向代理、持久目录和备份策略。", points: ["管理与终端访问共用服务，但权限分离。", "终端只读取已发布目录，不需要管理令牌。", "制品下载与目录校验保持同源。"] },
+        store: { role: "持久数据", title: "SQLite 与本地文件", text: "SQLite 保存版本状态、上传回执、目录 revision 和审计；文件系统保存原始 ZIP、主制品与运行资源。", points: ["上传原件与发布制品分开保存。", "同一能力同一版本不可覆盖。", "备份时数据库与文件目录必须保持一致快照。"] },
+        catalog: { role: "分发事实", title: "目录与签名", text: "发布后生成普通能力目录与独立核心索引，并记录制品大小、SHA-256 和 revision。", points: ["生产环境启用 Ed25519 签名。", "终端保留最近一次可信目录快照。", "旧引导包仍可继续读取相同协议。"] },
+        core: { role: "终端编排", title: "DSH 终端核心", text: "同步目录、校验制品、调用宿主安装，并把真实结果写回账本。不是另起包管理器。", points: ["下载后校验站内来源、字节数与摘要。", "磁盘变更前写操作日志和回滚意图。", "运行态结果以 DSH 返回为准。"] },
+        host: { role: "宿主运行时", title: "DSH 宿主与运行时", text: "插件交给 pluginManager，Skill 注册到技能表，Python 依赖进入独立 venv。", points: ["文件安装与运行态生效分开判断。", "普通插件优先提示刷新。", "只有 DSH 明确返回 restart-required 才提示重启。"] },
+        llm: { role: "AI 筛选", title: "DSH 默认模型", text: "仅在用户发送 AI 筛选时调用当前 DSH 默认模型，对精简能力清单进行相关性排序。", points: ["请求包含用户问题和公开能力元数据。", "不接受目录中不存在的返回 ID。", "失败时展示真实错误，不自动回退并冒充 AI 结果。"] }
+      };
+      function selectArchitecture(key) {
+        const item = archData[key];
+        if (!item) return;
+        $$(".arch-node").forEach((node) => node.classList.toggle("is-selected", node.dataset.node === key));
+        $("#archRole").textContent = item.role;
+        $("#archTitle").textContent = item.title;
+        $("#archText").textContent = item.text;
+        $("#archPoints").innerHTML = item.points.map((point) => `<li>${html(point)}</li>`).join("");
+      }
+      $$(".arch-node").forEach((node) => {
+        node.addEventListener("click", () => selectArchitecture(node.dataset.node));
+        node.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectArchitecture(node.dataset.node);
+          }
+        });
+      });
+
+      const artifactData = {
+        plugin: { type: "原生插件", title: "npm TGZ，由宿主安装", text: "完整第三方 npm 运行依赖进入 TGZ。构建完成后上传 ZIP，服务只校验并分发，不在终端查询 npm registry。", points: ["声明真实 packageName、版本、兼容矩阵和制品哈希。", "安装由 DSH pluginManager 执行，能力中心不模拟插件加载。", "运行态未生效时如实显示刷新或重启要求。"] },
+        skill: { type: "内部 Skill", title: "技能 ZIP + 可选 Python 运行环境", text: "ZIP 根目录是能力 ID，内部至少包含 SKILL.md。需要 Python 依赖时，再附带固定 wheelhouse。", points: ["技能文件由核心安全解包并注册。", "Python 依赖在独立 venv 安装。", "Skill 注册能被读回才视为安装检查通过。"] },
+        composite: { type: "能力组合", title: "只保存固定 ID 与 version 引用", text: "组合不重复内嵌子能力。发布前确认引用版本均已发布，终端复用已经安装的相同版本。", points: ["仅支持平面组合，不允许嵌套组合。", "无法下架仍被已发布组合引用的版本。", "所有权引用用于安全卸载和冲突处理。"] },
+        core: { type: "核心更新", title: "版本化核心 ZIP + 独立索引", text: "核心更新走与普通能力相同的上传和发布链，但进入独立核心索引，由终端检查、下载、暂存、激活和回退。", points: ["候选核心先隔离检查。", "启动失败时恢复旧核心。", "核心更新不依赖能力目录里的普通条目。"] }
+      };
+      function selectArtifact(key) {
+        const item = artifactData[key];
+        if (!item) return;
+        $$("[data-artifact]").forEach((button) => {
+          const active = button.dataset.artifact === key;
+          button.classList.toggle("is-active", active && button.classList.contains("tree-row"));
+          if (button.classList.contains("tab")) {
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-selected", String(active));
+          }
+        });
+        $("#artifactType").textContent = item.type;
+        $("#artifactTitle").textContent = item.title;
+        $("#artifactText").textContent = item.text;
+        $("#artifactPoints").innerHTML = item.points.map((point) => `<li>${html(point)}</li>`).join("");
+        $(".artifact-badge span").textContent = key === "plugin" ? "PLG" : key === "skill" ? "SKL" : key === "composite" ? "CMP" : "COR";
+      }
+      $$("[data-artifact]").forEach((button) => button.addEventListener("click", () => selectArtifact(button.dataset.artifact)));
+
+      const storageData = {
+        root: { badge: "根目录", path: "<CAPABILITY_CENTER_ADMIN_DATA>/", title: "一次备份整棵目录", text: "SQLite、上传原件和发布制品必须作为一致快照一起备份。开发默认目录是仓库根下的 .admin-data，删除 .dev 或 .build* 不影响已发布内容。", rules: ["同能力同版本不可覆盖。", "原始 ZIP 仅服务端留存，用于审计和回查。", "终端只下载发布后生成的内部制品路径。"] },
+        db: { badge: "状态库", path: "catalog.sqlite", title: "版本与审计事实", text: "保存能力元数据、版本状态、上传回执、目录 revision 和操作记录。SQLite 使用 WAL 时备份前应停止写入或做一致性快照。", rules: ["状态变更使用事务。", "目录 revision 由发布动作推进。", "数据库不能与文件目录分开恢复。"] },
+        uploads: { badge: "审计", path: "uploads/<能力 ID>/<版本>/", title: "每次上传的原始 ZIP", text: "管理台接收的 upload ZIP 留在服务端用于审计和重新检查。终端不会直接下载这里的文件。", rules: ["文件权限设为仅服务端可读。", "用于回查声明、清单和 payload。", "不随下架自动删除。"] },
+        "upload-path": { badge: "原始文件", path: "uploads/<能力 ID>/<版本>/source.zip", title: "不可覆盖的上传回执", text: "同一能力 ID 与版本只能登记一次；若规范化声明或制品摘要变化，后续上传会被拒绝。", rules: ["版本号需要升级后才能重新上传。", "摘要和字节大小参与校验。", "拒绝路径穿越、链接和未声明文件。"] },
+        packages: { badge: "发布制品", path: "packages/<能力 ID>/<版本>/", title: "终端实际下载的目录", text: "发布后服务把 payload 转换为自己的同源制品路径，并记录大小与 SHA-256。", rules: ["目录只引用校验通过的制品。", "发布制品不可原地修改。", "下架与撤回改变可发现状态，不重写文件。"] },
+        "plugin-path": { badge: "插件", path: "packages/<能力 ID>/<版本>/plugin.tgz", title: "npm Bundle", text: "其中包含第三方 npm 运行依赖闭包，由 DSH pluginManager 安装。", rules: ["不能依赖 Git、URL 或 file 依赖。", "不能要求终端执行联网安装脚本。", "真实 BundleInfo 与 Loader 状态参与检查。"] },
+        "skill-path": { badge: "Skill", path: "packages/<能力 ID>/<版本>/skill.zip", title: "技能文件包", text: "根目录是能力 ID，至少包含 SKILL.md。技能注册成功并可从 DSH 技能表读回才算检查通过。", rules: ["技能单文件和总解压大小有限制。", "拒绝链接与路径越界。", "可附带运行资源与 wheelhouse。"] },
+        "core-path": { badge: "核心", path: "packages/<能力 ID>/<版本>/core.zip", title: "核心更新包", text: "核心包从独立索引发布，终端先下载到隔离目录检查，再切换 activeVersion。", rules: ["候选失败不能覆盖当前核心。", "启动和服务可用性参与检查。", "失败时保留旧核心与诊断现场。"] },
+        assets: { badge: "运行资源", path: "packages/<能力 ID>/<版本>/assets/", title: "随包资源和依赖闭包", text: "资源必须在上传声明中列出。常见内容包括 Python wheelhouse 和固定模型、WASM 或其他离线文件。", rules: ["未声明资源会被拒绝。", "全部资源计算哈希。", "运行时只读取已校验的本机文件。"] },
+        wheelhouse: { badge: "Python", path: "packages/<能力 ID>/<版本>/assets/wheelhouse.zip", title: "一个能力只带一个依赖闭包", text: "一个能力版本需要的全部 Python wheel 放在同一个 ZIP 根目录，包括间接依赖和目标平台 wheel。", rules: ["requirements 固定 name、version 与 hashes。", "禁止 sdist 和在线补齐。", "终端执行 pip check 验证环境。"] }
+      };
+      function selectStorage(key) {
+        const item = storageData[key];
+        if (!item) return;
+        $$(".tree-row").forEach((button) => button.classList.toggle("is-active", button.dataset.storage === key));
+        $("#storageBadge").textContent = item.badge;
+        $("#storagePath").textContent = item.path;
+        $("#storageTitle").textContent = item.title;
+        $("#storageText").textContent = item.text;
+        $("#storageRules").innerHTML = item.rules.map((rule) => `<li>${html(rule)}</li>`).join("");
+      }
+      $$("[data-storage]").forEach((button) => button.addEventListener("click", () => selectStorage(button.dataset.storage)));
+
+      const publishData = [
+        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm pack:target <目标>；第三方通过 SDK 生成 capability.json 和 payload/ 目录。构建工具计算真实字节大小与 SHA-256。", points: ["版本一经发布不可覆盖。", "npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。", "组合只引用已发布能力，不重复打包子能力。"] },
+        { tag: "服务端", title: "解析并拒绝不可信输入", text: "服务检查 ZIP 根文件、声明字段、路径、文件数量、解压大小、制品摘要和依赖关系，全程不执行上传代码。", points: ["拒绝路径穿越、链接、重复文件和未声明 payload。", "校验 platform、DSH 版本与 Python 兼容条件。", "组合引用的版本必须已经发布。"] },
+        { tag: "持久化", title: "保存原始 ZIP 和不可变制品", text: "原始上传包写入 uploads，主制品和运行资源写入 packages。版本元数据与上传回执写入 SQLite。", points: ["同 ID/version 只登记一次。", "声明或摘要变化会被拒绝。", "草稿不会进入终端普通目录。"] },
+        { tag: "发布", title: "生成新目录 revision", text: "管理员确认草稿后点击发布，服务更新版本状态、生成新目录或核心索引，并让终端可发现该版本。", points: ["发布后终端同步目录。", "制品路径和校验信息保持同源。", "后续版本升级通过新 ID/version 完成。"] }
+      ];
+      let publishIndex = 0;
+      function renderPublish(index) {
+        publishIndex = Math.max(0, Math.min(publishData.length - 1, index));
+        const item = publishData[publishIndex];
+        $$("[data-publish]").forEach((button, i) => {
+          button.classList.toggle("is-active", i === publishIndex);
+          button.classList.toggle("is-complete", i < publishIndex);
+        });
+        $("#publishProgress").style.width = `${(publishIndex + 1) / publishData.length * 100}%`;
+        $("#publishStageTag").textContent = item.tag;
+        $("#publishStageCount").textContent = `${publishIndex + 1} / ${publishData.length}`;
+        $("#publishTitle").textContent = item.title;
+        $("#publishText").textContent = item.text;
+        $("#publishPoints").innerHTML = item.points.map((point) => `<li>${html(point)}</li>`).join("");
+        $("#publishPrev").disabled = publishIndex === 0;
+        $("#publishNext").textContent = publishIndex === publishData.length - 1 ? "回到开始" : "下一步";
+      }
+      $$("[data-publish]").forEach((button) => button.addEventListener("click", () => renderPublish(Number(button.dataset.publish))));
+      $("#publishPrev").addEventListener("click", () => renderPublish(publishIndex - 1));
+      $("#publishNext").addEventListener("click", () => renderPublish(publishIndex === publishData.length - 1 ? 0 : publishIndex + 1));
+      renderPublish(0);
+
+      const installData = [
+        { phase: "目录", title: "读取最近一次可信目录", text: "核心比较 revision，按配置验证目录签名。网络失败时保留上一个可信快照，已安装能力仍可诊断、卸载和管理。", events: [["目录 revision 已同步", "当前", "blue"], ["等待选择能力版本", "待执行", ""], ["等待安装结果", "待执行", ""]] },
+        { phase: "下载", title: "下载后先校验", text: "按目录路径取得主制品和运行资源；站内来源、字节数和 SHA-256 必须全部匹配，否则不进入安装。", events: [["目录 revision 已同步", "完成", "green"], ["制品字节数与 SHA-256 匹配", "当前", "blue"], ["等待写入本机", "待执行", ""]] },
+        { phase: "日志", title: "先记录意图，再改磁盘", text: "操作日志和账本先记录 before/after、目标路径和回滚信息，随后才修改 Skill 文件、插件或 Python 环境。", events: [["制品校验完成", "完成", "green"], ["操作日志已落盘", "当前", "blue"], ["等待宿主安装", "待执行", ""]] },
+        { phase: "宿主", title: "把真实安装交给 DSH", text: "插件调用 pluginManager，Skill 注册到技能表，Python 依赖进入独立 venv。能力中心不伪造宿主加载结果。", events: [["回滚意图已记录", "完成", "green"], ["宿主返回 installed / applied / restart-required", "当前", "blue"], ["等待运行态检查", "待执行", ""]] },
+        { phase: "验收", title: "检查结果、呈现真实状态", text: "读取 BundleInfo、Loader、技能发现或 Python import 结果。页面区分“文件已安装”“运行态已生效”和“需要重启”。", events: [["宿主安装调用完成", "完成", "green"], ["自动检查通过", "完成", "green"], ["呈现刷新或重启边界", "当前", "blue"]] }
+      ];
+      let installIndex = 0;
+      function renderInstall(index) {
+        installIndex = Math.max(0, Math.min(installData.length - 1, index));
+        const item = installData[installIndex];
+        $$("[data-install]").forEach((button, i) => {
+          button.classList.toggle("is-active", i === installIndex);
+          button.classList.toggle("is-complete", i < installIndex);
+        });
+        $("#installPhase").textContent = item.phase;
+        $("#installCount").textContent = `${installIndex + 1} / ${installData.length}`;
+        $("#installTitle").textContent = item.title;
+        $("#installText").textContent = item.text;
+        $("#installEventLabel").textContent = installIndex === installData.length - 1 ? "检查结果" : "执行中";
+        $("#installEvents").innerHTML = item.events.map((event, i) => `<div class="event-row ${event[1] === "当前" ? "current" : event[1] === "完成" ? "done" : ""}"><span class="event-dot">${event[1] === "完成" ? "✓" : i + 1}</span><span>${html(event[0])}</span><span class="tag ${event[2]}">${html(event[1])}</span></div>`).join("");
+      }
+      $$("[data-install]").forEach((button) => button.addEventListener("click", () => renderInstall(Number(button.dataset.install))));
+      renderInstall(0);
+
+      const versionData = {
+        draft: { tag: "草稿", title: "草稿", text: "上传包已解析、摘要和依赖检查通过，但不会出现在普通终端目录。", points: ["管理员可以继续查看文件路径和校验结果。", "发布后生成新 revision。", "同一 ID 和 version 不能被覆盖。"] },
+        published: { tag: "已发布", title: "已发布", text: "终端可以同步、下载并安装该版本。已安装终端不会因随后下架而自动删除。", points: ["可下架或撤回。", "被已发布组合引用的版本不能直接下架。", "新内容必须提升版本号后重新发布。"] },
+        delisted: { tag: "已下架", title: "已下架", text: "停止向新终端分发，但保留制品和审计记录，可重新恢复上架。", points: ["已安装版本继续存在。", "可以恢复到已发布。", "被组合引用时需要先处理引用关系。"] },
+        withdrawn: { tag: "已撤回", title: "已撤回", text: "用于安全止损，阻止继续分发对应版本并保留现场与审计。", points: ["不会静默删除终端已安装文件。", "需要新版本修复。", "撤回原因应进入操作记录。"] }
+      };
+      function selectVersion(key) {
+        const item = versionData[key];
+        if (!item) return;
+        $$("[data-version]").forEach((button) => button.classList.toggle("is-active", button.dataset.version === key));
+        $("#versionTag").textContent = item.tag;
+        $("#versionTitle").textContent = item.title;
+        $("#versionText").textContent = item.text;
+        $("#versionPoints").innerHTML = item.points.map((point) => `<li>${html(point)}</li>`).join("");
+      }
+      $$("[data-version]").forEach((button) => button.addEventListener("click", () => selectVersion(button.dataset.version)));
+
+      const capabilities = [
+        { id: "office-enhancement", name: "Office 增强", type: "Skill", description: "合并、拆分和提取 PDF，填充 Word/PPT 模板，并在 Windows 按需使用本机 Office 或 WPS 保持原生效果。", tags: ["办公", "本地文件", "PDF", "Word", "Excel", "PPT", "WPS"] },
+        { id: "capability-center-drawio", name: "Draw.io 画布", type: "插件", description: "在 DSH 中打开本地 draw.io 画布，并通过原生会话继续编辑和讨论图表。", tags: ["绘图", "画布", "流程图", "diagram"] },
+        { id: "capability-center-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] },
+        { id: "auto-continue", name: "自动续跑", type: "插件", description: "在模型因上下文或请求限制中断时按策略继续当前任务，并保留真实停止原因。", tags: ["会话", "自动化", "续跑"] }
+      ];
+      const capabilityGrid = $("#capabilityGrid");
+      function capabilityCard(item) {
+        return `<article class="capability-card">
+          <div class="capability-top">
+            <div class="capability-title"><span class="capability-symbol">${html(item.type.slice(0, 3).toUpperCase())}</span><div><span class="capability-name">${html(item.name)}</span><span class="capability-id">${html(item.id)}</span></div></div>
+            <span class="tag ${item.type === "Skill" ? "amber" : "blue"}">${html(item.type)}</span>
+          </div>
+          <p>${html(item.description)}</p>
+          <div class="capability-foot"><span class="muted small">${html(item.tags.slice(0, 3).join(" · "))}</span><span class="tag green">可用</span></div>
+        </article>`;
+      }
+      function renderCapabilities(list) {
+        capabilityGrid.innerHTML = list.length ? list.map(capabilityCard).join("") : `<div class="empty-state">没有匹配的能力。调整关键词后重试。</div>`;
+      }
+      renderCapabilities(capabilities);
+
+      const aiToggle = $("#aiToggle");
+      const aiSearchShell = $("#aiSearchShell");
+      const capabilityQuery = $("#capabilityQuery");
+      const aiSearchButton = $("#aiSearchButton");
+      const searchStatus = $("#searchStatus");
+      let aiEnabled = false;
+      let aiPhase = "idle";
+      let aiTimer;
+      function localMatches(query) {
+        const value = query.trim().toLowerCase();
+        if (!value) return capabilities;
+        return capabilities.filter((item) => `${item.name} ${item.id} ${item.description} ${item.tags.join(" ")}`.toLowerCase().includes(value));
+      }
+      function setSearchStatus(text, state = "") {
+        searchStatus.className = `search-status ${state}`.trim();
+        searchStatus.innerHTML = state === "working" ? `<span class="spinner" aria-hidden="true"></span><span>${html(text)}</span>` : html(text);
+      }
+      function setAiEnabled(enabled) {
+        aiEnabled = enabled;
+        aiToggle.setAttribute("aria-checked", String(enabled));
+        aiSearchShell.classList.toggle("is-on", enabled);
+        if (!enabled) {
+          clearTimeout(aiTimer);
+          aiPhase = "idle";
+          aiSearchButton.className = "ai-search-button";
+          aiSearchButton.textContent = "本地筛选";
+          renderCapabilities(localMatches(capabilityQuery.value));
+          setSearchStatus("输入关键词即时匹配名称、说明和标签");
+        } else {
+          renderCapabilities(capabilities);
+          aiSearchButton.textContent = "发送";
+          setSearchStatus("打开后，按回车或点击发送才会调用 DSH 默认模型");
+        }
+      }
+      aiToggle.addEventListener("click", () => setAiEnabled(!aiEnabled));
+      capabilityQuery.addEventListener("input", () => {
+        if (!aiEnabled) {
+          renderCapabilities(localMatches(capabilityQuery.value));
+          const count = localMatches(capabilityQuery.value).length;
+          setSearchStatus(capabilityQuery.value.trim() ? `本地即时筛选出 ${count} 个能力` : "输入关键词即时匹配名称、说明和标签");
+        }
+      });
+      $("#aiSearchForm").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!aiEnabled) {
+          const count = localMatches(capabilityQuery.value).length;
+          setSearchStatus(`本地即时筛选出 ${count} 个能力`, "success");
+          return;
+        }
+        if (aiPhase === "working") {
+          clearTimeout(aiTimer);
+          aiPhase = "idle";
+          aiSearchButton.className = "ai-search-button";
+          aiSearchButton.textContent = "发送";
+          setSearchStatus("已停止本次 AI 筛选", "error");
+          return;
+        }
+        if (aiPhase === "result") {
+          capabilityQuery.value = "";
+          renderCapabilities(capabilities);
+          aiPhase = "idle";
+          aiSearchButton.className = "ai-search-button";
+          aiSearchButton.textContent = "发送";
+          setSearchStatus("已清空筛选结果");
+          capabilityQuery.focus();
+          return;
+        }
+        const query = capabilityQuery.value.trim();
+        if (!query) {
+          setSearchStatus("请输入要筛选的任务或问题", "error");
+          capabilityQuery.focus();
+          return;
+        }
+        aiPhase = "working";
+        aiSearchButton.className = "ai-search-button stop";
+        aiSearchButton.textContent = "停止";
+        setSearchStatus("AI 正在结合能力清单筛选", "working");
+        aiTimer = setTimeout(() => {
+          const lower = query.toLowerCase();
+          let result;
+          if (/pdf|word|excel|ppt|办公|文档/.test(lower)) result = [capabilities[0], capabilities[3]];
+          else if (/图|draw|流程/.test(lower)) result = [capabilities[1]];
+          else if (/ocr|识别|扫描|图片文字/.test(lower)) result = [capabilities[2]];
+          else result = capabilities.filter((item) => `${item.description}${item.tags.join("")}`.toLowerCase().includes(lower));
+          if (!result.length) result = [capabilities[0], capabilities[1]];
+          renderCapabilities(result);
+          aiPhase = "result";
+          aiSearchButton.className = "ai-search-button clear";
+          aiSearchButton.textContent = "清空";
+          setSearchStatus(`AI 已为你筛选出 ${result.length} 个相关能力`, "success");
+        }, 850);
+      });
+      $("#mockFeedback").addEventListener("click", () => showToast("反馈入口位于设置旁，真实页面会打开问题反馈"));
+      $("#mockSettings").addEventListener("click", () => showToast("分发地址位于设置中，由构建环境内置"));
+
+      $$("[data-admin-tab]").forEach((button) => {
+        button.addEventListener("click", () => {
+          $$("[data-admin-tab]").forEach((tab) => tab.classList.toggle("is-active", tab === button));
+          $$("[data-admin-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.adminPanel === button.dataset.adminTab));
+        });
+      });
+      const adminData = {
+        office: { name: "Office 增强", version: "1.2.0", status: "已发布", files: "skill.zip + wheelhouse.zip", history: ["1.2.0 · 已发布 · 当前", "1.1.0 · 已下架", "1.0.0 · 已下架"] },
+        drawio: { name: "Draw.io 画布", version: "0.3.1", status: "已发布", files: "plugin.tgz", history: ["0.3.1 · 已发布 · 当前", "0.3.0 · 已下架"] },
+        ocr: { name: "离线 OCR", version: "1.0.0-rc.1", status: "草稿", files: "plugin.tgz", history: ["1.0.0-rc.1 · 草稿 · 待发布"] }
+      };
+      $$("[data-admin-item]").forEach((button) => {
+        button.addEventListener("click", () => {
+          const item = adminData[button.dataset.adminItem];
+          $("#adminCapabilityDetail").classList.add("is-open");
+          $("#adminCapabilityDetail").innerHTML = `<div class="admin-heading"><div><h3>${html(item.name)}</h3><p>最新版本 ${html(item.version)} · ${html(item.files)}</p></div><span class="tag ${item.status === "已发布" ? "green" : "amber"}">${html(item.status)}</span></div><div class="muted small">版本历史</div><ul class="detail-list">${item.history.map((entry) => `<li>${html(entry)}</li>`).join("")}</ul>`;
+        });
+      });
+
+      $$("[data-copy]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const target = $(button.dataset.copy);
+          try {
+            await navigator.clipboard.writeText(target.textContent);
+            showToast("命令已复制");
+          } catch {
+            showToast("浏览器未允许剪贴板访问");
+          }
+        });
+      });
+
+      const checkKey = "dsh-capability-doc-checklist";
+      const checks = $$("[data-check]");
+      let checked = {};
+      try { checked = JSON.parse(localStorage.getItem(checkKey) || "{}"); } catch { checked = {}; }
+      checks.forEach((input) => {
+        input.checked = Boolean(checked[input.dataset.check]);
+        input.addEventListener("change", () => {
+          checked[input.dataset.check] = input.checked;
+          localStorage.setItem(checkKey, JSON.stringify(checked));
+          renderCheckProgress();
+        });
+      });
+      function renderCheckProgress() {
+        const total = checks.length;
+        const done = checks.filter((input) => input.checked).length;
+        $("#checkBar").style.width = `${done / total * 100}%`;
+        $("#checkText").textContent = `${done} / ${total}`;
+      }
+      renderCheckProgress();
+    })();
+  </script>
+</body>
+</html>

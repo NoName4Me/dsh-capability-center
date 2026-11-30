@@ -114,6 +114,11 @@ def parse_page_spec(value: str, page_count: int) -> list[int]:
     return result
 
 
+def require_unencrypted_pdf(reader: Any, source: Path) -> None:
+    if reader.is_encrypted:
+        raise OfficeToolError(f"encrypted PDF is not supported: {source}")
+
+
 def pdf_merge(inputs: list[str], output: str) -> dict[str, Any]:
     from pypdf import PdfReader, PdfWriter
 
@@ -125,8 +130,7 @@ def pdf_merge(inputs: list[str], output: str) -> dict[str, Any]:
     page_count = 0
     for source in sources:
         reader = PdfReader(str(source))
-        if reader.is_encrypted:
-            raise OfficeToolError(f"encrypted PDF is not supported: {source}")
+        require_unencrypted_pdf(reader, source)
         for page in reader.pages:
             writer.add_page(page)
             page_count += 1
@@ -146,6 +150,7 @@ def pdf_split(input_path: str, output_dir: str) -> dict[str, Any]:
 
     source = require_file(input_path, "PDF input")
     reader = PdfReader(str(source))
+    require_unencrypted_pdf(reader, source)
     destination = Path(output_dir).expanduser().resolve()
     destination.mkdir(parents=True, exist_ok=True)
     outputs = [
@@ -179,6 +184,7 @@ def pdf_extract_pages(input_path: str, output: str, pages: str) -> dict[str, Any
     source = require_file(input_path, "PDF input")
     target = require_output(output, [source])
     reader = PdfReader(str(source))
+    require_unencrypted_pdf(reader, source)
     selected = parse_page_spec(pages, len(reader.pages))
     writer = PdfWriter()
     for index in selected:
@@ -204,6 +210,7 @@ def pdf_rotate(input_path: str, output: str, pages: str, degrees: int) -> dict[s
     source = require_file(input_path, "PDF input")
     target = require_output(output, [source])
     reader = PdfReader(str(source))
+    require_unencrypted_pdf(reader, source)
     selected = set(parse_page_spec(pages, len(reader.pages)))
     writer = PdfWriter()
     for index, page in enumerate(reader.pages):
@@ -230,6 +237,7 @@ def pdf_extract_text(input_path: str, output: str) -> dict[str, Any]:
     source = require_file(input_path, "PDF input")
     target = require_output(output, [source])
     reader = PdfReader(str(source))
+    require_unencrypted_pdf(reader, source)
     pages = [page.extract_text() or "" for page in reader.pages]
     text = "\n\n".join(pages)
     atomic_target(
@@ -248,28 +256,38 @@ def pdf_extract_text(input_path: str, output: str) -> dict[str, Any]:
 def replace_in_paragraph(paragraph: Any, old: str, new: str) -> int:
     if not old:
         raise OfficeToolError("replacement search text cannot be empty")
-    replacements = 0
+    runs = list(paragraph.runs)
+    full = "".join(run.text for run in runs)
+    ranges: list[tuple[int, int]] = []
+    search_from = 0
     while True:
-        runs = list(paragraph.runs)
-        full = "".join(run.text for run in runs)
-        start = full.find(old)
+        start = full.find(old, search_from)
         if start < 0:
-            return replacements
+            break
         end = start + len(old)
-        position = 0
-        for run in runs:
-            run_start = position
-            run_end = run_start + len(run.text)
-            position = run_end
-            if run_end <= start or run_start >= end:
+        ranges.append((start, end))
+        search_from = end
+    if not ranges:
+        return 0
+
+    run_ranges: list[tuple[Any, int, int]] = []
+    position = 0
+    for run in runs:
+        run_end = position + len(run.text)
+        run_ranges.append((run, position, run_end))
+        position = run_end
+
+    for start, end in reversed(ranges):
+        for run, run_start, run_end in run_ranges:
+            overlap_start = max(start, run_start)
+            overlap_end = min(end, run_end)
+            if overlap_start >= overlap_end:
                 continue
-            before = run.text[: max(0, start - run_start)]
-            after = run.text[max(0, end - run_start) :]
-            if run_start <= start < run_end:
-                run.text = before + new + (after if end <= run_end else "")
-            else:
-                run.text = after
-        replacements += 1
+            before = run.text[: overlap_start - run_start]
+            after = run.text[overlap_end - run_start :]
+            inserted = new if run_start <= start < run_end else ""
+            run.text = before + inserted + after
+    return len(ranges)
 
 
 def _iter_table_paragraphs(table: Any) -> Iterable[Any]:

@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { readZip, safeRelativePath } from './archive.js'
-import { CapabilityError } from './manifest.js'
+import { CapabilityError, MAX_ARTIFACT_BYTES } from './manifest.js'
 
 const SHA256 = /^[a-f0-9]{64}$/u
 
@@ -50,7 +50,7 @@ async function atomicWrite(path, bytes) {
   await rename(temporary, path)
 }
 
-export async function downloadArtifact(item, dataRoot, http, { maxBytes = 32 * 1024 * 1024 } = {}) {
+export async function downloadArtifact(item, dataRoot, http, { maxBytes = MAX_ARTIFACT_BYTES } = {}) {
   if (item.artifact === undefined) return undefined
   const directory = join(dataRoot, 'artifacts', item.id, item.version)
   const target = join(directory, basename(new URL(item.artifact.url).pathname))
@@ -66,7 +66,7 @@ export async function downloadArtifact(item, dataRoot, http, { maxBytes = 32 * 1
   let response
   try {
     response = await http.readBoundedUrl(item.artifact.url, {
-      timeoutMs: 60_000,
+      timeoutMs: 180_000,
       maxBytes,
       headers: { accept: 'application/octet-stream' },
     })
@@ -422,6 +422,79 @@ export async function rollbackPython(record) {
   }
 }
 
+export async function disablePython({
+  item,
+  entry,
+  beforeMutation = async () => undefined,
+}) {
+  if (typeof entry.pth !== 'string' || typeof entry.runtimeRoot !== 'string') {
+    throw new CapabilityError('invalid-python-entry', 'Python 能力账本缺少 .pth 或运行目录，已保留现场。')
+  }
+  let previousPth
+  try {
+    previousPth = await readFile(entry.pth, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+    return { already: true, pth: entry.pth, previousPth: undefined }
+  }
+  if (previousPth.trim() !== entry.runtimeRoot) {
+    throw new CapabilityError('owned-files-changed', '.pth 已不是能力中心写出的版本，已保留现场。')
+  }
+  await beforeMutation({
+    kind: 'python-disable',
+    itemId: item.id,
+    pth: entry.pth,
+    previousPth,
+    runtimeRoot: entry.runtimeRoot,
+  })
+  await rm(entry.pth, { force: true })
+  return { pth: entry.pth, previousPth }
+}
+
+export async function enablePython({
+  item,
+  entry,
+  beforeMutation = async () => undefined,
+}) {
+  if (typeof entry.pth !== 'string' || typeof entry.runtimeRoot !== 'string') {
+    throw new CapabilityError('invalid-python-entry', 'Python 能力账本缺少 .pth 或运行目录，已保留现场。')
+  }
+  const runtime = await lstat(entry.runtimeRoot)
+  if (!runtime.isDirectory() || runtime.isSymbolicLink()) {
+    throw new CapabilityError('invalid-python-entry', 'Python 能力运行目录不安全或缺失。')
+  }
+  let previousPth
+  try {
+    previousPth = await readFile(entry.pth, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  if (previousPth !== undefined) {
+    if (previousPth.trim() !== entry.runtimeRoot) {
+      throw new CapabilityError('owned-files-changed', '.pth 已不是能力中心写出的版本，已保留现场。')
+    }
+    return { already: true, pth: entry.pth, previousPth }
+  }
+  await beforeMutation({
+    kind: 'python-enable',
+    itemId: item.id,
+    pth: entry.pth,
+    previousPth: undefined,
+    runtimeRoot: entry.runtimeRoot,
+  })
+  await atomicWrite(entry.pth, Buffer.from(`${entry.runtimeRoot}\n`, 'utf8'))
+  return { pth: entry.pth, previousPth: undefined }
+}
+
+export async function rollbackPythonToggle(record) {
+  if (record === null || record === undefined || typeof record.pth !== 'string') return
+  if (record.previousPth === undefined) {
+    await rm(record.pth, { force: true })
+    return
+  }
+  await atomicWrite(record.pth, Buffer.from(record.previousPth, 'utf8'))
+}
+
 export async function rollbackPythonUninstall(record) {
   if (record === null || record === undefined) return
   if (record.previousPth !== undefined) {
@@ -469,14 +542,19 @@ export async function uninstallPython({ item, entry, dataRoot, pythonPackages, o
     throw new CapabilityError('runtime-mismatch', '当前 DSH Python 与安装账本记录不一致，已保留文件。')
   }
   const pth = join(pythonPackages, `capability-center-${item.id}.pth`)
-  const content = await readFile(pth, 'utf8')
-  if (content.trim() !== entry.runtimeRoot) {
+  let content
+  try {
+    content = await readFile(pth, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT' || entry.enabled !== false) throw error
+  }
+  if (content !== undefined && content.trim() !== entry.runtimeRoot) {
     throw new CapabilityError('owned-files-changed', '.pth 已不是能力中心写出的版本，已保留现场。')
   }
   const removed = join(dataRoot, 'removed', `${item.id}-${operationId}`)
   await mkdir(dirname(removed), { recursive: true })
   await rename(entry.runtimeRoot, removed)
-  await rm(pth, { force: true })
+  if (content !== undefined) await rm(pth, { force: true })
   return removed
 }
 

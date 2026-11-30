@@ -1,0 +1,11 @@
+{
+  "package": "dsh-univer-office",
+  "version": "0.6.2",
+  "commit": "98966af4524c0dda55e44b45a8efec173a10ee52",
+  "source": "https://github.com/dream-num/dsh-univer-office/archive/98966af4524c0dda55e44b45a8efec173a10ee52.tar.gz",
+  "sourceArchive": "dsh-univer-office-0.6.2-source.tar.gz",
+  "sourceSha256": "2c162c7355afc90e23287075035e4a659e1f864471b2cade26594dba5fa52d4d",
+  "runtimeArchive": "dsh-univer-office-0.6.2-win32-x64.tgz",
+  "runtimeSha256": "a27ce15e1b8c112eb082c73980a1a44a782a10838e282cd5dd232c5a3fdd34be",
+  "runtimeTarget": "win32-x64"
+}

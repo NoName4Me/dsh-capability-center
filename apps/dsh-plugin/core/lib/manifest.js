@@ -4,7 +4,7 @@ import { assertTrustedSource, trustedPayload } from './signature.js'
 
 export const CATALOG_SCHEMA_VERSION = 2
 export const MAX_ITEMS = 100
-export const MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
+export const MAX_ARTIFACT_BYTES = 96 * 1024 * 1024
 export const MAX_PROMPT_LENGTH = 4_000
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/u
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,100}\/)?[a-z0-9][a-z0-9._-]{0,100}$/u
@@ -55,7 +55,6 @@ function validCompatibility(value) {
 function validCheck(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   if (value.type === 'dependencies-ready') return Object.keys(value).length === 1
-  if (value.type === 'office-smoke') return Object.keys(value).length === 1
   if (value.type === 'plugin-bundle') return Object.keys(value).length === 1
   if (value.type === 'skill-discovery') return value.name === undefined || ID.test(value.name)
   if (value.type === 'named-tool-readonly-call') {
@@ -149,13 +148,6 @@ function validateItem(item, index, base) {
     }
   }
   if (item.checks.some(check => check.type === 'dependencies-ready') && item.type !== 'composite') throw new CapabilityError('invalid-catalog','组合检查只能用于组合能力。')
-  if (item.checks.some(check => check.type === 'office-smoke')
-    && (item.id !== 'office-enhancement' || item.type !== 'composite')) {
-    throw new CapabilityError(
-      'invalid-catalog',
-      'office-smoke 只能用于固定的 office-enhancement 组合能力。',
-    )
-  }
   if (item.checks.some(check => check.type === 'plugin-bundle') && item.type !== 'plugin') {
     throw new CapabilityError(
       'invalid-catalog',

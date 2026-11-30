@@ -1,10 +1,9 @@
 # 项目文档
 
+- [能力中心完整交互文档](capability-center.html)
 - [项目说明](../README.md)
-- [仓库目录与制品说明](development/repository-layout.md)
 - [离线能力包协议与架构](architecture/target-design.md)
 - [管理台部署与联调](development/offline-deployment.md)
-- [实施与验收](development/migration-plan.md)
 - [产品定位](../PRODUCT.md)
 - [宿主兼容与历史实现](../DESIGN.md)
 - [Office 增强技能](../capabilities/office-enhancement/SKILL.md)
@@ -17,3 +16,4 @@
 - [DSH 办公能力核查](research/dsh-builtin-office-rc2.md)
 - [WPS 集成评估](research/wps-local-office-integration.md)
 - [离线 OCR](research/dsh-offline-ocr.md)
+- [Draw.io 画布与原生会话](research/dsh-drawio-canvas.md)

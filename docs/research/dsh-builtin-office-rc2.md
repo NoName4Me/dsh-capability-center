@@ -8,6 +8,8 @@
 
 本轮核对源码、打包配置、依赖锁定文件及上游测试定义，没有在目标 Windows 安装包中执行实机验收，也没有运行上游 Vitest。不能把测试文件中的期望视为本轮测试通过。
 
+当前 Office 增强发布为单个 `office-enhancement` Skill 包，不是组合能力。包内提供固定脚本和 pypdf wheelhouse；安装时创建隔离 Python 环境并继承 DSH 内置 Office 库，不修改宿主 Python。此结构不保留早期“隐藏 Skill + 独立 Python 组件 + composite”模型。
+
 ## 内置技能
 
 [提供者源码](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/skill/skill-office/src/index.ts) 注册七项：
@@ -61,4 +63,6 @@ Windows/不同 CPU 应使用实际目标匹配的引擎；选择规则是优先 
 2. Word/Excel/PPT 复用官方技能、运行时和转换引擎；增强包提供常用任务、输入输出约定与使用示例。
 3. PDF 第一阶段补充合并、拆分、抽页、旋转和文本提取；表格提取与 OCR 按依赖及实际样例单独验收。
 4. 展示“DSH 已内置”的底座与需要安装的增强部分；卸载增强包不移除宿主内置组件。
-5. 用户已表示 WPS 若复杂或不足可以不用，故首版不绑定 WPS。另见 [WPS 本地集成评估](wps-local-office-integration.md)。
+5. Office 增强 `1.2.0` 不把 WPS 或 Microsoft Office 作为安装依赖。若目标机安装了可安全探测的原生应用，可用它执行 Word 域更新、Excel 公式重算和源应用 PDF 导出；可复现的 PDF 和数据批处理继续使用 Python。动画、SmartArt、复杂排版和内容控件仍交给 DSH 内置 Office 技能，只有在目标机样例验证通过后才增加专用自动化入口。另见 [WPS 本地集成评估](wps-local-office-integration.md)。
+
+Excel 的 combine、dedupe 与 split-sheets 属于表头到行的数据转换，会输出新的规范化工作簿，不保留原样式、图表、图片、合并单元格、数据验证和条件格式。需要保真编辑时应使用 DSH 内置 `office-xlsx`。Word 模板填充和 PPT 占位符替换同样只承诺已写明的结构，复杂内容和目标 Office 环境中的视觉结果仍需复核。

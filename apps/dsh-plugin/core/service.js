@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   mkdir,
   readFile,
@@ -12,7 +12,6 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { readJson, atomicWriteJson } from './lib/atomic.js'
-import { readZip, safeRelativePath } from './lib/archive.js'
 import { planCapabilities, validateGraph } from './lib/graph.js'
 import {
   CapabilityError,
@@ -28,9 +27,12 @@ import { CatalogSync } from './lib/catalog-sync.js'
 import { prepareRuntime, verifyRuntime, removeRuntime } from './lib/runtime.js'
 import {
   downloadArtifact,
+  disablePython,
+  enablePython,
   installPython,
   installSkill,
   rollbackPython,
+  rollbackPythonToggle,
   rollbackPythonUninstall,
   rollbackLegacyPythonUninstall,
   rollbackSkill,
@@ -39,7 +41,6 @@ import {
   removeOwnedTree,
   moveVerifiedFiles,
   verifyOwnedFiles,
-  collectDirectoryFiles,
 } from './lib/installers.js'
 
 const runFile = promisify(execFile)
@@ -51,15 +52,6 @@ const MAX_AI_CONTEXT_CHARS = 48 * 1024
 const FEEDBACK_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u
 const LEGACY_IDS = new Set(['report-format', 'dsh-local-sysinfo', 'python-tabulate'])
 const AUTO_CONTINUE_ID = 'dsh-intranet-auto-continue'
-const OFFICE_ROOT_ID = 'office-enhancement'
-const OFFICE_SKILL_ID = 'office-enhancement-skill'
-const PYPDF_ID = 'python-pypdf'
-const PYPDF_VERSION = '7.1.0'
-const PYPDF_WHEEL_SHA256 = '47cca6b24bdcf4c4d65b5f7b8b972535c61710a061261e737688777cfd9a7bfb'
-const OFFICE_SMOKE_SHA256 = '619e5915e526d269f0425bbfb92f4b01f7567fd4d6b0c55cd95dd2d65c7a4698'
-const OFFICE_TOOLS_SHA256 = '8300aacaa7cc5546e9702addcc554e279d50e3cafd4b70fda4b689f478f1baea'
-const OFFICE_SMOKE_PATH = 'scripts/office_smoke.py'
-const OFFICE_TOOLS_PATH = 'scripts/office_tools.py'
 const ENGINE_ROOT = dirname(fileURLToPath(import.meta.url))
 const PAGE_ROOT = join(dirname(ENGINE_ROOT), 'page')
 const STATIC = new Map([
@@ -151,80 +143,6 @@ function parseAiSearchIds(raw, validIds) {
     ids.push(id)
   }
   return ids
-}
-
-function sha256(value) {
-  return createHash('sha256').update(value).digest('hex')
-}
-
-function recordsByPath(records) {
-  return new Map(records.map(record => [record.path, record]))
-}
-
-function exactRecordsMatch(expected, actual) {
-  const expectedByPath = recordsByPath(expected)
-  const actualByPath = recordsByPath(actual)
-  if (expectedByPath.size !== actualByPath.size) return false
-  for (const [path, record] of expectedByPath) {
-    const candidate = actualByPath.get(path)
-    if (candidate?.bytes !== record.bytes || candidate?.sha256 !== record.sha256) return false
-  }
-  return true
-}
-
-function skillArchiveRecords(item, bytes) {
-  const prefix = `${item.id}/`
-  const records = []
-  for (const [path, content] of readZip(bytes)) {
-    if (!path.startsWith(prefix)) {
-      throw new CapabilityError('unsafe-archive', `技能包包含固定目录之外的路径：${path}`)
-    }
-    const relative = path.slice(prefix.length)
-    if (!safeRelativePath(relative)) {
-      throw new CapabilityError('unsafe-path', `技能路径不安全：${relative}`)
-    }
-    records.push({
-      path: relative,
-      bytes: content.byteLength,
-      sha256: sha256(content),
-    })
-  }
-  if (!records.some(record => record.path === 'SKILL.md')) {
-    throw new CapabilityError('invalid-skill', '技能包缺少 SKILL.md。')
-  }
-  return records.sort((left, right) => left.path.localeCompare(right.path))
-}
-
-function wheelRecords(item, bytes) {
-  if (sha256(bytes) !== PYPDF_WHEEL_SHA256) {
-    throw new CapabilityError('hash-mismatch', 'pypdf wheel 与核心固定的可信 SHA-256 不一致。')
-  }
-  const files = readZip(bytes)
-  const distInfo = `${item.install.distribution}-${item.version}.dist-info`
-  const recordBytes = files.get(`${distInfo}/RECORD`)
-  if (recordBytes === undefined) {
-    throw new CapabilityError('invalid-wheel', 'pypdf wheel 缺少 RECORD。')
-  }
-  const records = []
-  for (const line of recordBytes.toString('utf8').split(/\r?\n/u)) {
-    if (!line) continue
-    const [path, encoded] = line.split(',', 2)
-    if (!safeRelativePath(path) || !files.has(path)) {
-      throw new CapabilityError('invalid-wheel', `pypdf RECORD 路径无效：${path}`)
-    }
-    if (encoded !== '') {
-      const match = /^sha256=([A-Za-z0-9_-]{43})$/u.exec(encoded)
-      if (match === null) {
-        throw new CapabilityError('invalid-wheel', `pypdf RECORD 哈希无效：${path}`)
-      }
-      const digest = Buffer.from(match[1], 'base64url').toString('hex')
-      if (digest !== sha256(files.get(path))) {
-        throw new CapabilityError('invalid-wheel', `pypdf RECORD 哈希不匹配：${path}`)
-      }
-      records.push({ path, bytes: files.get(path).byteLength, sha256: digest })
-    }
-  }
-  return records.sort((left, right) => left.path.localeCompare(right.path))
 }
 
 function samePath(left, right) {
@@ -360,6 +278,7 @@ export class CoreService {
       await this.recoverInterrupted()
       if (this.recoveryRequired) return
       await this.migrateLegacy()
+      await this.reconcilePluginEnabledStates().catch(() => undefined)
       await this.syncAllSkills()
       await this.refreshRestartRequired()
       await this.catalogSync.initialize().catch(() => undefined)
@@ -483,6 +402,10 @@ export class CoreService {
       await rollbackPythonUninstall(intent)
       return
     }
+    if (intent.kind === 'python-disable' || intent.kind === 'python-enable') {
+      await rollbackPythonToggle(intent)
+      return
+    }
     if (intent.kind === 'legacy-python-uninstall') {
       await rollbackLegacyPythonUninstall(intent)
       return
@@ -502,7 +425,10 @@ export class CoreService {
       const current = await this.installedBundle(intent.packageName)
       if (current?.installed === true && current.version === intent.beforeVersion) return
       if (current?.installed === true) await this.removePluginForRecovery(intent.packageName)
-      const restored = await manager.installBundle(intent.beforeArchive, this.pluginInstallOptions())
+      const restored = await manager.installBundle(
+        intent.beforeArchive,
+        this.pluginInstallOptions(intent.beforeEnabled !== false),
+      )
       if (!['applied', 'restart-required', 'overridden'].includes(restored?.application)) {
         throw new CapabilityError(
           'recovery-install-failed',
@@ -515,6 +441,24 @@ export class CoreService {
           'recovery-install-unverified',
           `插件 ${intent.packageName} 恢复后版本与账本不一致。`,
         )
+      }
+      return
+    }
+    if (intent.kind === 'plugin-toggle') {
+      const manager = this.pluginManager()
+      if (typeof manager?.setBundleEnabled !== 'function') {
+        throw new CapabilityError('recovery-unverifiable', 'DSH 未提供 setBundleEnabled，无法恢复插件启停状态。')
+      }
+      const result = await manager.setBundleEnabled(intent.packageName, intent.beforeEnabled === true)
+      if (!['applied', 'restart-required'].includes(result?.application)) {
+        throw new CapabilityError(
+          'recovery-toggle-failed',
+          `恢复插件 ${intent.packageName} 启停状态失败：${result?.error?.diagnostic ?? result?.application ?? '无结果'}`,
+        )
+      }
+      const after = await this.installedBundle(intent.packageName)
+      if (after?.installed === true && after.enabled !== (intent.beforeEnabled === true)) {
+        throw new CapabilityError('recovery-toggle-unverified', `插件 ${intent.packageName} 恢复后启停状态不一致。`)
       }
       return
     }
@@ -633,6 +577,31 @@ export class CoreService {
     }
   }
 
+  async reconcilePluginEnabledStates() {
+    const manager = this.pluginManager()
+    if (typeof manager?.listBundles !== 'function') return false
+    const bundles = await manager.listBundles()
+    if (!Array.isArray(bundles)) return false
+    let changed = false
+    for (const entry of this.ledger.list().filter(candidate => candidate.type === 'plugin')) {
+      const packageName = entry.manifest?.install?.packageName
+      if (typeof packageName !== 'string') continue
+      const bundle = bundles.find(candidate => candidate?.name === packageName)
+      if (bundle?.installed !== true || typeof bundle.enabled !== 'boolean') continue
+      if (entry.enabled !== bundle.enabled) {
+        entry.enabled = bundle.enabled
+        if (!bundle.enabled) {
+          entry.latestHealth = { status: 'disabled', detail: `插件 ${packageName} 已在 DSH 中停用。` }
+        } else if (entry.latestHealth?.status === 'disabled') {
+          entry.latestHealth = { status: 'unknown', detail: '插件已在 DSH 中启用，等待检查。' }
+        }
+        changed = true
+      }
+    }
+    if (changed) await this.ledger.write()
+    return changed
+  }
+
   skillRegistry() {
     return this.ctx.skills ?? this.ctx.get?.('skills')
   }
@@ -694,10 +663,21 @@ export class CoreService {
 
   async syncSkill(entry) {
     const target = join(this.home, 'skills', entry.id)
-    const raw = await readFile(join(target, 'SKILL.md'), 'utf8')
-    const parsed = skillName(raw)
-    if (parsed.name !== entry.id || !parsed.description) {
-      throw new CapabilityError('invalid-skill', `技能 ${entry.id} 的 SKILL.md 名称或说明无效。`)
+    const enabled = entry.enabled !== false
+    let parsed
+    if (enabled) {
+      const raw = await readFile(join(target, 'SKILL.md'), 'utf8')
+      parsed = skillName(raw)
+      if (parsed.name !== entry.id || !parsed.description) {
+        throw new CapabilityError('invalid-skill', `技能 ${entry.id} 的 SKILL.md 名称或说明无效。`)
+      }
+    } else {
+      parsed = {
+        description: typeof entry.manifest?.description === 'string' && entry.manifest.description.trim() !== ''
+          ? entry.manifest.description
+          : `技能 ${entry.id} 已停用。`,
+        content: '',
+      }
     }
     const registry = this.skillRegistry()
     if (registry === undefined || typeof registry.register !== 'function') return false
@@ -711,7 +691,7 @@ export class CoreService {
       source: 'custom',
       provider: 'capability-center',
       resourceBase: { kind: 'directory', path: target.split(sep).join('/') },
-      invocation: { modelInvocable: true, userInvocable: true },
+      invocation: { modelInvocable: enabled, userInvocable: enabled },
     })
     this.skillDisposers.set(entry.id, disposer)
     return true
@@ -902,6 +882,9 @@ export class CoreService {
     const snapshot=await this.catalogSync.snapshot(serverUrl)
     const catalog = this.mergedCatalog(online ?? snapshot.catalog)
     const summary=await this.updateSummary(serverUrl,{force:false,configure:false})
+    if (!this.hasPendingActions()) {
+      await this.reconcilePluginEnabledStates().catch(() => undefined)
+    }
     const localStates = {}
     for (const item of catalog.items) {
       localStates[item.id] = await this.quickState(item, this.ledger.get(item.id))
@@ -950,11 +933,27 @@ export class CoreService {
       try { await stat(entry.runtimeRoot) } catch { filesPresent = false }
     }
     const health = entry.latestHealth ?? { status: 'unknown', detail: '尚未检查' }
+    const enabled = entry.enabled !== false
+    const toggleHint = this.toggleUnavailableReason(item, entry)
+    const activation = !enabled
+      ? (health.status === 'restart-required' ? 'restart-required' : 'disabled')
+      : health.status === 'restart-required' ? 'restart-required' : filesPresent ? health.status : 'failed'
+    const detail = !filesPresent
+      ? '账本记录了安装，但受管文件缺失'
+      : !enabled
+        ? (health.status === 'restart-required'
+          ? '已停用，等待重启后旧运行态退出'
+          : '已停用，安装文件保留')
+        : health.detail
     return {
       installed: true,
-      ready: filesPresent && health.status === 'ready',
-      activation: health.status === 'restart-required' ? 'restart-required' : filesPresent ? health.status : 'failed',
-      detail: filesPresent ? health.detail : '账本记录了安装，但受管文件缺失',
+      enabled,
+      togglable: toggleHint === undefined,
+      toggleHint,
+      ready: enabled && filesPresent && health.status === 'ready',
+      activation,
+      healthStatus: health.status,
+      detail,
       currentVersion: entry.version,
       source: entry.source,
       legacy: entry.legacy === true,
@@ -966,6 +965,17 @@ export class CoreService {
     }
   }
 
+  toggleUnavailableReason(item, entry) {
+    if (item.type === 'composite') {
+      return '能力包由组成项管理，不支持单独启停。'
+    }
+    if (item.type === 'python'
+      && (typeof entry.pth !== 'string' || typeof entry.runtimeRoot !== 'string')) {
+      return '旧版 Python 安装缺少启停记录，请卸载后重新安装再使用开关。'
+    }
+    return undefined
+  }
+
   startAction(serverUrl, itemId, action) {
     if (this.disposed || !this.acceptingWork) {
       throw new CapabilityError('disposed', '能力中心核心正在关闭或切换。')
@@ -973,7 +983,7 @@ export class CoreService {
     if (this.recoveryRequired) {
       throw new CapabilityError('recovery-required', '存在无法证明已恢复的中断操作；请先处理恢复提示再继续。')
     }
-    if (!['install', 'update', 'uninstall', 'diagnose'].includes(action)) {
+    if (!['install', 'update', 'uninstall', 'diagnose', 'enable', 'disable'].includes(action)) {
       throw new CapabilityError('invalid-action', '未知操作。')
     }
     if (typeof itemId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(itemId)) {
@@ -1038,16 +1048,23 @@ export class CoreService {
     const state = this.ledger.get(itemId)
     const localItem = state === undefined ? undefined : localDisplayItem(state)
     const onlineItem = online?.items.find(candidate => candidate.id === itemId)
-    const item = ['uninstall', 'diagnose'].includes(action) ? localItem : onlineItem
-    if (item === undefined) throw new CapabilityError('unknown-item', '目录与本机账本中都没有该能力。')
+    const item = ['uninstall', 'diagnose', 'enable', 'disable'].includes(action) ? localItem : onlineItem
+    if (item === undefined) {
+      if (action === 'enable' || action === 'disable') {
+        throw new CapabilityError('not-installed', '该能力尚未安装，无法启停。')
+      }
+      throw new CapabilityError('unknown-item', '目录与本机账本中都没有该能力。')
+    }
     if (item.hidden === true || localItem?.hidden === true) {
       throw new CapabilityError(
         'component-only',
-        '该条目是 Office 增强的隐藏组件，请通过 office-enhancement 组合统一安装、检查或卸载。',
+        '隐藏组件不能单独安装、检查、启停或卸载。',
       )
     }
     if (action === 'uninstall') return await this.uninstall(item, operation)
     if (action === 'diagnose') return await this.diagnose(item, operation)
+    if (action === 'enable') return await this.setCapabilityEnabled(item, true, operation)
+    if (action === 'disable') return await this.setCapabilityEnabled(item, false, operation)
     if (onlineError !== undefined) throw onlineError
     if (online === undefined) throw new CapabilityError('catalog-unavailable', '安装或更新需要连接内网目录。')
     if (action === 'update') return await this.update(online, item, operation)
@@ -1059,7 +1076,6 @@ export class CoreService {
     const plan = planCapabilities(catalog, rootId)
     const artifacts = new Map()
     const reuse = new Map()
-    const externalPypdf = new Map()
     const needsPython = plan.order.some(item => item.type === 'python'
       || item.compatibility?.python !== undefined || item.runtime?.python !== undefined)
     this.transition(operation, 'running', '检查安装环境', { progress: 0.08 })
@@ -1076,7 +1092,7 @@ export class CoreService {
             await verifyOwnedFiles(existing.runtimeRoot, existing.ownedFiles)
           }
           const health = await this.runChecks(item, existing)
-          if (!['ready', 'restart-required'].includes(health.status)) {
+          if (!['ready', 'restart-required', 'disabled'].includes(health.status)) {
             throw new CapabilityError(
               'reuse-check-failed',
               `${item.name} 已有同版本受管安装，但复用前检查失败：${health.detail}`,
@@ -1084,19 +1100,6 @@ export class CoreService {
           }
           reuse.set(item.id, health)
           continue
-        }
-        if (item.id === PYPDF_ID && existing === undefined) {
-          const probe = await this.pypdfMetadata(pythonRuntime)
-          if (probe.present || probe.unknownModule) {
-            if (probe.count !== 1 || probe.versions?.[0] !== item.version
-              || probe.originVerified !== true) {
-              throw new CapabilityError(
-                'pypdf-conflict',
-                `本机已有不兼容或无法唯一确认的 pypdf（${probe.versions.join(', ') || 'unknown'}），拒绝覆盖；请先由原管理者处理。`,
-              )
-            }
-            externalPypdf.set(item.id, probe)
-          }
         }
         this.transition(operation, 'running', `下载并校验 ${item.name}`, {
           progress: 0.12 + (index / plan.order.length) * 0.36,
@@ -1108,8 +1111,6 @@ export class CoreService {
       ...plan,
       artifacts,
       reuse,
-      externalPypdf,
-      borrowed: new Map(),
       pythonRuntime,
     }
   }
@@ -1162,6 +1163,210 @@ export class CoreService {
     return await this.applyPlan(plan, operation, { action: 'update', rootId: item.id })
   }
 
+  async setCapabilityEnabled(item, enabled, operation) {
+    const entry = this.ledger.get(item.id)
+    if (entry === undefined) throw new CapabilityError('not-installed', '该能力尚未安装。')
+    const toggleHint = this.toggleUnavailableReason(item, entry)
+    if (toggleHint !== undefined) {
+      throw new CapabilityError('not-toggleable', toggleHint)
+    }
+    const current = entry.enabled !== false
+    if (current === enabled) {
+      return {
+        status: 'ready',
+        phase: enabled ? '已启用' : '已停用',
+        activation: enabled ? 'enabled' : 'disabled',
+        output: { enabled },
+        log: '能力启停状态未发生变化。',
+      }
+    }
+    if (!enabled) {
+      const owners = (entry.dependencyOwners ?? []).filter(id => {
+        const owner = this.ledger.get(id)
+        return owner !== undefined && owner.enabled !== false
+      })
+      if (owners.length > 0) {
+        throw new CapabilityError(
+          'dependency-in-use',
+          `该能力仍被 ${owners.join('、')} 使用；请先停用或卸载使用方。`,
+        )
+      }
+    }
+    if (enabled) {
+      for (const dependency of item.dependencies ?? []) {
+        const child = this.ledger.get(dependency.id)
+        if (child === undefined) {
+          throw new CapabilityError('dependency-missing', `依赖 ${dependency.id} 尚未安装。`)
+        }
+        if (child.enabled === false) {
+          throw new CapabilityError('dependency-disabled', `依赖 ${dependency.id} 已停用，请先启用依赖。`)
+        }
+      }
+    }
+
+    this.transition(operation, 'running', enabled ? '启用能力' : '停用能力', { progress: 0.25 })
+    const before = this.ledger.snapshot()
+    await this.ledger.begin({
+      operationId: operation.id,
+      action: enabled ? 'enable' : 'disable',
+      itemId: item.id,
+      beforeVersion: entry.version,
+      targetVersion: entry.version,
+    })
+    try {
+      entry.enabled = enabled
+      let result
+      if (item.type === 'plugin') {
+        result = await this.togglePlugin(item, entry, enabled, operation, current)
+      } else if (item.type === 'skill') {
+        result = await this.toggleSkill(item, entry, enabled)
+      } else if (item.type === 'python') {
+        result = await this.togglePython(item, entry, enabled, operation)
+      } else {
+        throw new CapabilityError('unsupported-type', `不支持的能力类型：${item.type}`)
+      }
+      entry.lastOperation = `${enabled ? 'enable' : 'disable'}:${operation.id}`
+      if (result.health !== undefined) entry.latestHealth = result.health
+      await this.ledger.commit(operation.id)
+      await this.syncAllSkills()
+      const restartRequired = result.restartRequired === true || result.health?.status === 'restart-required'
+      return {
+        status: restartRequired ? 'restart-required' : 'ready',
+        phase: restartRequired
+          ? (enabled ? '已启用，等待重启' : '已停用，等待重启')
+          : (enabled ? '已启用' : '已停用'),
+        activation: restartRequired ? 'restart-required' : enabled ? 'enabled' : 'disabled',
+        output: { enabled, ...(result.output ?? {}) },
+        log: result.log ?? (enabled ? '能力已启用。' : '能力已停用，安装文件保留。'),
+      }
+    } catch (error) {
+      try {
+        await this.rollbackJournalIntents(await this.latestJournal(operation.id))
+        this.ledger.restore(before)
+        await this.ledger.write()
+        await this.resyncSkillsAfterRollback(await this.latestJournal(operation.id))
+        await this.ledger.close(operation.id)
+      } catch (rollbackError) {
+        this.recoveryRequired = true
+        const message = `启停失败，且回滚无法完整证明：${messageOf(rollbackError)}`
+        this.recoveryMessages.push(`${operation.id}: ${message}`)
+        await this.ledger.updateJournal(operation.id, {
+          phase: 'recovery-required',
+          recoveryRequired: true,
+          failure: messageOf(error),
+          rollbackFailure: messageOf(rollbackError),
+        }).catch(() => undefined)
+        throw new CapabilityError('rollback-incomplete', `${messageOf(error)}；${message}`)
+      }
+      throw error
+    }
+  }
+
+  async togglePlugin(item, entry, enabled, operation, beforeEnabled) {
+    const manager = this.pluginManager()
+    if (typeof manager?.setBundleEnabled !== 'function') {
+      throw new CapabilityError('dsh-capability-missing', 'DSH 未提供 pluginManager.setBundleEnabled。')
+    }
+    const packageName = item.install?.packageName ?? entry.manifest?.install?.packageName
+    if (typeof packageName !== 'string' || packageName === '') {
+      throw new CapabilityError('invalid-plugin-entry', '插件账本缺少固定 packageName。')
+    }
+    await this.ledger.appendIntent(operation.id, {
+      kind: 'plugin-toggle',
+      itemId: item.id,
+      packageName,
+      beforeEnabled,
+      targetEnabled: enabled,
+    })
+    const result = await manager.setBundleEnabled(packageName, enabled)
+    if (!['applied', 'restart-required'].includes(result?.application)) {
+      throw new CapabilityError(
+        'plugin-toggle-failed',
+        `${enabled ? '启用' : '停用'}插件失败：${result?.error?.diagnostic ?? result?.application ?? '无结果'}`,
+      )
+    }
+    const bundle = await this.installedBundle(packageName).catch(() => undefined)
+    if (bundle?.installed === true && bundle.enabled !== enabled) {
+      throw new CapabilityError(
+        'plugin-toggle-unverified',
+        `插件 ${packageName} 的宿主状态未变为${enabled ? '启用' : '停用'}。`,
+      )
+    }
+    const health = enabled
+      ? await this.runChecks(localDisplayItem({ ...entry, enabled: true }), {
+        ...entry,
+        enabled: true,
+      })
+      : {
+        status: result.application === 'restart-required' ? 'restart-required' : 'disabled',
+        detail: result.application === 'restart-required'
+          ? `插件 ${packageName} 已停用，等待重启后旧运行态退出。`
+          : `插件 ${packageName} 已在 DSH 中停用。`,
+      }
+    if (enabled && !['ready', 'restart-required', 'disabled'].includes(health.status)) {
+      throw new CapabilityError('plugin-enable-check-failed', health.detail)
+    }
+    return {
+      health,
+      restartRequired: result.application === 'restart-required',
+      output: { packageName, application: result.application },
+      log: enabled
+        ? health.status === 'disabled'
+          ? '插件已启用，但仍有运行行被单独停用。'
+          : '插件已启用。'
+        : '插件已停用，安装文件保留。',
+    }
+  }
+
+  async toggleSkill(_item, entry, enabled) {
+    const next = { ...entry, enabled }
+    const registered = await this.syncSkill(next)
+    if (registered !== true) {
+      throw new CapabilityError('skill-registry-unavailable', 'DSH 技能注册表不可用，无法应用启停状态。')
+    }
+    if (enabled) {
+      const health = await this.runChecks(localDisplayItem(next), next)
+      if (!['ready', 'restart-required'].includes(health.status)) {
+        throw new CapabilityError('skill-enable-check-failed', health.detail)
+      }
+      return { health, output: { provider: 'capability-center' } }
+    }
+    return {
+      health: { status: 'disabled', detail: `技能 ${entry.id} 已停用，安装文件保留。` },
+      output: { provider: 'capability-center' },
+    }
+  }
+
+  async togglePython(item, entry, enabled, operation) {
+    if (enabled) {
+      await enablePython({
+        item,
+        entry,
+        beforeMutation: async intent => {
+          await this.ledger.appendIntent(operation.id, { ...intent, itemId: item.id })
+        },
+      })
+      const health = await this.runChecks(localDisplayItem({ ...entry, enabled: true }), {
+        ...entry,
+        enabled: true,
+      })
+      if (health.status !== 'ready') {
+        throw new CapabilityError('python-enable-check-failed', health.detail)
+      }
+      return { health }
+    }
+    await disablePython({
+      item,
+      entry,
+      beforeMutation: async intent => {
+        await this.ledger.appendIntent(operation.id, { ...intent, itemId: item.id })
+      },
+    })
+    return {
+      health: { status: 'disabled', detail: `Python 库 ${item.id} 已停用，安装文件保留。` },
+    }
+  }
+
   versionAtLeast(left, right) {
     return compareVersions(left, right) >= 0
   }
@@ -1171,38 +1376,24 @@ export class CoreService {
       const entry = this.ledger.get(item.id)
       if (entry !== undefined) {
         if(entry.type!==item.type)throw new CapabilityError('implementation-changed', '能力实现类型已变更，请先卸载旧版本再安装新版本。')
-        if ((entry.preexisting === true || entry.borrowed === true || entry.legacy === true)
+        if ((entry.preexisting === true || entry.legacy === true)
           && entry.version !== item.version) {
           throw new CapabilityError(
             'preexisting-version-conflict',
-            `${item.name} 的现有${entry.borrowed === true ? '借用' : '预先存在'}版本为 ${entry.version}，目标固定为 ${item.version}；能力中心不会覆盖该安装。`,
+            `${item.name} 的现有版本为 ${entry.version}，目标固定为 ${item.version}；能力中心不会覆盖该安装。`,
           )
         }
         continue
       }
       if (plan.reuse.has(item.id)) continue
-      if (item.type === 'skill' && item.id === OFFICE_SKILL_ID) {
+      if (item.type === 'skill') {
         try {
           const target = join(this.home, 'skills', item.id)
           await stat(target)
-          const artifact = plan.artifacts.get(item.id)
-          if (artifact === undefined) {
-            throw new CapabilityError('artifact-missing', `技能 ${item.id} 缺少用于一致性校验的制品。`)
-          }
-          const expected = skillArchiveRecords(item, await readFile(artifact))
-          const actual = await collectDirectoryFiles(target)
-          if (!exactRecordsMatch(expected, actual)) {
-            throw new CapabilityError(
-              'preexisting-skill-conflict',
-              `技能目录 ${item.id} 已存在，但文件内容与固定制品不一致；拒绝覆盖或借用。`,
-            )
-          }
-          plan.borrowed.set(item.id, {
-            type: 'skill',
-            runtimeRoot: target,
-            ownedFiles: expected,
-            source: 'preexisting-skill',
-          })
+          throw new CapabilityError(
+            'preexisting-skill-conflict',
+            `技能目录 ${item.id} 已存在但没有能力中心账本；拒绝覆盖。`,
+          )
         } catch (error) {
           if (error?.code !== 'ENOENT') throw error
         }
@@ -1216,143 +1407,13 @@ export class CoreService {
       if (item.type === 'python') {
         const runtime = await this.workspaceDependencies().catch(() => undefined)
         if (runtime !== undefined) {
-          if (item.id === PYPDF_ID && plan.externalPypdf.has(item.id)) {
-            const artifact = plan.artifacts.get(item.id)
-            if (artifact === undefined) {
-              throw new CapabilityError('artifact-missing', 'pypdf 借用校验缺少固定 wheel。')
-            }
-            const expected = wheelRecords(item, await readFile(artifact))
-            let actual
-            try {
-              actual = await this.pypdfFileRecords(plan.externalPypdf.get(item.id), expected)
-            } catch (error) {
-              throw new CapabilityError(
-                'pypdf-conflict',
-                `本机 pypdf 文件与可信 wheel RECORD 不一致或无法读取：${messageOf(error)}`,
-              )
-            }
-            if (!exactRecordsMatch(expected, actual)) {
-              throw new CapabilityError(
-                'pypdf-conflict',
-                '本机 pypdf 元数据版本相同，但文件或 RECORD 与可信 wheel 不一致；拒绝借用。',
-              )
-            }
-            plan.borrowed.set(item.id, {
-              type: 'python',
-              runtimeRoot: plan.externalPypdf.get(item.id).root,
-              pythonPackages: runtime.pythonPackages,
-              ownedFiles: expected,
-              source: 'preexisting-python',
-            })
-            continue
-          }
-          if (item.id === PYPDF_ID) {
-            const probe = await this.pypdfMetadata(runtime).catch(() => undefined)
-            if (probe?.present === true || probe?.unknownModule === true) {
-              throw new CapabilityError(
-                'pypdf-conflict',
-                '本机 pypdf 状态无法通过固定预检，拒绝覆盖。',
-              )
-            }
-          } else {
-            const probe = await this.pythonImport(runtime, item.install.module).catch(() => undefined)
-            if (probe?.version !== undefined) {
-              throw new CapabilityError('preexisting-capability', `Python 模块 ${item.install.module} 已由其他来源提供，拒绝覆盖。`)
-            }
+          const probe = await this.pythonImport(runtime, item.install.module).catch(() => undefined)
+          if (probe?.version !== undefined) {
+            throw new CapabilityError('preexisting-capability', `Python 模块 ${item.install.module} 已由其他来源提供，拒绝覆盖。`)
           }
         }
       }
     }
-  }
-
-  async pypdfMetadata(runtime) {
-    const source = [
-      'import importlib.metadata as metadata',
-      'import importlib.util as util',
-      'import json',
-      'matches = []',
-      'for distribution in metadata.distributions():',
-      '    name = (distribution.metadata.get("Name") or "").strip().lower()',
-      '    if name == "pypdf":',
-      '        matches.append({',
-      '            "version": distribution.version,',
-      '            "root": str(distribution.locate_file(""))',
-      '        })',
-      'try:',
-      '    spec = util.find_spec("pypdf")',
-      'except (ImportError, ValueError):',
-      '    spec = None',
-      'origin = getattr(spec, "origin", None)',
-      'origin_verified = False',
-      'if len(matches) == 1 and isinstance(origin, str):',
-      '    expected = (metadata.distribution("pypdf").locate_file("pypdf/__init__.py"))',
-      '    try:',
-      '        origin_verified = __import__("pathlib").Path(origin).resolve() == __import__("pathlib").Path(expected).resolve()',
-      '    except OSError:',
-      '        origin_verified = False',
-      'result = {',
-      '    "present": len(matches) > 0,',
-      '    "unknownModule": bool(spec is not None and not matches),',
-      '    "count": len(matches),',
-      '    "versions": sorted({value["version"] for value in matches}),',
-      '    "root": matches[0]["root"] if len(matches) == 1 else None,',
-      '    "origin": origin,',
-      '    "originVerified": origin_verified',
-      '}',
-      'print(json.dumps(result, ensure_ascii=False))',
-    ].join('\n')
-    const probe = await runFile(runtime.python, ['-I', '-c', source], {
-      timeout: 20_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-      encoding: 'utf8',
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-    })
-    return JSON.parse(probe.stdout.trim())
-  }
-
-  async pypdfFileRecords(probe, expected) {
-    const runtime = await this.workspaceDependencies()
-    const encoded = Buffer.from(JSON.stringify(expected.map(record => record.path)), 'utf8')
-      .toString('base64')
-    const source = [
-      'import base64, hashlib, importlib.metadata as metadata, json, os, sys',
-      'from pathlib import Path',
-      'paths = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))',
-      'distribution = metadata.distribution("pypdf")',
-      'base = Path(distribution.locate_file("")).resolve()',
-      'records = []',
-      'for relative in paths:',
-      '    current = Path(distribution.locate_file(relative))',
-      '    resolved = current.resolve()',
-      '    if not resolved.is_relative_to(base):',
-      '        raise RuntimeError(f"path escapes distribution root: {relative}")',
-      '    if not current.is_file():',
-      '        raise RuntimeError(f"expected package file is missing: {relative}")',
-      '    content = current.read_bytes()',
-      '    records.append({',
-      '        "path": relative,',
-      '        "bytes": len(content),',
-      '        "sha256": hashlib.sha256(content).hexdigest()',
-      '    })',
-      'print(json.dumps(records, ensure_ascii=False))',
-    ].join('\n')
-    if (typeof probe.root !== 'string') {
-      throw new CapabilityError('pypdf-conflict', 'pypdf 发行版根目录无法唯一确认。')
-    }
-    const result = await runFile(runtime.python, [
-      '-I',
-      '-c',
-      source,
-      encoded,
-    ], {
-      timeout: 30_000,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-      encoding: 'utf8',
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-    })
-    return JSON.parse(result.stdout.trim())
   }
 
   async applyPlan(plan, operation, { action, rootId }) {
@@ -1374,16 +1435,6 @@ export class CoreService {
           await this.recordComposite(item, plan, rootId)
           continue
         }
-        if (existing === undefined && plan.borrowed.has(item.id)) {
-          this.ledger.value.entries[item.id] = this.borrowedEntry(
-            item,
-            plan.borrowed.get(item.id),
-            operation,
-          )
-          await this.addOwners(item.id, plan.owners[item.id] ?? [], item.id === rootId)
-          await this.fault('child-installed', { itemId: item.id, version: item.version })
-          continue
-        }
         if (existing?.version === item.version) {
           await this.addOwners(item.id, plan.owners[item.id] ?? [], item.id === rootId)
           continue
@@ -1402,6 +1453,7 @@ export class CoreService {
             itemId: item.id,
             packageName: existing.manifest.install.packageName,
             beforeVersion: existing.version,
+            beforeEnabled: existing.enabled !== false,
             targetVersion: item.version,
             beforeArchive: existing.artifacts[0],
           })
@@ -1425,7 +1477,8 @@ export class CoreService {
         const health = await this.runChecks(item, this.ledger.get(item.id))
         this.ledger.get(item.id).latestHealth = health
         if (health.status === 'restart-required') restartRequired = true
-        if (!['ready', 'restart-required'].includes(health.status)) {
+        const disabled = this.ledger.get(item.id)?.enabled === false && health.status === 'disabled'
+        if (!disabled && !['ready', 'restart-required'].includes(health.status)) {
           failures.push(`${item.name}: ${health.detail}`)
         }
       }
@@ -1487,6 +1540,7 @@ export class CoreService {
       id: item.id,
       type: 'composite',
       version: item.version,
+      enabled: true,
       source: 'intranet',
       manifest: serializableItem(item),
       ownedFiles: [],
@@ -1500,27 +1554,6 @@ export class CoreService {
     }
   }
 
-  borrowedEntry(item, borrowed, operation) {
-    return {
-      id: item.id,
-      type: item.type,
-      version: item.version,
-      source: borrowed.source,
-      manifest: serializableItem(item),
-      ownedFiles: borrowed.ownedFiles,
-      runtimeRoot: borrowed.runtimeRoot,
-      pythonPackages: borrowed.pythonPackages,
-      artifactRoot: null,
-      artifacts: [],
-      dependencyOwners: [],
-      rootInstalled: false,
-      preexisting: true,
-      borrowed: true,
-      latestHealth: { status: 'unknown', detail: '已按固定哈希借用，等待检查' },
-      lastOperation: `borrow:${operation.id}`,
-    }
-  }
-
   async addOwners(itemId, ownerIds, rootInstalled) {
     const entry = this.ledger.get(itemId)
     if (entry === undefined) return
@@ -1530,6 +1563,8 @@ export class CoreService {
 
   async installOne(item, artifact, operation, journal) {
     const bytes = await readFile(artifact)
+    const current = this.ledger.get(item.id)
+    const enabled = current?.enabled !== false
     if (item.type === 'skill') {
       const installed = await installSkill({
         item,
@@ -1542,12 +1577,17 @@ export class CoreService {
         },
       })
       await this.ledger.addStep(operation.id, { step: 'skill-installed', itemId: item.id })
-      await this.syncSkill({ id: item.id }).catch(() => undefined)
+      await this.syncSkill({
+        id: item.id,
+        enabled,
+        manifest: serializableItem(item),
+      }).catch(() => undefined)
       return {
         entry: {
           id: item.id,
           type: item.type,
           version: item.version,
+          enabled,
           source: 'intranet',
           manifest: serializableItem(item),
           ownedFiles: installed.ownedFiles,
@@ -1573,12 +1613,19 @@ export class CoreService {
           await this.ledger.appendIntent(operation.id, { ...intent, itemId: item.id })
         },
       })
+      if (!enabled) {
+        await disablePython({
+          item,
+          entry: installed,
+        })
+      }
       await this.ledger.addStep(operation.id, { step: 'python-installed', itemId: item.id })
       return {
         entry: {
           id: item.id,
           type: item.type,
           version: item.version,
+          enabled,
           source: 'intranet',
           manifest: serializableItem(item),
           ownedFiles: installed.ownedFiles,
@@ -1607,7 +1654,7 @@ export class CoreService {
         targetVersion: item.version,
         beforeVersion: old?.version ?? null,
       })
-      const result = await manager.installBundle(artifact, this.pluginInstallOptions(true))
+      const result = await manager.installBundle(artifact, this.pluginInstallOptions(enabled))
       if (!['applied', 'restart-required', 'overridden'].includes(result?.application)) {
         throw new CapabilityError('plugin-install-failed',
           `插件安装失败：${result?.error?.diagnostic ?? result?.application ?? '无结果'}`)
@@ -1618,6 +1665,7 @@ export class CoreService {
           id: item.id,
           type: item.type,
           version: item.version,
+          enabled,
           source: 'intranet',
           manifest: serializableItem(item),
           ownedFiles: [{
@@ -1646,20 +1694,13 @@ export class CoreService {
     if(entry.manifest?.runtime){
       try{await verifyRuntime(this.dataRoot,{...item,runtime:entry.manifest.runtime},entry.auxRuntime)}catch(error){return {status:'failed',detail:messageOf(error)}}
     }
+    if (entry.enabled === false) return await this.runDisabledChecks(item, entry)
     if (!Array.isArray(item.checks) || item.checks.length === 0) {
       return { status: 'failed', detail: '本机账本缺少可执行检查声明，已保留安装文件。' }
     }
-    if (item.id === PYPDF_ID) {
-      return await this.checkPypdf(item, entry)
-    }
     for (const check of item.checks) {
       if(check.type==='dependencies-ready'){
-        for(const dep of item.dependencies??[]){const child=this.ledger.get(dep.id);if(!child||child.version!==dep.version||!['ready','restart-required'].includes(child.latestHealth?.status))return {status:'failed',detail:'组合依赖未就绪：'+dep.id};if(child.latestHealth.status==='restart-required')return {status:'restart-required',detail:'组合依赖等待重启：'+dep.id}}
-        continue
-      }
-      if (check.type === 'office-smoke') {
-        const health = await this.checkOfficeSmoke(item)
-        if (health.status !== 'ready') return health
+        for(const dep of item.dependencies??[]){const child=this.ledger.get(dep.id);if(!child||child.version!==dep.version||child.enabled===false||!['ready','restart-required'].includes(child.latestHealth?.status))return {status:'failed',detail:'组合依赖未就绪：'+dep.id};if(child.latestHealth.status==='restart-required')return {status:'restart-required',detail:'组合依赖等待重启：'+dep.id}}
         continue
       }
       if (!['plugin-bundle', 'skill-discovery', 'named-tool-readonly-call', 'python-import', 'python-function']
@@ -1679,6 +1720,9 @@ export class CoreService {
           const definition = await this.skillRegistry()?.get?.(checkedId, { signal: AbortSignal.timeout(3_000) })
           if (definition?.provider !== 'capability-center') {
             return { status: 'failed', detail: `技能 ${checkedId} 文件存在，但 DSH 尚未发现能力中心注册的版本` }
+          }
+          if (definition.invocation?.modelInvocable === false || definition.invocation?.userInvocable === false) {
+            return { status: 'failed', detail: `技能 ${checkedId} 仍处于停用状态` }
           }
         } catch (error) {
           return { status: 'failed', detail: `技能发现失败：${messageOf(error)}` }
@@ -1733,6 +1777,44 @@ export class CoreService {
     return { status: 'ready', detail: '自动检查通过', checkedAt: new Date().toISOString() }
   }
 
+  async runDisabledChecks(item, entry) {
+    if (item.type === 'plugin') {
+      const health = await this.checkPluginBundle(item, entry)
+      if (health.status === 'disabled' && health.disabledBy === 'bundle') return health
+      if (health.status === 'missing') return health
+      return {
+        status: 'failed',
+        detail: `账本记录为停用，但插件 ${item.install?.packageName ?? item.id} 在 DSH 中仍处于运行态。`,
+      }
+    }
+    if (item.type === 'skill') {
+      try {
+        await readFile(join(this.home, 'skills', item.id, 'SKILL.md'), 'utf8')
+      } catch {
+        return { status: 'failed', detail: `技能 ${item.id} 的 SKILL.md 缺失。` }
+      }
+      return { status: 'disabled', detail: `技能 ${item.id} 已停用，安装文件保留。` }
+    }
+    if (item.type === 'python') {
+      try {
+        const runtime = await stat(entry.runtimeRoot)
+        if (!runtime.isDirectory()) throw new Error('not-directory')
+      } catch {
+        return { status: 'failed', detail: `Python 库 ${item.id} 的运行目录缺失。` }
+      }
+      if (typeof entry.pth === 'string') {
+        try {
+          await readFile(entry.pth, 'utf8')
+          return { status: 'failed', detail: `Python 库 ${item.id} 的 .pth 仍然存在。` }
+        } catch (error) {
+          if (error?.code !== 'ENOENT') return { status: 'failed', detail: messageOf(error) }
+        }
+      }
+      return { status: 'disabled', detail: `Python 库 ${item.id} 已停用，安装文件保留。` }
+    }
+    return { status: 'failed', detail: '该能力类型不支持停用检查。' }
+  }
+
   async checkPluginBundle(item, entry) {
     const packageName = item.install?.packageName
     if (typeof packageName !== 'string' || packageName === '') {
@@ -1772,7 +1854,7 @@ export class CoreService {
       }
     }
     if (bundle.enabled !== true) {
-      return { status: 'disabled', detail: `插件 ${packageName} 已在 DSH 中停用。` }
+      return { status: 'disabled', disabledBy: 'bundle', detail: `插件 ${packageName} 已在 DSH 中停用。` }
     }
     const rows = Array.isArray(bundle.rows) ? bundle.rows : []
     if (rows.length === 0) {
@@ -1806,7 +1888,7 @@ export class CoreService {
         }
       }
       if (plugin.enabled !== true) {
-        return { status: 'disabled', detail: `插件 ${packageName} 的运行行已停用。` }
+        return { status: 'disabled', disabledBy: 'row', detail: `插件 ${packageName} 的运行行已停用。` }
       }
       if (plugin.fiberPhase === 'failed') {
         return { status: 'failed', detail: `插件 ${packageName} 的运行行启动失败。` }
@@ -1825,92 +1907,6 @@ export class CoreService {
       status: 'ready',
       detail: `插件 ${packageName}@${item.version} 已安装并激活。`,
       checkedAt: new Date().toISOString(),
-    }
-  }
-
-  async checkPypdf(item, entry) {
-    try {
-      await verifyOwnedFiles(entry.runtimeRoot, entry.ownedFiles)
-      const runtime = await this.workspaceDependencies()
-      const probe = await this.pypdfMetadata(runtime)
-      if (probe.count !== 1 || probe.versions?.[0] !== item.version
-        || probe.originVerified !== true) {
-        return {
-          status: 'failed',
-          detail: `pypdf 元数据必须唯一为 ${item.version}，当前为 ${probe.versions.join(', ') || 'unknown'}`,
-        }
-      }
-      return {
-        status: 'ready',
-        detail: `pypdf ${item.version} 文件、版本与可信 RECORD 校验通过`,
-        checkedAt: new Date().toISOString(),
-      }
-    } catch (error) {
-      return { status: 'failed', detail: `pypdf 完整性检查失败：${messageOf(error)}` }
-    }
-  }
-
-  async checkOfficeSmoke(item) {
-    try {
-      const pypdf = this.ledger.get(PYPDF_ID)
-      if (pypdf === undefined) {
-        return { status: 'failed', detail: 'pypdf 组件尚未登记。' }
-      }
-      const pypdfHealth = await this.checkPypdf(pypdf.manifest, pypdf)
-      if (pypdfHealth.status !== 'ready') return pypdfHealth
-      const skill = this.ledger.get(OFFICE_SKILL_ID)
-      if (skill === undefined) {
-        return { status: 'failed', detail: 'Office 技能组件尚未安装。' }
-      }
-      const smokePath = join(skill.runtimeRoot, ...OFFICE_SMOKE_PATH.split('/'))
-      const toolsPath = join(skill.runtimeRoot, ...OFFICE_TOOLS_PATH.split('/'))
-      const [smoke, tools] = await Promise.all([readFile(smokePath), readFile(toolsPath)])
-      if (sha256(smoke) !== OFFICE_SMOKE_SHA256 || sha256(tools) !== OFFICE_TOOLS_SHA256) {
-        return {
-          status: 'failed',
-          detail: 'Office 固定自动检查或工具脚本的完整性校验失败。',
-        }
-      }
-      const runtime = await this.workspaceDependencies()
-      const result = await runFile(runtime.python, [
-        '-I',
-        '-B',
-        '-c',
-        'import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_path(sys.argv[2], run_name="__main__")',
-        dirname(smokePath),
-        smokePath,
-      ], {
-        timeout: 120_000,
-        maxBuffer: 4 * 1024 * 1024,
-        windowsHide: true,
-        encoding: 'utf8',
-        cwd: skill.runtimeRoot,
-        env: {
-          ...process.env,
-          PYTHONDONTWRITEBYTECODE: '1',
-        },
-      })
-      const output = JSON.parse(result.stdout.trim())
-      const versions = output?.packages
-      const operations = output?.operations
-      if (versions?.['python-docx'] !== '1.2.0'
-        || versions?.['openpyxl'] !== '3.1.5'
-        || versions?.['python-pptx'] !== '1.0.2'
-        || versions?.['pandas'] !== '3.0.1'
-        || versions?.pypdf !== '7.1.0'
-        || operations?.pdfPages !== 2
-        || !Number.isSafeInteger(operations?.xlsxDiffRows)
-        || operations.xlsxDiffRows < 1
-        || operations?.pptxSlides !== 1) {
-        return { status: 'failed', detail: 'Office 自动检查返回的版本或操作结果不符合固定期望。' }
-      }
-      return {
-        status: 'ready',
-        detail: `${item.name} 的固定 Office 自动检查通过`,
-        checkedAt: new Date().toISOString(),
-      }
-    } catch (error) {
-      return { status: 'failed', detail: `Office 固定自动检查失败：${messageOf(error)}` }
     }
   }
 
@@ -2020,6 +2016,15 @@ export class CoreService {
     const health = await this.runChecks(item, entry)
     entry.latestHealth = health
     await this.ledger.write()
+    if (health.status === 'disabled') {
+      return {
+        status: 'ready',
+        phase: '已停用',
+        activation: 'disabled',
+        output: health,
+        log: health.detail,
+      }
+    }
     if (health.status === 'ready' || health.status === 'restart-required') {
       return {
         status: health.status,
@@ -2078,7 +2083,7 @@ export class CoreService {
         throw new CapabilityError('restart-required', `${health.detail}；插件修复需要重启后重新检查。`)
       }
       const repairedHealth = await this.runChecks(item, this.ledger.get(item.id))
-      if (repairedHealth.status !== 'ready') {
+      if (!['ready', 'disabled'].includes(repairedHealth.status)) {
         throw new CapabilityError('repair-check-failed', repairedHealth.detail)
       }
       this.ledger.get(item.id).latestHealth = repairedHealth
@@ -2164,7 +2169,7 @@ export class CoreService {
           if (current.type === 'skill') this.unregisterSkill(current.id)
           delete this.ledger.value.entries[current.id]
           await this.ledger.addStep(operation.id, {
-            step: 'borrowed-reference-released',
+            step: 'preexisting-reference-released',
             itemId: current.id,
           })
           continue
@@ -2281,7 +2286,12 @@ export class CoreService {
       } else {
         const runtime = await this.workspaceDependencies()
         const pth = join(runtime.pythonPackages, `capability-center-${item.id}.pth`)
-        const previousPth = await readFile(pth, 'utf8')
+        let previousPth
+        try {
+          previousPth = await readFile(pth, 'utf8')
+        } catch (error) {
+          if (error?.code !== 'ENOENT' || entry.enabled !== false) throw error
+        }
         const removed = join(this.dataRoot, 'removed', `${item.id}-${operation.id}`)
         await this.ledger.appendIntent(operation.id, {
           kind: 'python-uninstall',
@@ -2315,6 +2325,7 @@ export class CoreService {
         itemId: item.id,
         packageName: item.install.packageName,
         beforeVersion: entry.version,
+        beforeEnabled: entry.enabled !== false,
         beforeArchive: entry.artifacts[0],
       })
       const result = await manager.removeBundle(item.install.packageName)
@@ -2353,7 +2364,7 @@ export class CoreService {
     if (item.hidden === true) {
       throw new CapabilityError(
         'component-only',
-        '隐藏组件不能单独试用，请使用 office-enhancement。',
+        '隐藏组件不能单独试用。',
       )
     }
     if (item.id === AUTO_CONTINUE_ID) {
@@ -2501,6 +2512,7 @@ export class CoreService {
       ? await this.runtime.coreStatus()
       : await this.coreStatus()
     const plugins = {}
+    let changed = false
     for (const entry of this.ledger.list()) {
       if (entry.type !== 'plugin') continue
       if (typeof itemId === 'string' && itemId !== '' && entry.id !== itemId) continue
@@ -2512,15 +2524,27 @@ export class CoreService {
         status: 'failed',
         detail: messageOf(error),
       }))
+      if (health.status === 'disabled' && health.disabledBy === 'bundle' && entry.enabled !== false) {
+        entry.enabled = false
+        entry.latestHealth = health
+        changed = true
+      } else if (['ready', 'restart-required'].includes(health.status) && entry.enabled === false) {
+        entry.enabled = true
+        entry.latestHealth = health
+        changed = true
+      }
       const ready = health.status === 'ready'
       plugins[entry.id] = {
         name: item.name,
         version: entry.version,
         currentVersion: entry.version,
+        enabled: entry.enabled !== false,
+        healthStatus: health.status,
         ready,
         activation: health.status,
       }
     }
+    if (changed) await this.ledger.write()
     return {
       core: {
         ready: core.ready === true,
@@ -2627,7 +2651,8 @@ export class CoreService {
         return true
       }
       if (route === '/api/actions/install' || route === '/api/actions/update'
-        || route === '/api/actions/uninstall' || route === '/api/actions/diagnose') {
+        || route === '/api/actions/uninstall' || route === '/api/actions/diagnose'
+        || route === '/api/actions/enable' || route === '/api/actions/disable') {
         if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
         const body = await this.bodyJson(req)
         const action = route.slice('/api/actions/'.length)

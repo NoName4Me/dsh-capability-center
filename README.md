@@ -56,7 +56,7 @@ pnpm start:admin
 
 一个后台进程管理版本、生成索引并提供 HTTP 制品下载。版本状态存于 SQLite，制品存于本地文件系统。后台默认绑定 127.0.0.1:8780，生产部署使用可信 HTTPS 及 Ed25519 签名、持久存储和受控终端访问。打包中心时通过 `CAPABILITY_CENTER_CATALOG_URL` 内置分发地址。终端安装生成的引导包即可读取目录，无需输入管理令牌。详见 [部署与联调](docs/development/offline-deployment.md)。
 
-[仓库目录与制品说明](docs/development/repository-layout.md)
+[完整交互文档](docs/capability-center.html)
 
 ## 验证
 

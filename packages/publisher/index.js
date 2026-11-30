@@ -5,6 +5,7 @@ import { readZip, safeRelativePath } from '../../apps/dsh-plugin/core/lib/archiv
 import { parseVersion } from '../../apps/dsh-plugin/core/lib/semver.js'
 
 export const MAX_UPLOAD_BYTES=128*1024*1024
+export const MAX_NPM_UNPACKED_BYTES=512*1024*1024
 const ZIP_LIMITS={maxFileBytes:MAX_ARTIFACT_BYTES,maxUnpackedBytes:192*1024*1024,maxFiles:1024}
 const base='https://upload.invalid/'
 const plain=v=>v&&typeof v==='object'&&!Array.isArray(v)
@@ -12,7 +13,10 @@ const validVersion=v=>typeof v==='string'&&VERSION.test(v)&&parseVersion(v)!==nu
 function json(bytes){if(!bytes||bytes.length>1024*1024)throw Error('缺少或过大的 JSON 声明');return JSON.parse(bytes.toString('utf8'))}
 function portable(path){return safeRelativePath(path)&&path.split('/').every(p=>!/[<>:"|?*]/.test(p)&&!/[. ]$/.test(p)&&!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))}
 function npmFiles(bytes){
- const tar=gunzipSync(bytes,{maxOutputLength:192*1024*1024}),files=new Map(),names=new Set()
+ let tar
+ try{tar=gunzipSync(bytes,{maxOutputLength:MAX_NPM_UNPACKED_BYTES})}
+ catch(error){throw Error(`解压后的 npm 制品超过 ${MAX_NPM_UNPACKED_BYTES/1024/1024} MiB：${error instanceof Error?error.message:String(error)}`)}
+ const files=new Map(),names=new Set()
  for(let offset=0;offset+512<=tar.length;){
   const header=tar.subarray(offset,offset+512);if(header.every(x=>x===0))break
   const field=(a,b)=>header.subarray(a,b).toString('utf8').split('\0')[0]
@@ -51,7 +55,7 @@ export function validateBundle(bytes,item){
    visit(found,child)
   }
   for(const [name,range] of Object.entries(pkg.peerDependencies??{})){
-   if(!PACKAGE_NAME.test(name)||typeof range!=='string'||!/^[0-9v~^<>=*xX .|+-]+$/.test(range))throw Error('不安全 peer 依赖')
+   if(!PACKAGE_NAME.test(name)||typeof range!=='string'||!/^[0-9A-Za-z~^<>=*xX .|+-]+$/u.test(range))throw Error('不安全 peer 依赖')
    if(name.startsWith('@deepseek-ai/'))continue // DSH host-provided peer, verified on actual activation.
    if(pkg.peerDependenciesMeta?.[name]?.optional===true)continue
    let parent=dir,found

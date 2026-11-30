@@ -1,0 +1,39 @@
+{
+  "tabler": {
+    "package": "@tabler/icons",
+    "version": "3.45.0",
+    "archive": "tabler/tabler-icons-3.45.0.tgz",
+    "sha256": "be37aa0f2037449c1c381794b33ce4b77bea21f3ec333f14d7030136b89bf4e5",
+    "license": "MIT",
+    "licenseFile": "LICENSE",
+    "licenseSha256": "b740a1d46122672da62833e97f7e7c8a13fa85cbc7445b584b297cc00dde93db"
+  },
+  "openmoji": {
+    "package": "openmoji",
+    "version": "17.0.0",
+    "archive": "openmoji/openmoji-17.0.0.tgz",
+    "sha256": "55ee7d13485dec86e9f38c1f3a645a13382d33ff97c0cd845ee824b0aef45e68",
+    "license": "CC-BY-SA-4.0",
+    "licenseFile": "LICENSE.txt",
+    "licenseSha256": "5e436ff8ffbb77d8607220e9bce20c8915d860010feeb6c1ebef5a85688e9b39"
+  },
+  "svgl": {
+    "package": "pheralb/svgl",
+    "version": "d11faf16e695c805b87920c496a1746401e23e4b",
+    "commit": "d11faf16e695c805b87920c496a1746401e23e4b",
+    "license": "MIT",
+    "licenseFile": "LICENSE",
+    "licenseSha256": "8140f413cb8bf477735c35b7b1c1e0a5731a5b41406c042304a98c39e6b8ba47"
+  },
+  "undraw": {
+    "package": "unDraw",
+    "version": "catalog@2026-11-30",
+    "license": "unDraw license",
+    "licenseFile": "LICENSE.txt",
+    "licenseSha256": "52d9126aeb869c8aa950f6316af3230bb017f143733a2c5171857e7b3ec96390",
+    "source": "https://undraw.co/license",
+    "capturedSource": "https://web.archive.org/web/20261009200727id_/https://undraw.co/license",
+    "capturedAt": "2026-10-09T20:07:27Z",
+    "releaseNote": "The current unDraw license forbids redistributing its assets in packs. Confirm written permission with unDraw before this catalog is distributed outside the organization."
+  }
+}

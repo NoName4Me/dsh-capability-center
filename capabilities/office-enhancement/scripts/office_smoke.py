@@ -10,7 +10,9 @@ import tempfile
 from pathlib import Path
 
 from office_tools import (
+    OfficeToolError,
     docx_fill,
+    docx_replace,
     excel_combine,
     excel_compare_by_key,
     excel_dedupe,
@@ -28,7 +30,6 @@ EXPECTED = {
     "python-docx": "1.2.0",
     "openpyxl": "3.1.5",
     "python-pptx": "1.0.2",
-    "pandas": "3.0.1",
     "pypdf": "7.1.0",
 }
 
@@ -82,18 +83,45 @@ def verify_all_operations(root: Path) -> dict[str, int]:
     split_dir = output_dir / "split"
     pdf_split(str(merged), str(split_dir))
     pdf_extract_text(str(merged), str(output_dir / "text.txt"))
+    encrypted_pdf = input_dir / "encrypted.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt("secret")
+    with encrypted_pdf.open("wb") as handle:
+        writer.write(handle)
+    try:
+        pdf_rotate(
+            str(encrypted_pdf),
+            str(output_dir / "encrypted-rotated.pdf"),
+            "1",
+            90,
+        )
+    except OfficeToolError as error:
+        if "encrypted PDF" not in str(error):
+            raise RuntimeError(f"unexpected encrypted PDF error: {error}") from error
+    else:
+        raise RuntimeError("encrypted PDF was accepted")
 
     data = input_dir / "data.json"
     data.write_text(json.dumps({"name": "DSH", "team": "Office"}), encoding="utf-8")
     docx_template = input_dir / "template.docx"
     document = Document()
     document.add_paragraph("Hello {{name}}")
+    document.add_paragraph("DSH DSH")
     table = document.add_table(rows=1, cols=1)
     table.cell(0, 0).text = "{{team}}"
     document.sections[0].header.paragraphs[0].text = "{{name}}"
     document.sections[0].footer.paragraphs[0].text = "{{team}}"
     document.save(docx_template)
-    docx_fill(str(docx_template), str(output_dir / "filled.docx"), str(data))
+    filled_docx = output_dir / "filled.docx"
+    docx_fill(str(docx_template), str(filled_docx), str(data))
+    replaced_docx = output_dir / "replaced.docx"
+    replacement = docx_replace(str(filled_docx), str(replaced_docx), "DSH", "DSH Office")
+    replaced_body = "\n".join(
+        paragraph.text for paragraph in Document(str(replaced_docx)).paragraphs
+    )
+    if replacement["replacements"] != 4 or "DSH Office DSH Office" not in replaced_body:
+        raise RuntimeError("DOCX replacement did not handle repeated expanded matches")
 
     left = input_dir / "left.xlsx"
     workbook = Workbook()
@@ -179,7 +207,7 @@ def verify_all_operations(root: Path) -> dict[str, int]:
         comparison_book.close()
     summary = {
         "pdfPages": len(PdfReader(str(merged)).pages),
-        "docxParagraphs": len(Document(str(output_dir / "filled.docx")).paragraphs),
+        "docxParagraphs": len(Document(str(replaced_docx)).paragraphs),
         "xlsxDiffRows": comparison_rows,
         "pptxSlides": len(Presentation(str(output_dir / "filled.pptx")).slides),
     }

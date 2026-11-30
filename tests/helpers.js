@@ -176,9 +176,19 @@ export function fakeContext(options = {}) {
           bundles.set(options.bundleName, {
             name: options.bundleName,
             installed: true,
-            enabled: true,
+            enabled: installOptions?.enabled !== false,
             version: basename(spec).match(/\d+\.\d+\.\d+/u)?.[0],
           })
+        }
+        return result
+      },
+      async setBundleEnabled(name, enabled) {
+        calls.push({ kind: 'setBundleEnabled', name, enabled })
+        const result = await options.setBundleEnabled?.(name, enabled, bundles)
+          ?? { application: 'applied', changed: true, stage: 'enable', target: name, enabled }
+        const bundle = bundles.get(name)
+        if (bundle !== undefined && ['applied', 'restart-required'].includes(result?.application)) {
+          bundles.set(name, { ...bundle, enabled })
         }
         return result
       },

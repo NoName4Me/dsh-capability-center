@@ -877,7 +877,7 @@ function App() {
                       </span>
                       <div className="mt-4 text-sm font-medium">{file?.name ?? "选择或拖入能力 ZIP"}</div>
                       <div className="mt-1 text-xs text-muted-foreground">
-                        {file ? `${formatBytes(file.size)} · 上传后自动校验` : "单个文件最大 128 MiB"}
+                        {file ? `${formatBytes(file.size)} · 上传后自动校验` : "上传包最大 128 MiB，单个 payload 最大 96 MiB"}
                       </div>
                     </div>
                   </label>

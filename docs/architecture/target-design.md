@@ -42,7 +42,7 @@ ZIP 根目录必须有 capability.json，结构为 {"schemaVersion":1,"item":{..
     "version": "1.0.0",
     "description": "组合办公增强与离线识别",
     "dependencies": [
-      {"id": "office-enhancement", "version": "1.1.0"},
+      {"id": "office-enhancement", "version": "1.2.0"},
       {"id": "capability-center-ocr", "version": "0.2.1"}
     ],
     "checks": [{"type": "dependencies-ready"}],
@@ -65,7 +65,7 @@ runtime.python.requirements 是固定 name/version/hashes 数组，runtime.asset
 
 ## 管理与信任边界
 
-上传最大 128 MiB，单个 payload 最大 32 MiB，按解压大小和文件数量限制，拒绝路径穿越、链接、重复文件、缺少哈希与不合法 Bundle。发布端使用 SQLite 事务、按能力 ID 和版本组织的制品和原上传包收据，同 ID/version 的规范化声明和摘要不可覆盖。管理员令牌与终端访问分离；核心索引独立；目录可 Ed25519 签名；终端验证 SHA256、大小、可信同源与 revision。下架不删除已安装能力，撤回阻止分发相应版本。生产部署应通过内网 HTTPS、可信签名及外部网络阻断保证依赖不回源，当前单管理员模式不是企业 RBAC。
+上传最大 128 MiB，单个 payload 最大 96 MiB。npm TGZ 解压后的校验上限为 512 MiB，普通上传 ZIP 与技能 ZIP 仍按解压大小和文件数量限制。服务拒绝路径穿越、链接、重复文件、缺少哈希与不合法 Bundle。发布端使用 SQLite 事务、按能力 ID 和版本组织的制品和原上传包收据，同 ID/version 的规范化声明和摘要不可覆盖。管理员令牌与终端访问分离；核心索引独立；目录可 Ed25519 签名；终端验证 SHA256、大小、可信同源与 revision。下架不删除已安装能力，撤回阻止分发相应版本。生产部署应通过内网 HTTPS、可信签名及外部网络阻断保证依赖不回源，当前单管理员模式不是企业 RBAC。
 
 ## 验收
 

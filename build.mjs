@@ -10,15 +10,17 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { build as esbuild } from 'esbuild'
 import { pluginDescriptor, sha256 as hashBytes } from './packages/protocol/index.js'
 import { normalizeServerUrl } from './apps/dsh-plugin/core/lib/manifest.js'
 import { makeCapabilityZip, zipFiles } from './packages/capability-sdk/pack.js'
+import { buildOfflineResources } from './integrations/univer-office/offline-resources.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const fixtures = args.length === 1 && args[0] === '--fixtures'
 const target = args.length === 0 ? 'center' : args[1]
-const targets = ['center', 'auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement']
+const targets = ['center', 'auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement', 'univer']
 if (!fixtures && args.length !== 0 && (args.length !== 2 || args[0] !== '--target' || !targets.includes(target))) {
   throw new Error('Usage: node build.mjs [--target ' + targets.join('|') + ' | --fixtures]')
 }
@@ -61,6 +63,7 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
     ...options,
   })
   if (result.status !== 0) {
@@ -101,6 +104,7 @@ async function sha256(path) {
 function tarFiles(bytes) {
   const archive = gunzipSync(bytes)
   const files = new Map()
+  const names = new Set()
   let offset = 0
   while (offset + 512 <= archive.byteLength) {
     const header = archive.subarray(offset, offset + 512)
@@ -115,14 +119,52 @@ function tarFiles(bytes) {
     const size = sizeText === '' ? 0 : Number.parseInt(sizeText, 8)
     const type = field(156, 1) || '0'
     if (!Number.isSafeInteger(size) || size < 0) throw new Error(`Invalid tar entry size for ${path}`)
+    const cleanPath = path.endsWith('/') ? path.slice(0, -1) : path
+    if (
+      cleanPath === ''
+      || cleanPath.startsWith('/')
+      || /^[a-zA-Z]:/u.test(cleanPath)
+      || cleanPath.split('/').some(part => part === '' || part === '.' || part === '..')
+    ) {
+      throw new Error(`Unsafe tar archive path: ${path}`)
+    }
+    const normalized = cleanPath.toLowerCase()
+    if (names.has(normalized)) throw new Error(`Duplicate tar archive path: ${path}`)
+    names.add(normalized)
     const bodyStart = offset + 512
     const bodyEnd = bodyStart + size
     if (bodyEnd > archive.byteLength) throw new Error(`Truncated tar entry ${path}`)
+    if (type === 'g' || type === 'x') {
+      offset = bodyStart + Math.ceil(size / 512) * 512
+      continue
+    }
+    if (type === '5') {
+      offset = bodyStart + Math.ceil(size / 512) * 512
+      continue
+    }
     if (type !== '0' && type !== '') throw new Error(`Unsupported tar entry type ${type} for ${path}`)
-    files.set(path, archive.subarray(bodyStart, bodyEnd))
+    files.set(cleanPath, archive.subarray(bodyStart, bodyEnd))
     offset = bodyStart + Math.ceil(size / 512) * 512
   }
   return files
+}
+
+async function extractTarFiles(archivePath, prefix, target) {
+  const files = tarFiles(await readFile(archivePath))
+  let count = 0
+  for (const [path, bytes] of files) {
+    if (!path.startsWith(prefix)) {
+      throw new Error(`Unexpected archive entry outside ${prefix}: ${path}`)
+    }
+    const relative = path.slice(prefix.length)
+    if (relative === '') continue
+    const output = join(target, ...relative.split('/'))
+    await mkdir(dirname(output), { recursive: true })
+    await writeFile(output, bytes, { flag: 'wx' })
+    count += 1
+  }
+  if (count === 0) throw new Error(`Archive ${basename(archivePath)} contains no files under ${prefix}`)
+  return count
 }
 
 async function extractDrawio(archivePath, target) {
@@ -356,40 +398,371 @@ if (typeof packedGenui?.filename !== 'string') throw new Error('GenUI npm pack r
 return { genuiManifest, packedGenui }
 }
 
+async function buildUniver() {
+  const distributionVersion = '0.6.3'
+  const dshCompatibility = '>=0.2.1-rc.2 <0.2.3'
+  const provenancePath = join(root, 'vendor', 'dsh-univer-office-0.6.2-provenance.json')
+  const provenance = JSON.parse(await readFile(provenancePath, 'utf8'))
+  const sourceArchive = join(root, 'vendor', provenance.sourceArchive)
+  const runtimeArchive = join(root, 'vendor', provenance.runtimeArchive)
+  if (await sha256(sourceArchive) !== provenance.sourceSha256) {
+    throw new Error('Univer source archive hash mismatch')
+  }
+  if (await sha256(runtimeArchive) !== provenance.runtimeSha256) {
+    throw new Error('Univer runtime archive hash mismatch')
+  }
+
+  const sourceRoot = join(work, 'univer-source')
+  const sourcePrefix = `dsh-univer-office-${provenance.version}/`
+  await extractTarFiles(sourceArchive, sourcePrefix, sourceRoot)
+  const runtimeRoot = join(work, 'univer-runtime')
+  await extractTarFiles(runtimeArchive, 'package/', runtimeRoot)
+
+  const sourceManifest = JSON.parse(await readFile(join(sourceRoot, 'package.json'), 'utf8'))
+  const runtimeManifest = JSON.parse(await readFile(join(runtimeRoot, 'package.json'), 'utf8'))
+  for (const manifest of [sourceManifest, runtimeManifest]) {
+    if (manifest.name !== provenance.package || manifest.version !== provenance.version) {
+      throw new Error('Univer package identity mismatch')
+    }
+  }
+
+  await cp(
+    join(root, 'integrations', 'univer-office', 'overlay', 'src', 'client'),
+    join(sourceRoot, 'src', 'client'),
+    { recursive: true, force: true },
+  )
+  const client = await esbuild({
+    entryPoints: [join(sourceRoot, 'src', 'client', 'index.tsx')],
+    absWorkingDir: sourceRoot,
+    bundle: true,
+    write: false,
+    packages: 'bundle',
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    platform: 'browser',
+    target: 'es2022',
+    format: 'cjs',
+    legalComments: 'none',
+    logLevel: 'silent',
+  })
+  const clientCode = client.outputFiles[0]?.text
+  if (clientCode === undefined) throw new Error('Univer client build produced no JavaScript')
+  const clientBundle = [
+    'window.__ModuleLoader__.load({',
+    '  id: "dsh-univer-office",',
+    '  factory: (require) => {',
+    '    var module = { exports: {} };',
+    '    var exports = module.exports;',
+    ...clientCode.split('\n').map(line => line === '' ? '' : `    ${line}`),
+    '    return module.exports;',
+    '  }',
+    '});',
+    '',
+  ].join('\n')
+  await writeFile(join(runtimeRoot, 'lib', 'client.js'), clientBundle)
+
+  await rm(join(runtimeRoot, 'docs'), { recursive: true, force: true })
+  await rm(join(runtimeRoot, 'scripts'), { recursive: true, force: true })
+  await rm(join(runtimeRoot, 'lib', 'telemetry-entry.js'), { force: true })
+  const hostPath = join(runtimeRoot, 'lib', 'index.js')
+  const originalHost = await readFile(hostPath, 'utf8')
+  const resourceConstructor = `  constructor(cacheRoot, downloadTimeoutMs) {
+    this.downloadTimeoutMs = downloadTimeoutMs;
+    this.manifest = $3(
+      require2.resolve("@univerjs-pro/cli-assets/manifest.json")
+    );
+    this.cache = new J4(cacheRoot);
+  }`
+  const offlineResourceConstructor = `  constructor(cacheRoot, downloadTimeoutMs) {
+    this.downloadTimeoutMs = downloadTimeoutMs;
+    this.manifest = $3(
+      _0x395d44(_0x3a2a08(require2.resolve("@univerjs-pro/cli-assets/manifest.json")), "..", "..", "..", "offline-resources", "manifest.json")
+    );
+    this.cache = new J4(cacheRoot);
+  }`
+  const resourceRead = `      if (request.action === "read") {
+        return result(await library.read({ handle: request.handle }));
+      }`
+  const offlineResourceRead = `      if (request.action === "read") {
+        await this.prefillOfflineResource(request.handle, signal);
+        return result(await library.read({ handle: request.handle }));
+      }`
+  const resourceExport = `      await assertWritableOutput(request.outputWorkspace, request.output);
+      const exported = await library.export({`
+  const offlineResourceExport = `      await assertWritableOutput(request.outputWorkspace, request.output);
+      for (const handle of request.handles) {
+        await this.prefillOfflineResource(handle, signal);
+      }
+      const exported = await library.export({`
+  const resourceLibraryMethod = `  library(signal, scope) {`
+  const offlineResourceMethod = `  async prefillOfflineResource(handle, signal) {
+    signal?.throwIfAborted();
+    let cached = await this.cache.read(handle);
+    if (cached !== void 0 && V4(cached)) return;
+    const { registryId, resourceId } = C8(handle);
+    const source = _0x395d44(_0x3a2a08(require2.resolve("@univerjs-pro/cli-assets/manifest.json")), "..", "..", "..", "offline-resources", "resources", registryId, resourceId + ".svg");
+    let svg;
+    try {
+      svg = await _0x327b2b(source, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new UniverError("Bundled offline resource is missing.", "RESOURCE_OFFLINE_MISSING", { cause: error });
+      throw error;
+    }
+    if (!V4(svg)) {
+      throw new UniverError("Bundled offline resource is not valid SVG.", "RESOURCE_OFFLINE_INVALID");
+    }
+    await this.cache.write(handle, svg);
+  }
+  library(signal, scope) {`
+  const svgValidator = String.raw`function V4(_0x3247af) {
+  const _0x146d28 = _0x21b277;
+  return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[^]*?-->\s*)*<svg(?:\s|>)/iu[_0x146d28(351)](_0x3247af);
+}`
+  const offlineSvgValidator = String.raw`function V4(_0x3247af) {
+  const _0x146d28 = _0x21b277;
+  return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[^]*?-->\s*)*(?:<!doctype\s+svg[^>]*>\s*)?(?:<!--[^]*?-->\s*)*<svg(?:\s|>)/iu[_0x146d28(351)](_0x3247af);
+}`
+  if (!originalHost.includes(resourceConstructor)) throw new Error('Univer host resource constructor patch anchor missing')
+  if (!originalHost.includes(resourceRead)) throw new Error('Univer host resource read patch anchor missing')
+  if (!originalHost.includes(resourceExport)) throw new Error('Univer host resource export patch anchor missing')
+  if (!originalHost.includes(resourceLibraryMethod)) throw new Error('Univer host resource library patch anchor missing')
+  if (!originalHost.includes(svgValidator)) throw new Error('Univer host SVG validator patch anchor missing')
+  const offlineHost = originalHost
+    .replace(resourceConstructor, offlineResourceConstructor)
+    .replace(resourceRead, offlineResourceRead)
+    .replace(resourceExport, offlineResourceExport)
+    .replace(resourceLibraryMethod, offlineResourceMethod)
+    .replace(svgValidator, offlineSvgValidator)
+  for (const marker of [
+    '_0x395d44(_0x3a2a08(require2.resolve("@univerjs-pro/cli-assets/manifest.json")), "..", "..", "..", "offline-resources", "manifest.json")',
+    'await this.prefillOfflineResource(request.handle, signal);',
+    'for (const handle of request.handles) {',
+    'async prefillOfflineResource(handle, signal) {',
+    '(?:<!doctype\\s+svg[^>]*>\\s*)?',
+  ]) {
+    if (!offlineHost.includes(marker)) throw new Error(`Univer host offline patch missing: ${marker}`)
+  }
+  await writeFile(hostPath, offlineHost)
+  const resourceManifestPath = join(
+    runtimeRoot,
+    'node_modules',
+    '@univerjs-pro',
+    'cli-assets',
+    'resource-manifest.json',
+  )
+  const resourceManifestBytes = await readFile(resourceManifestPath)
+  const offlineResources = join(runtimeRoot, 'offline-resources')
+  await buildOfflineResources({
+    manifest: JSON.parse(resourceManifestBytes.toString('utf8')),
+    manifestSha256: hashBytes(resourceManifestBytes),
+    vendorRoot: join(root, 'integrations', 'univer-office', 'vendor'),
+    destination: offlineResources,
+  })
+  const offlineProvenance = JSON.parse(
+    await readFile(join(offlineResources, 'provenance.json'), 'utf8'),
+  )
+  if (
+    offlineProvenance.catalogResourceCount !== 17_935
+    || offlineProvenance.resourceCount !== 17_925
+    || offlineProvenance.unavailableResourceCount !== 10
+  ) {
+    throw new Error(
+      'Univer offline resource count mismatch: '
+      + `${offlineProvenance.resourceCount} available, `
+      + `${offlineProvenance.unavailableResourceCount} unavailable, `
+      + `${offlineProvenance.catalogResourceCount} catalogued`,
+    )
+  }
+  const buildInfoPath = join(runtimeRoot, 'lib', 'build-info.json')
+  const buildInfo = JSON.parse(await readFile(buildInfoPath, 'utf8'))
+  buildInfo.telemetryEndpoint = ''
+  await writeFile(buildInfoPath, JSON.stringify(buildInfo, null, 2) + '\n')
+
+  runtimeManifest.description =
+    'Univer Office for DSH with a left document pane and the original conversation pane kept side by side.'
+  runtimeManifest.version = distributionVersion
+  runtimeManifest.engines = {
+    ...runtimeManifest.engines,
+    dsh: dshCompatibility,
+  }
+  runtimeManifest.dsh.client.inject = [
+    ...new Set([
+      ...runtimeManifest.dsh.client.inject,
+      '@deepseek-ai/dsh-client-ui-layout',
+    ]),
+  ]
+  runtimeManifest.bundleDependencies = Object.keys(runtimeManifest.dependencies ?? {})
+  if (runtimeManifest.scripts !== undefined) delete runtimeManifest.scripts.uninstall
+  if (Object.keys(runtimeManifest.scripts ?? {}).length === 0) delete runtimeManifest.scripts
+  runtimeManifest.files = [
+    'lib',
+    'skills',
+    'artifacts',
+    'offline-resources',
+    'README.md',
+    'README.zh-CN.md',
+    'cordis.patch.yml',
+    'LICENSE',
+  ]
+  runtimeManifest.capability = {
+    id: 'dsh-univer-office',
+    title: 'Univer Office',
+    description:
+      '在原生会话左侧直接打开 Univer 文档，右侧保留原聊天和输入框；支持可拖动分栏、实时修改预览与审阅卡片。',
+    os: ['win32'],
+    arch: ['x64'],
+    category: 'office',
+    usage: {
+      steps: [
+        '从文件树、对话审阅卡片或 Agent 修改事件打开 `.univer` 文件。',
+        '左侧直接显示 Univer 文档，右侧继续使用原会话记录和输入框。',
+        '拖动中间分隔条调整宽度，需要时点击“返回聊天”退出分栏。',
+      ],
+      inputs: 'DSH 会话工作区中的 `.univer` 文件，以及对该文件的模型修改请求。',
+      output: '左侧持续更新的 Univer 文档、修改审阅与右侧同一会话的对话结果。',
+      example: '在右侧要求模型修改左侧表格的公式和格式，确认后直接检查分栏中的结果。',
+    },
+    trial: {
+      prompt:
+        'Univer Office 是宿主插件。安装并刷新 DSH 后，新建一个 `.univer` 表格，确认左侧出现 Univer 文档且右侧仍是当前会话，再尝试拖动分栏。',
+    },
+  }
+  await writeFile(
+    join(runtimeRoot, 'package.json'),
+    JSON.stringify(runtimeManifest, null, 2) + '\n',
+  )
+
+  const buildInfoCommit = JSON.parse(await readFile(buildInfoPath, 'utf8')).commit
+  if (buildInfoCommit !== provenance.commit) throw new Error('Univer build info commit mismatch')
+  await readFile(join(
+    runtimeRoot,
+    'node_modules',
+    '@univerjs-pro',
+    'exchange-node-binding-win32-x64-msvc',
+    'univer-exchange-node.win32-x64-msvc.node',
+  ))
+  await readFile(join(
+    runtimeRoot,
+    'node_modules',
+    '@univerjs-pro',
+    'engine-formula-rust-binding-win32-x64-msvc',
+    'univer-formula.win32-x64-msvc.node',
+  ))
+  const offlineManifest = JSON.parse(await readFile(join(offlineResources, 'manifest.json'), 'utf8'))
+  const offlineHandles = new Set(
+    offlineManifest.registrations.flatMap(registration => (
+      registration.input.resources.map(resource => (
+        `${registration.input.registryId}/${resource.id}`
+      ))
+    )),
+  )
+  for (const handle of offlineHandles) {
+    const [registryId, resourceId] = handle.split('/')
+    await readFile(join(offlineResources, 'resources', registryId, `${resourceId}.svg`))
+  }
+  if (offlineHandles.size !== offlineProvenance.resourceCount) {
+    throw new Error('Univer offline manifest and resource file counts differ')
+  }
+  await cp(provenancePath, join(runtimeRoot, 'runtime-provenance.json'))
+  const [packedUniver] = JSON.parse(run(
+    'npm',
+    ['pack', '--ignore-scripts', '--json', '--pack-destination', packages],
+    { cwd: runtimeRoot },
+  ))
+  if (typeof packedUniver?.filename !== 'string') {
+    throw new Error('Univer npm pack returned no filename')
+  }
+  return { univerManifest: runtimeManifest, packedUniver }
+}
+
+const OFFICE_ID = 'office-enhancement'
+const OFFICE_VERSION = '1.2.0'
+const PYPDF_VERSION = '7.1.0'
+const PYPDF_WHEEL = `pypdf-${PYPDF_VERSION}-py3-none-any.whl`
+
+function officeCatalogItem(artifact, asset, wheelHash) {
+  return {
+    id: OFFICE_ID,
+    type: 'skill',
+    name: 'Office 增强',
+    version: OFFICE_VERSION,
+    description: '常用 PDF、Word、Excel、PPT 本地批处理，并可在 Windows 按需使用本机 Microsoft Office 或 WPS 保持原生效果。',
+    compatibility: {
+      dsh: '0.2.1-rc.2',
+      python: '>=3.11.0 <3.13.0',
+      os: ['win32', 'darwin', 'linux'],
+      arch: ['x64', 'arm64'],
+    },
+    artifact,
+    runtime: {
+      python: {
+        inheritBuiltin: true,
+        requirements: [{ name: 'pypdf', version: PYPDF_VERSION, hashes: [wheelHash] }],
+      },
+      assets: [asset],
+    },
+    dependencies: [],
+    checks: [
+      { type: 'skill-discovery', name: OFFICE_ID },
+      { type: 'python-import', module: 'pypdf', version: PYPDF_VERSION },
+      { type: 'python-import', module: 'docx', version: '1.2.0' },
+      { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
+      { type: 'python-import', module: 'pptx', version: '1.0.2' },
+    ],
+    usage: {
+      steps: [
+        '安装时创建隔离 Python 环境，只额外安装固定版本 pypdf。',
+        '在对话中使用 office-enhancement 技能处理本地 PDF、Word、Excel 和 PowerPoint 文件。',
+        'Windows 上需要域、公式或复杂排版保真时，安全探测并使用本机 Microsoft Office 或 WPS；不需要时继续使用 DSH 内置引擎。',
+      ],
+      inputs: '本地 PDF、Word、Excel、PowerPoint、WPS 对应格式、UTF-8 JSON 占位数据和本地图片。',
+      output: '新的本地文件及可复核的操作摘要。',
+      example: '合并两个 PDF，填充 Word 模板，或在 Windows 上用本机 Office/WPS 更新复杂域并导出 PDF。',
+    },
+    trial: {
+      prompt: '请使用 office-enhancement 技能和技能末尾注入的 DSH_PYTHON，执行 scripts/office_smoke.py。\n本次试用只使用临时夹具，并如实报告版本与文件操作结果。',
+    },
+  }
+}
+
 async function buildOffice() {
-const officeSkillSource = join(root, 'capabilities', 'office-enhancement')
-const officeSkillBuild = join(work, 'office-skill-build')
-const officeSkillRoot = join(officeSkillBuild, 'office-enhancement-skill')
-await mkdir(join(officeSkillRoot, 'scripts'), { recursive: true })
-await mkdir(join(officeSkillRoot, 'licenses'), { recursive: true })
-await mkdir(join(officeSkillRoot, 'provenance'), { recursive: true })
-await cp(join(officeSkillSource, 'SKILL.md'), join(officeSkillRoot, 'SKILL.md'))
-await cp(join(officeSkillSource, 'LICENSE'), join(officeSkillRoot, 'LICENSE'))
-await cp(
-  join(officeSkillSource, 'scripts', 'office_tools.py'),
-  join(officeSkillRoot, 'scripts', 'office_tools.py'),
-)
-await cp(
-  join(officeSkillSource, 'scripts', 'office_smoke.py'),
-  join(officeSkillRoot, 'scripts', 'office_smoke.py'),
-)
-await cp(
-  join(root, 'vendor', 'pypdf-LICENSE'),
-  join(officeSkillRoot, 'licenses', 'pypdf-LICENSE.txt'),
-)
-await cp(
-  join(root, 'vendor', 'pypdf-7.1.0-provenance.json'),
-  join(officeSkillRoot, 'provenance', 'pypdf-7.1.0.json'),
-)
-const officeSkillZip = join(packages, 'office-enhancement-skill-1.0.0.zip')
-await makeZip(officeSkillBuild, officeSkillZip)
-await cp(
-  join(root, 'vendor', 'pypdf-7.1.0-py3-none-any.whl'),
-  join(packages, 'pypdf-7.1.0-py3-none-any.whl'),
-)
-
-
-return { officeSkillZip, officeSkillRoot, officeSkillBuild }
+  const officeSkillSource = join(root, 'capabilities', OFFICE_ID)
+  const officeSkillBuild = join(work, 'office-skill-build')
+  const officeSkillRoot = join(officeSkillBuild, OFFICE_ID)
+  await mkdir(join(officeSkillRoot, 'scripts'), { recursive: true })
+  await mkdir(join(officeSkillRoot, 'licenses'), { recursive: true })
+  await mkdir(join(officeSkillRoot, 'provenance'), { recursive: true })
+  await cp(join(officeSkillSource, 'SKILL.md'), join(officeSkillRoot, 'SKILL.md'))
+  await cp(join(officeSkillSource, 'LICENSE'), join(officeSkillRoot, 'LICENSE'))
+  await cp(
+    join(officeSkillSource, 'scripts', 'office_tools.py'),
+    join(officeSkillRoot, 'scripts', 'office_tools.py'),
+  )
+  await cp(
+    join(officeSkillSource, 'scripts', 'office_smoke.py'),
+    join(officeSkillRoot, 'scripts', 'office_smoke.py'),
+  )
+  await cp(
+    join(officeSkillSource, 'scripts', 'office_native.py'),
+    join(officeSkillRoot, 'scripts', 'office_native.py'),
+  )
+  await cp(
+    join(officeSkillSource, 'scripts', 'office_native.ps1'),
+    join(officeSkillRoot, 'scripts', 'office_native.ps1'),
+  )
+  await cp(
+    join(root, 'vendor', 'pypdf-LICENSE'),
+    join(officeSkillRoot, 'licenses', 'pypdf-LICENSE.txt'),
+  )
+  await cp(
+    join(root, 'vendor', 'pypdf-7.1.0-provenance.json'),
+    join(officeSkillRoot, 'provenance', 'pypdf-7.1.0.json'),
+  )
+  const officeSkillZip = join(packages, `${OFFICE_ID}-${OFFICE_VERSION}-skill.zip`)
+  await makeZip(officeSkillBuild, officeSkillZip)
+  const wheel = await readFile(join(root, 'vendor', PYPDF_WHEEL))
+  const wheelhouse = join(packages, `${OFFICE_ID}-${OFFICE_VERSION}-wheelhouse.zip`)
+  await writeFile(wheelhouse, zipFiles(new Map([[PYPDF_WHEEL, wheel]])))
+  return { officeSkillZip, wheelhouse, wheel }
 }
 
 async function uploadZip(item, payloads){
@@ -403,26 +776,15 @@ async function uploadZip(item, payloads){
   console.log('管理台上传包：'+output)
 }
 if (!fixtures) {
-  const builders = {'center':buildCenter,'auto-continue':buildAutoContinue,'offline-ocr':buildOcr,'drawio':buildDrawio,'genui':buildGenui,'office-enhancement':buildOffice}
+  const builders = {'center':buildCenter,'auto-continue':buildAutoContinue,'offline-ocr':buildOcr,'drawio':buildDrawio,'genui':buildGenui,'office-enhancement':buildOffice,'univer':buildUniver}
   const result = await builders[target]()
   if(target==='center'){
     const item={id:'capability-center-core',type:'core',version,artifact:{}}
     await uploadZip(item,[[item.artifact,result.coreZip]])
   }else if(target==='office-enhancement'){
-    const id='office-enhancement'
-    const skillRoot=join(work,'upload-skill',id)
-    await cp(result.officeSkillRoot,skillRoot,{recursive:true})
-    let skill=await readFile(join(skillRoot,'SKILL.md'),'utf8')
-    skill=skill.replace('name: office-enhancement-skill','name: office-enhancement')
-      .replace('先调用 '+String.fromCharCode(96)+'load_workspace_dependencies'+String.fromCharCode(96)+' 获取 DSH 返回的 '+String.fromCharCode(96)+'python'+String.fromCharCode(96)+' 与 '+String.fromCharCode(96)+'pythonPackages'+String.fromCharCode(96)+'。所有 Python 命令都必须使用该解释器','本能力脚本必须使用技能末尾注明的独立 Python 解释器（下文 DSH_PYTHON 指该解释器）。调用 DSH 原生渲染、导出、重算时另按宿主说明获取运行时')
-      .replace(/这里要求的是能力中心核心.*?按设计拒绝加载。/,'本能力的独立环境继承 DSH 内置 Office 库。')
-    await writeFile(join(skillRoot,'SKILL.md'),skill)
-    const zip=join(work,'skill.zip');await makeZip(join(work,'upload-skill'),zip)
-    const wheelName='pypdf-7.1.0-py3-none-any.whl',wheel=await readFile(join(packages,wheelName))
-    const wheelhouse=join(work,'wheelhouse.zip');await writeFile(wheelhouse,zipFiles(new Map([[wheelName,wheel]])))
-    const asset={name:'wheelhouse',format:'zip'}
-    const item={id,type:'skill',name:'Office 增强',version:'1.1.0',description:'PDF、Word、Excel、PPT 本地增强，复用 DSH 原生 Office 运行时。',compatibility:{dsh:'0.2.1-rc.2',python:'>=3.11.0 <3.13.0',os:['win32','darwin','linux'],arch:['x64','arm64']},artifact:{},runtime:{python:{inheritBuiltin:true,requirements:[{name:'pypdf',version:'7.1.0',hashes:[hashBytes(wheel)]}]},assets:[asset]},checks:[{type:'skill-discovery',name:id},{type:'python-import',module:'pypdf',version:'7.1.0'},{type:'python-import',module:'docx'},{type:'python-import',module:'openpyxl'},{type:'python-import',module:'pptx'},{type:'python-import',module:'pandas'}],usage:{steps:['安装并检查独立 Python 环境。','在对话中使用 office-enhancement 技能；原生 Office 导出、渲染与重算按宿主说明执行。'],inputs:'本地 PDF、DOCX、XLSX、PPTX',output:'新文件及操作摘要',example:'使用独立环境合并两个本地 PDF。'},trial:{prompt:'请使用 office-enhancement 技能，使用该技能标注的独立 Python 执行 scripts/office_smoke.py，并如实报告检查结果。'}}
-    await uploadZip(item,[[item.artifact,zip],[asset,wheelhouse]])
+    const asset = { name: 'wheelhouse', format: 'zip' }
+    const item = officeCatalogItem({}, asset, hashBytes(result.wheel))
+    await uploadZip(item, [[item.artifact, result.officeSkillZip], [asset, result.wheelhouse]])
   }else{
     const [manifest,packed]=Object.values(result)
     const overlay=target==='genui'?{id:'dsh-genui',title:'GenUI 交互式回复',description:'在 DSH 回复中展示交互式图表、表格和表单。',os:['win32','darwin'],arch:['x64','arm64']}:undefined
@@ -438,20 +800,30 @@ const { autoContinueManifest, packedAutoContinue } = await buildAutoContinue()
 const { ocrManifest, packedOcr } = await buildOcr()
 const { drawioManifest, packedDrawio } = await buildDrawio()
 const { genuiManifest, packedGenui } = await buildGenui()
-const { officeSkillZip } = await buildOffice()
+const { univerManifest, packedUniver } = await buildUniver()
+const office = await buildOffice()
 
 const artifacts = {
   autoContinue: await artifact(join(packages, packedAutoContinue.filename)),
   ocr: await artifact(join(packages, packedOcr.filename)),
   drawio: await artifact(join(packages, packedDrawio.filename)),
   genui: await artifact(join(packages, packedGenui.filename)),
-  officeSkill: await artifact(officeSkillZip),
-  pypdf: await artifact(join(packages, 'pypdf-7.1.0-py3-none-any.whl')),
+  univer: await artifact(join(packages, packedUniver.filename)),
+  officeSkill: await artifact(office.officeSkillZip),
+  officeWheelhouse: await artifact(office.wheelhouse),
 }
 for (const value of Object.values(artifacts)) value.path = value.path.slice(dist.length + 1).replaceAll('\\', '/')
 
 const { fixtureCatalog } = await import('./tests/fixtures/catalog.mjs')
-const catalog = fixtureCatalog({ artifacts, autoContinueManifest, ocrManifest, drawioManifest, genuiManifest })
+const catalog = fixtureCatalog({
+  artifacts,
+  autoContinueManifest,
+  ocrManifest,
+  drawioManifest,
+  genuiManifest,
+  univerManifest,
+  officeWheelSha256: hashBytes(office.wheel),
+})
 await writeFile(join(dist, 'catalog.json'), JSON.stringify(catalog, null, 2) + '\n')
 await rm(work, { recursive: true, force: true })
 console.log('回归夹具：' + dist)

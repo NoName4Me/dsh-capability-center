@@ -52,6 +52,16 @@ DSH native plugin: capability-center
 
 可见插件条目使用现有本地 TGZ、`installBundle`、账本和回滚路径。安装时显式请求启用；`plugin-bundle` 检查从目录条目派生包名和版本，再读取宿主 `listBundles()` 与 `listPlugins()`，分别报告已激活、停用、缺失、启动失败和待重启。只有对应 Loader 行的 `fiberPhase` 为 `active` 时才清除 `restart-required` 状态。
 
+### 能力启停
+
+技能、插件与 MCP、Python 库在已安装后提供启停开关；能力包不提供独立开关，由组成项分别管理。停用只撤销运行态入口，不删除安装文件、版本、制品缓存或账本记录，因此可原位重新启用并继续更新。它是可逆的使用控制，不是安全边界、权限隔离或卸载替代品；需要阻止执行时应卸载能力或在宿主侧限制权限。
+
+- 插件与 MCP：调用宿主 `pluginManager.setBundleEnabled(packageName, enabled)`，并读取 `listBundles()`/`listPlugins()` 核对 Bundle 与运行行。整包停用和单个运行行停用分别呈现；DSH 宿主变更启停状态后，账本在下次状态读取时对齐，避免 UI 与真实运行态分叉。更新与恢复都继承原启停状态。
+- 技能：保留安装目录和 `SKILL.md`，停用后仍向 DSH 注册同名运行时技能，但把 `invocation.modelInvocable` 与 `invocation.userInvocable` 置为 `false`，同时遮蔽模型技能目录和用户 `/技能名` 入口；启用时恢复两项。该方式参考 Codex、Trae 等桌面应用“保留安装、运行时不可调用”的技能停用语义。
+- Python 库：删除能力中心写出的受管 `.pth` 使解释器不再导入该目录，保留版本化运行目录和 wheel 缓存；启用前重新校验 `.pth` 所有权与运行目录，再原子恢复。旧版回执缺少 `.pth` 路径的条目不显示可用开关，并提示卸载后重装。
+
+停用被能力包或其他已启用能力引用的子项会被拒绝；启用声明依赖时，所有固定依赖必须已安装且处于启用状态。启停与安装共用操作日志、账本快照和恢复意图，失败时恢复原启停状态。插件停用可能要求重启后旧运行态才退出，此时显示“等待重启”，不宣称已经生效。
+
 首版执行平面组合限制：组合的直接子项必须是非组合，且子项不能再声明传递依赖。依赖图仍统一验证重复 ID、缺失项、固定版本不一致和环；超出平面范围时返回 `unsupported-nested-composite`，避免声称支持任意依赖求解。
 
 `dependencyOwners` 记录哪些组合引用一个已安装子能力。卸载组合时只移除自己的所有权；仍有其他所有者或直接安装标记时保留文件。更新共享子能力前，如果计划外的已安装能力仍固定旧版本，则拒绝更新并要求在同一计划中协调升级。
@@ -86,7 +96,6 @@ DSH 顶层刷新不会保留能力中心 panel。当前客户端在 `shell.overl
 - `named-tool-readonly-call`：结果必须显式 `isError: false`，并含 content 或 value；缺失值不算成功。
 - `python-import`：在 DSH 返回的真实 Python 中导入并校验版本。
 - `python-function`：只允许实现内固定的 `tabulate-table` 检查，并验证真实表格内容。
-- `office-smoke`：只允许固定的 `office-enhancement` 组合使用；从哈希固定的第一方技能资产运行已知检查脚本，使用真实 DSH Python 验证固定库版本并创建临时 PDF、DOCX、XLSX、PPTX 夹具执行实际操作。
 - `plugin-bundle`：只允许插件使用；从固定目录条目派生包名与版本，读取真实 BundleInfo 及 Loader 运行态，不依赖虚构工具。
 
 ## 可信草稿桥
@@ -109,6 +118,6 @@ AI 筛选采用显式提交。输入框右侧的发送按钮和回车键触发�
 
 ## 验收边界
 
-自动测试覆盖账本原子写、提交崩溃边界、普通异常回滚、模拟崩溃后恢复、插件回滚验证、可见插件目录与固定哈希、真实 BundleInfo 形状的安装/待重启/激活/卸载检查、共享固定依赖冲突、离线/下架卸载、无降级、旧 bootstrap 自然启动、hot 核心成功切换、同步 void dispose、候选失败回退/隔离、dev seed 提级、Node 24 close-FIN、真实 Python 3.12 venv、可信草稿桥、更新红点真实状态。Office 测试使用真实 DSH Python 和实际 pip 安装的官方 pypdf，覆盖 fresh、borrowed、无制品端点复用、共享引用、冲突拒绝、异常回滚、注册表清理和卸载保留外部安装。
+自动测试覆盖账本原子写、提交崩溃边界、普通异常回滚、模拟崩溃后恢复、插件回滚验证、可见插件目录与固定哈希、真实 BundleInfo 形状的安装/待重启/激活/卸载检查、技能与插件启停、Python `.pth` 启停、共享固定依赖冲突、离线/下架卸载、无降级、旧 bootstrap 自然启动、hot 核心成功切换、同步 void dispose、候选失败回退/隔离、dev seed 提级、Node 24 close-FIN、真实 Python 3.12 venv、可信草稿桥、更新红点真实状态。Office 测试使用真实 DSH Python，覆盖 `office-enhancement` 单一 Skill、固定 wheelhouse 安装、无制品端点复用、隔离环境清理、异常回滚和宿主 Python 不被修改。
 
-macOS DSH Web `0.2.2-rc.3` 已实测：自动续跑 `1.1.0` 安装/宿主刷新/全局 toast、`1.1.1` 夹具更新/红点消失、核心 `0.2.7 → 0.2.8` hot activation/刷新/全局 toast、`0.2.9` 故障夹具保留 `0.2.8`，以及 feedback mailto 正文与底部布局。Windows 7 `0.2.1-rc.5-win7` 和 Windows 10 `0.2.1-rc.2` 仍需在目标机验证宿主 slot、真实 plugin manager 和 mailto 打开行为。
+macOS DSH Web `0.2.2-rc.3` 已实测：自动续跑 `1.1.0` 安装/宿主刷新/全局 toast、`1.1.1` 夹具更新/红点消失、核心 `0.2.7 → 0.2.8` hot activation/刷新/全局 toast、`0.2.9` 故障夹具保留 `0.2.8`，以及 feedback mailto 正文与底部布局。Windows 7 `0.2.1-rc.5-win7` 和 Windows 10 `0.2.1-rc.2` 仍需在目标机验证宿主 slot、真实 plugin manager 的 `setBundleEnabled`、技能停用后的入口遮蔽和 mailto 打开行为。

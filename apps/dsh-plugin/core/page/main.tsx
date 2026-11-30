@@ -74,7 +74,7 @@ const DRAFT_ACK_TIMEOUT_MS = 16_000
 
 type CapabilityType = "skill" | "plugin" | "python" | "composite"
 type Filter = "all" | CapabilityType | "installed" | "new" | "updates" | "mcp"
-type Action = "install" | "update" | "diagnose" | "uninstall"
+type Action = "install" | "update" | "diagnose" | "uninstall" | "enable" | "disable"
 type OperationState = "queued" | "running" | "ready" | "failed" | "restart-required"
 
 interface Capability {
@@ -96,7 +96,11 @@ interface Capability {
 
 interface LocalState {
   installed?: boolean
+  enabled?: boolean
+  togglable?: boolean
+  toggleHint?: string
   ready?: boolean
+  healthStatus?: string
   currentVersion?: string | null
   detail?: string
   source?: string
@@ -550,16 +554,31 @@ function App() {
     return localStates[item.id] ?? {}
   }
 
+  function updateAvailable(item: Capability) {
+    const local = localState(item)
+    const current = local.currentVersion ?? item.version
+    return online && !item.delisted && compareVersions(item.version, current) > 0
+  }
+
   function statusFor(item: Capability) {
     const local = localState(item)
     if (item.revoked) return { tone: "destructive" as const, label: "已撤回", detail: "请更新到安全版本或卸载。" }
     if (!local.installed) return { tone: "secondary" as const, label: item.delisted ? "已下架" : "未安装", detail: local.detail ?? "本机未记录安装。" }
+    if (local.enabled === false) {
+      return local.activation === "restart-required"
+        ? { tone: "destructive" as const, label: "等待重启", detail: local.detail ?? "已停用，等待重启后旧运行态退出。" }
+        : { tone: "secondary" as const, label: "已停用", detail: local.detail ?? "安装文件保留，当前不可调用。" }
+    }
     if (local.activation === "restart-required") return { tone: "destructive" as const, label: "等待重启", detail: "安装已保存，运行态尚未生效。" }
     const current = local.currentVersion ?? item.version
-    if (online && !item.delisted && compareVersions(item.version, current) > 0) {
+    if (updateAvailable(item)) {
       return { tone: "default" as const, label: "可更新", detail: `本机 ${current}，目录 ${item.version}` }
     }
-    if (local.ready) return { tone: "success" as const, label: "已安装", detail: local.detail ?? "自动检查通过。" }
+    if (local.healthStatus === "disabled") return { tone: "default" as const, label: "部分停用", detail: local.detail ?? "部分运行项已在 DSH 中停用。" }
+    if (local.ready) return { tone: "success" as const, label: "已启用", detail: local.detail ?? "自动检查通过。" }
+    if (local.enabled && (!local.healthStatus || local.healthStatus === "unknown")) {
+      return { tone: "success" as const, label: "已启用", detail: local.detail ?? "等待自动检查。" }
+    }
     if (local.legacy) return { tone: "destructive" as const, label: "旧版", detail: local.detail ?? "保留原安装。" }
     return { tone: "destructive" as const, label: "异常", detail: local.detail ?? "建议检查与修复。" }
   }
@@ -761,6 +780,9 @@ function App() {
       }
       notifyHost()
     } catch (cause) {
+      if (action === "enable" || action === "disable") {
+        await loadStatus(activeServerUrl, true)
+      }
       setOperations(previous => ({
         ...previous,
         [item.id]: {
@@ -773,6 +795,16 @@ function App() {
         },
       }))
     }
+  }
+
+  async function toggleCapability(item: Capability, enabled: boolean) {
+    const current = operations[item.id]
+    if (current && !current.terminal) return
+    setLocalStates(previous => ({
+      ...previous,
+      [item.id]: { ...(previous[item.id] ?? { installed: true }), enabled },
+    }))
+    await runAction(item, enabled ? "enable" : "disable")
   }
 
   function requestReload(item: Capability, refresh: RequiredRefresh) {
@@ -1254,6 +1286,7 @@ function App() {
                 const draft = draftAttempts[item.id]
                 const refresh = refreshRequired.get(item.id)
                 const updating = operation && !operation.terminal
+                const switchable = local.installed && local.togglable !== false && !item.revoked
                 return (
                   <li key={item.id}>
                     <Card className="h-full border-border bg-card transition-colors duration-150 hover:border-border-strong">
@@ -1283,8 +1316,19 @@ function App() {
                           <p className="mt-3 line-clamp-3 text-sm leading-6 text-muted-foreground">{item.description}</p>
                         </button>
 
-                        <div className="mt-4">
+                        <div className="mt-4 flex items-center justify-between gap-3">
                           <Badge variant={status.tone} title={status.detail}>{status.label}</Badge>
+                          {switchable && (
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                              <span>{local.enabled === false ? "已停用" : "已启用"}</span>
+                              <Switch
+                                checked={local.enabled !== false}
+                                disabled={Boolean(updating)}
+                                aria-label={`${local.enabled === false ? "启用" : "停用"} ${item.name}`}
+                                onCheckedChange={enabled => void toggleCapability(item, enabled)}
+                              />
+                            </div>
+                          )}
                         </div>
 
                         {updating && (
@@ -1312,7 +1356,7 @@ function App() {
                               {operation?.action === "install" && updating ? "安装中" : "安装"}
                             </Button>
                           )}
-                          {!refresh && local.installed && status.label === "可更新" && (
+                          {!refresh && local.installed && updateAvailable(item) && (
                             <Button size="sm" disabled={Boolean(updating)} onClick={() => void runAction(item, "update")}>
                               {operation?.action === "update" && updating ? "更新中" : "更新"}
                             </Button>
@@ -1384,9 +1428,29 @@ function App() {
                     <DialogTitle>{selected.name}</DialogTitle>
                     <Badge variant={status.tone}>{status.label}</Badge>
                   </div>
-                  <DialogDescription>
-                    {selected.category === "mcp" ? "MCP" : typeLabels[selected.type]} · v{local.currentVersion ?? selected.version}
-                  </DialogDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <DialogDescription>
+                      {selected.category === "mcp" ? "MCP" : typeLabels[selected.type]} · v{local.currentVersion ?? selected.version}
+                    </DialogDescription>
+                    {local.installed && local.togglable !== false && !selected.revoked && (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Label htmlFor={`capability-enabled-${selected.id}`}>
+                          {local.enabled === false ? "已停用" : "已启用"}
+                        </Label>
+                        <Switch
+                          id={`capability-enabled-${selected.id}`}
+                          checked={local.enabled !== false}
+                          disabled={Boolean(operation && !operation.terminal)}
+                          onCheckedChange={enabled => void toggleCapability(selected, enabled)}
+                        />
+                      </div>
+                    )}
+                    {local.installed && local.togglable === false && (
+                      <span className="text-xs text-muted-foreground">
+                        {local.toggleHint ?? "该能力不可单独启停"}
+                      </span>
+                    )}
+                  </div>
                 </DialogHeader>
                 <div className="min-h-0 space-y-5 overflow-auto">
                   <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
@@ -1453,7 +1517,7 @@ function App() {
                       卸载
                     </Button>
                   )}
-                  {local.preexisting && <span className="self-center text-xs text-muted-foreground">此项需到 DSH 插件页管理</span>}
+                  {local.preexisting && <span className="self-center text-xs text-muted-foreground">卸载需到 DSH 插件页管理</span>}
                 </DialogFooter>
               </>
             )

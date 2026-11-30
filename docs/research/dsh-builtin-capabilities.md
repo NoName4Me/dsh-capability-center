@@ -21,7 +21,7 @@
 
 两版都提供七项 Office 技能。Desktop Host 挂载技能提供者、工作区依赖查询工具和随包的 Node 与 LibreOffice Kit CLI 路径。模型按需加载技能，再通过 `pwsh` 调用 CLI 完成渲染、导出和重算。能力清单核查的 rc2 未注册 `office_render`、`office_convert`、`office_recalculate` 三个原生工具。 [Win10 技能](https://github.com/deepseek-ai/deepseek-harness/tree/687f282e8625c6b8d11ff58211a90524be2e4317/packages/skill/skill-office/assets) · [Win10 Host 装配](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/apps/desktop-host/src/office.ts) · [Win7 技能](https://github.com/factfinding/deepseek-harness/tree/b1d80d6af0ad828937325aa917b06b9b3c6985e2/packages/skill/skill-office/assets) · [Win7 Host 装配](https://github.com/factfinding/deepseek-harness/blob/b1d80d6af0ad828937325aa917b06b9b3c6985e2/apps/desktop-host/src/office.ts)
 
-两版的 PDF 基线包括页面渲染和把 Office 文档导出为 PDF。PDF 合并、拆分、旋转、文字层提取继续复用能力中心的 Office 增强。扫描件文字识别需另备 OCR 引擎。 [Office 增强技能](../../src/capabilities/office-enhancement/SKILL.md) · [Office 源码核查](dsh-builtin-office-rc2.md) · [离线 OCR 调研](dsh-offline-ocr.md)
+两版的 PDF 基线包括页面渲染和把 Office 文档导出为 PDF。PDF 合并、拆分、旋转、文字层提取继续复用能力中心的 Office 增强。扫描件文字识别需另备 OCR 引擎。 [Office 增强技能](../../capabilities/office-enhancement/SKILL.md) · [Office 源码核查](dsh-builtin-office-rc2.md) · [离线 OCR 调研](dsh-offline-ocr.md)
 
 ## 通用能力
 
