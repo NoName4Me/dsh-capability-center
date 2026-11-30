@@ -7,7 +7,7 @@ export function canonical(value) {
   return JSON.stringify(value)
 }
 
-export async function trustedPayload(value, publicKeyFile = process.env.DSH_CATALOG_PUBLIC_KEY_FILE) {
+export async function trustedPayload(value, publicKeyFile = process.env.CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE) {
   if (!publicKeyFile) return value
   const {signature, ...payload} = value
   if (!signature || signature.algorithm !== 'ed25519' || typeof signature.value !== 'string' ||
@@ -17,7 +17,7 @@ export async function trustedPayload(value, publicKeyFile = process.env.DSH_CATA
   return payload
 }
 export function assertTrustedSource(source) {
-  const configured=process.env.DSH_CATALOG_URL
+  const configured=process.env.CAPABILITY_CENTER_CATALOG_URL
   if (!configured) return
   const expected=new URL(configured)
   expected.pathname=expected.pathname.replace(/\/*$/, '/')

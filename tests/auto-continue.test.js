@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
 import { readBoundedUrl } from '../apps/dsh-plugin/bootstrap/lib/http-transport.js'
 import { satisfies } from '../apps/dsh-plugin/core/lib/semver.js'
 import { CoreService } from '../apps/dsh-plugin/core/service.js'
@@ -20,7 +18,6 @@ import {
   dist,
   distributionServer,
   fakeContext,
-  root,
   sha256,
   tempRoot,
 } from './helpers.js'
@@ -48,7 +45,7 @@ function bundleInfo(overrides = {}) {
 
 function serviceFor(home, context) {
   return new CoreService(context, {
-    version: '0.3.1',
+    version: '0.3.2',
     dataRoot: join(home, 'capability-center'),
     http: { readBoundedUrl },
     dshHome: home,
@@ -861,7 +858,7 @@ test('catalog installs, activates, diagnoses and uninstalls the auto-continue pl
   }
 })
 
-test('offline package, artifact manifest and ZIP distribute the catalog plugin TGZ', async () => {
+test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', async () => {
   const packagePath = join(dist, 'packages', `dsh-intranet-auto-continue-${AUTO_VERSION}.tgz`)
   const bytes = await readFile(packagePath)
   const entries = readTarGz(bytes)
@@ -892,29 +889,11 @@ test('offline package, artifact manifest and ZIP distribute the catalog plugin T
   assert.match(patch, /id: dsh-intranet-auto-continue/u)
   assert.match(patch, /name: dsh-intranet-auto-continue/u)
 
-  const artifactManifest = JSON.parse(
-    await readFile(join(dist, 'artifact-manifest.json'), 'utf8'),
-  )
-  assert.deepEqual(artifactManifest.artifacts.autoContinue, {
-    path: `packages/dsh-intranet-auto-continue-${AUTO_VERSION}.tgz`,
-    bytes: bytes.byteLength,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-  })
-  assert.equal(sha256(bytes), artifactManifest.artifacts.autoContinue.sha256)
-
-  const archive = readZip(
-    await readFile(join(root, 'capability-center-offline.zip')),
-    { maxFileBytes: 32 * 1024 * 1024 },
-  )
-  const offlinePath = `capability-center/packages/dsh-intranet-auto-continue-${AUTO_VERSION}.tgz`
-  assert.ok(archive.has(offlinePath))
-  assert.equal(sha256(archive.get(offlinePath)), artifactManifest.artifacts.autoContinue.sha256)
-
   const bootstrap = readTarGz(await readFile(
-    join(dist, 'packages', 'capability-center-0.3.1.tgz'),
+    join(dist, 'packages', 'capability-center-0.3.2.tgz'),
   ))
   const bootstrapManifest = JSON.parse(bootstrap.get('package/package.json').toString('utf8'))
-  assert.equal(bootstrapManifest.version, '0.3.1')
+  assert.equal(bootstrapManifest.version, '0.3.2')
   assert.equal(bootstrapManifest.engines.dsh, '>=0.2.1-rc.2 <0.2.3')
   for (const version of ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2']) {
     assert.equal(satisfies(version, bootstrapManifest.engines.dsh), true, version)

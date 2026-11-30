@@ -1,8 +1,6 @@
 /dist/
 /.build/
 /.dev/
-/capability-center-offline.zip
-/capability-center-offline.zip.sha256
 /docs/verification/
 node_modules/
 __pycache__/
@@ -17,10 +15,7 @@ Desktop.ini
 .env.*
 !.env.example
 
-# Private registry development
-.admin-data/
-.env.local
-
 /dist-independent/
 /.build-independent/
 /.admin-data/
+.env.local

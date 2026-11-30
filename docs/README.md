@@ -1,6 +1,7 @@
 # 项目文档
 
 - [项目说明](../README.md)
+- [仓库目录与制品说明](development/repository-layout.md)
 - [离线能力包协议与架构](architecture/target-design.md)
 - [管理台部署与联调](development/offline-deployment.md)
 - [实施与验收](development/migration-plan.md)
@@ -16,5 +17,3 @@
 - [DSH 办公能力核查](research/dsh-builtin-office-rc2.md)
 - [WPS 集成评估](research/wps-local-office-integration.md)
 - [离线 OCR](research/dsh-offline-ocr.md)
-
-历史私服方案在 archive/private-registry 分支。

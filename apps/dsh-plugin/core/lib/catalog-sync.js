@@ -9,14 +9,16 @@ const FRESH=15*60*1000
 const visible=item=>!item.hidden && !compatibilityError({...item,compatibility:{...item.compatibility,python:undefined}})
 const key=base=>createHash('sha256').update(base).digest('hex')
 export class CatalogSync {
-  constructor(root,http,{now=Date.now}={}) {
+  constructor(root,http,{now=Date.now, defaultCatalogUrl}={}) {
     this.root=join(root,'catalog-cache');this.http=http;this.now=now;this.entries=new Map()
+    this.defaultCatalogUrl=defaultCatalogUrl
     this.source='';this.selection=Promise.resolve();this.disposed=false
   }
   async initialize(){
     const config=await readJson(join(this.root,'source.json'),{})
-    // Configuration from the installer is a default only; an explicit offline choice wins.
-    this.source=config.source===''?'':process.env.DSH_CATALOG_URL?normalizeServerUrl(process.env.DSH_CATALOG_URL):config.source??''
+    const pinned = process.env.CAPABILITY_CENTER_CATALOG_URL
+    const source = config.source === '' ? '' : pinned || config.source || this.defaultCatalogUrl
+    this.source = source ? normalizeServerUrl(source) : ''
   }
   async select(value){
     const source=value?normalizeServerUrl(value):''

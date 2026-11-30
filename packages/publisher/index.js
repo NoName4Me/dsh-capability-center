@@ -92,7 +92,7 @@ export function readCapabilityUpload(upload){
  function take(a,extension){
   if(!plain(a)||!portable(a.path)||!a.path.startsWith('payload/')||!a.path.endsWith('.'+extension)||used.has(a.path))throw Error('无效或重复制品路径')
   const body=files.get(a.path);if(!body||!body.length||body.length!==a.bytes||sha256(body)!==a.sha256)throw Error('制品缺失或摘要不符：'+a.path)
-  used.add(a.path);return {body,artifact:{path:'packages/'+a.sha256+'.'+extension,sha256:a.sha256,bytes:body.length}}
+  used.add(a.path);return {body,artifact:{path:a.path,sha256:a.sha256,bytes:body.length}}
  }
  let item,body,blobs=[]
  if(raw.type==='core'){

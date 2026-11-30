@@ -58,6 +58,7 @@ function serviceFor(home, context, options = {}) {
     dshHome: home,
     faultInjection: options.faultInjection,
     feedbackEmail: options.feedbackEmail,
+    defaultCatalogUrl: options.defaultCatalogUrl,
     coreCheck: options.coreCheck,
     coreStatus: options.coreStatus,
   })
@@ -223,9 +224,12 @@ test('fresh-home skill install and uninstall use real artifacts and leave no par
   }
 })
 
-test('runtime config exposes only a validated feedback email', async () => {
+test('runtime config exposes the packaged default and validates feedback email', async () => {
   const home = await tempRoot('capability-center-feedback-config-')
+  const defaultCatalogUrl = 'https://catalog.example.test/team/'
   const configured = serviceFor(home, fakeContext(), {
+    defaultCatalogUrl,
+    http: async () => { throw new Error('test catalog is offline') },
     feedbackEmail: 'feedback@example.com',
   })
   const invalid = serviceFor(join(home, 'invalid'), fakeContext(), {
@@ -235,7 +239,8 @@ test('runtime config exposes only a validated feedback email', async () => {
     await configured.initialize()
     const response = await handleRequest(configured, '/api/config')
     assert.equal(response.status, 200)
-    assert.deepEqual(response.payload, { feedbackEmail: 'feedback@example.com' })
+    assert.deepEqual(response.payload, { feedbackEmail: 'feedback@example.com', catalogUrl: defaultCatalogUrl })
+    assert.equal(configured.catalogSync.source, defaultCatalogUrl)
 
     await invalid.initialize()
     const empty = await handleRequest(invalid, '/api/config')
@@ -244,6 +249,78 @@ test('runtime config exposes only a validated feedback email', async () => {
   } finally {
     await configured.dispose()
     await invalid.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('AI search uses the DSH default model and discards IDs outside the current catalog', async () => {
+  const home = await tempRoot('capability-center-ai-search-')
+  const bytes = Buffer.from('fixture artifact')
+  const pdf = skillItem('pdf-reader', '1.0.0', 'packages/pdf-reader/1.0.0/source.zip', bytes)
+  pdf.name = 'PDF 文档助手'
+  pdf.description = '读取和整理 PDF 文档。'
+  pdf.usage.inputs = 'PDF 文件'
+  const diagram = skillItem('diagram-maker', '1.0.0', 'packages/diagram-maker/1.0.0/source.zip', bytes)
+  diagram.name = '流程图工具'
+  diagram.description = '创建流程图和结构图。'
+  const server = await startFileServer([
+    ['/catalog.json', catalog([pdf, diagram])],
+  ])
+  let selectionReads = 0
+  const llmCalls = []
+  const context = fakeContext()
+  context.agentDefaultModel = {
+    currentSelection() {
+      selectionReads += 1
+      return { provider: 'default-provider', model: 'default-model', reasoningEffort: 'medium' }
+    },
+  }
+  context.llm = {
+    async *stream(options) {
+      llmCalls.push(options)
+      yield {
+        type: 'text-delta',
+        text: '```json\n{"ids":["pdf-reader","unknown-capability","pdf-reader"]}\n```',
+      }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const service = serviceFor(home, context)
+  const missingModel = serviceFor(join(home, 'missing-model'), fakeContext(), {
+    http: (await import('../apps/dsh-plugin/bootstrap/lib/http-transport.js')).readBoundedUrl,
+  })
+  try {
+    await service.initialize()
+    const response = await handleRequest(service, '/api/ai-search', {
+      method: 'POST',
+      body: { query: '帮我处理 PDF 文件', serverUrl: server.base },
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(response.payload, { ids: ['pdf-reader'] })
+    assert.equal(selectionReads, 1)
+    assert.equal(llmCalls.length, 1)
+    const options = llmCalls[0]
+    assert.equal(options.provider, 'default-provider')
+    assert.equal(options.model, 'default-model')
+    assert.equal(options.reasoningEffort, 'medium')
+    const prompt = options.messages[0].content[0].text
+    assert.match(prompt, /帮我处理 PDF 文件/u)
+    assert.match(prompt, /PDF 文档助手/u)
+    assert.match(prompt, /流程图工具/u)
+    assert.doesNotMatch(prompt, /packages\/|sha256|fixture artifact/u)
+
+    await missingModel.initialize()
+    const unavailable = await handleRequest(missingModel, '/api/ai-search', {
+      method: 'POST',
+      body: { query: 'PDF', serverUrl: server.base },
+    })
+    assert.equal(unavailable.status, 503)
+    assert.equal(unavailable.payload.code, 'ai-model-unavailable')
+    assert.match(unavailable.payload.message, /默认模型不可用/u)
+  } finally {
+    await service.dispose()
+    await missingModel.dispose()
+    await server.close()
     await rm(home, { recursive: true, force: true })
   }
 })

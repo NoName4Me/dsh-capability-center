@@ -17,7 +17,7 @@ flowchart LR
   T --> K[Skill 注册 / 组合账本]
 ```
 
-Monorepo 不变：apps/admin、apps/dsh-plugin、packages/protocol、packages/publisher、packages/capability-sdk、capabilities、integrations。运行端与管理台之间只需 HTTP(S)，无 npm、PyPI、Raw 服务。后台采用 Node HTTP、SQLite 与本地内容寻址文件，不引入额外中间件。
+Monorepo 不变：apps/admin、apps/dsh-plugin、packages/protocol、packages/publisher、packages/capability-sdk、capabilities、integrations。运行端与管理台之间只需 HTTP(S)，无 npm、PyPI、Raw 服务。后台采用 Node HTTP、SQLite 与按能力 ID 和版本组织的本地文件，不引入额外中间件。
 
 ## 上传协议 v1
 
@@ -65,7 +65,7 @@ runtime.python.requirements 是固定 name/version/hashes 数组，runtime.asset
 
 ## 管理与信任边界
 
-上传最大 128 MiB，单个 payload 最大 32 MiB，按解压大小和文件数量限制，拒绝路径穿越、链接、重复文件、缺少哈希与不合法 Bundle。发布端使用 SQLite 事务、内容寻址的制品和原上传包收据，同 ID/version 的规范化声明和摘要不可覆盖。管理员令牌与终端访问分离；核心索引独立；目录可 Ed25519 签名；终端验证 SHA256、大小、可信同源与 revision。下架不删除已安装能力，撤回阻止分发相应版本（相同摘要若仍被其他有效版本引用仍可能提供）。生产部署应通过内网 HTTPS、可信签名及外部网络阻断保证依赖不回源，当前单管理员模式不是企业 RBAC。
+上传最大 128 MiB，单个 payload 最大 32 MiB，按解压大小和文件数量限制，拒绝路径穿越、链接、重复文件、缺少哈希与不合法 Bundle。发布端使用 SQLite 事务、按能力 ID 和版本组织的制品和原上传包收据，同 ID/version 的规范化声明和摘要不可覆盖。管理员令牌与终端访问分离；核心索引独立；目录可 Ed25519 签名；终端验证 SHA256、大小、可信同源与 revision。下架不删除已安装能力，撤回阻止分发相应版本。生产部署应通过内网 HTTPS、可信签名及外部网络阻断保证依赖不回源，当前单管理员模式不是企业 RBAC。
 
 ## 验收
 

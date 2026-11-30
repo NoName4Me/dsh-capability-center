@@ -1,6 +1,6 @@
 # 技术设计
 
-> 本文记录 0.2.12 的历史实现，作为宿主兼容与回归基线。当前管理台 ZIP 上传架构见[离线能力包协议](docs/architecture/target-design.md)和[部署与联调](docs/development/offline-deployment.md)。下文全量静态分发仅作为测试夹具，生产发布由管理台负责。
+> 本文记录 0.2.12 的历史实现，作为宿主兼容与回归基线。当前管理台 ZIP 上传架构见[离线能力包协议](docs/architecture/target-design.md)和[部署与联调](docs/development/offline-deployment.md)。
 
 ## 目标与兼容边界
 
@@ -48,7 +48,7 @@ DSH native plugin: capability-center
 
 目录 schema v2 的每个条目包含稳定 ID、类型、名称、语义版本、兼容矩阵、描述、用法、试用提示和类型化检查。可选 `hidden: true` 只用于组合的内部组件：服务端校验布尔类型，Web UI 过滤隐藏行，安装、诊断、试用和卸载入口拒绝组件直接动作。制品路径必须与目录同源。组合条目不含制品，只包含固定 `{id, version}` 引用。
 
-可见顶层分类为技能、插件、MCP 和能力包。MCP 不是 Python 的别名，而是插件条目上可选的 `category: "mcp"` 标注，只有未来条目确实随 DSH 插件注册 MCP 时才使用；manifest 校验拒绝非插件类型携带该字段。当前 Draw.io 画布由 DSH 原生 `drawio_*` 工具注册，MCP 上游 tarball 只提供静态编辑器资产，所以不能归入 MCP。Python wheel 继续作为 Office 等组合的隐藏依赖，由本机账本检查和卸载，但不再占顶部筛选。
+可见顶层分类为技能、插件、MCP 和能力包。MCP 不是 Python 的别名，而是插件条目上可选的 `category: "mcp"` 标注，只有未来条目确实随 DSH 插件注册 MCP 时才使用；manifest 校验拒绝非插件类型携带该字段。当前 Draw.io 画布由 DSH 原生 `drawio_*` 工具注册，MCP 上游 tarball 只提供静态编辑器资产，所以不能归入 MCP。Python wheel 随技能或插件交付，由本机账本检查和卸载。官方 Office 增强是带 wheelhouse 的 Skill。组合包引用其他独立发布的能力。
 
 可见插件条目使用现有本地 TGZ、`installBundle`、账本和回滚路径。安装时显式请求启用；`plugin-bundle` 检查从目录条目派生包名和版本，再读取宿主 `listBundles()` 与 `listPlugins()`，分别报告已激活、停用、缺失、启动失败和待重启。只有对应 Loader 行的 `fiberPhase` 为 `active` 时才清除 `restart-required` 状态。
 
@@ -95,7 +95,9 @@ DSH 顶层刷新不会保留能力中心 panel。当前客户端在 `shell.overl
 
 ## 页面与反馈
 
-页面使用两行网格：`html/body` 与 iframe 父高均为 100%，主内容区独立滚动，底部反馈入口占用专用自动行，不覆盖滚动卡片。iframe 不再声明 `minHeight: 560px`，矮视窗由 main 自己滚动。反馈使用带标题和说明关联的原生 dialog，弹窗内只说明可反馈内容并保留“点击反馈”；没有 textarea、必填 Win/DSH 字段、伪附件选择或第二个取消按钮。
+页面使用两行网格：`html/body` 与 iframe 父高均为 100%，主内容区独立滚动。反馈入口是与设置相邻的右上角图标按钮，不再占用页面底部独立行。iframe 不再声明 `minHeight: 560px`，矮视窗由 main 自己滚动。反馈使用带标题和说明关联的原生 dialog，弹窗内只说明可反馈内容并保留“点击反馈”；没有 textarea、必填 Win/DSH 字段、伪附件选择或第二个取消按钮。
+
+AI 筛选采用显式提交。输入框右侧的发送按钮和回车键触发模型请求；请求期间按钮切换为停止，输入内容变化会取消旧请求。成功后按钮切换为清空，输入框下方以绿色小字显示筛出的能力数量；失败时在该行显示错误，可重新发送。
 
 `CAPABILITY_CENTER_FEEDBACK_EMAIL` 可通过 DSH 进程环境和构建注入。构建优先读取环境变量，其次读取 git 忽略的 `.env`，只把合法地址写入不可跟踪的 bootstrap 生成配置；构建和预览日志不输出地址。`/api/config` 只返回通过格式和长度校验的地址。点击反馈创建同 frame 的普通 `<a href="mailto:...">` 并触发一次，不使用 `window.open`、`_blank` 或 `_top`，正文以 CRLF 预填问题/需求、能力及版本、Win7/Win10、DSH 版本、步骤、实际/期望、截图和核心版本；附件由用户在邮件客户端添加。Win7 `0.2.1-rc.5-win7` 只把 http/https 交给 shell，mailto 路径和设备行为仍需实机验收。
 
@@ -103,12 +105,10 @@ DSH 顶层刷新不会保留能力中心 panel。当前客户端在 `shell.overl
 
 ## 发布与分发
 
-`build.mjs` 离线使用 `npm pack`、本机 Python `zipfile` 和 Node 标准库生成 bootstrap TGZ、示例能力、Office 技能、版本化核心 ZIP、目录、核心索引、只读服务与离线 ZIP。新核心和 Office ZIP 使用排序路径、固定 ZIP 时间戳与固定权限位，重复构建得到稳定摘要。新 bootstrap、核心和 Office 内容变化都提升版本，不覆盖相同版本制品。作者侧 `tools/publish.mjs` 再验证清单、平面依赖图、版本路径、字节数、哈希和核心协议。持久 `publication-registry.json` 在目录写入前保留每个 `id@version` 的 manifest/制品哈希与路径；历史不因下架删除，同版本任何内容变化都返回不可变冲突。最后原子更新目录/索引。反馈邮箱若作为构建配置注入，只进入 git 忽略的离线生成物；部署侧也可在 DSH 进程设置运行时环境变量覆盖。
-
-分发服务基于 Python 标准库，仅提供 GET/HEAD，按白名单目录流式发送不可变制品，拒绝路径穿越、目录、符号链接和写方法。`start-server.cmd` 会依次查找显式环境变量、`DSH_HOME`、用户目录、DeepSeek Harness 安装目录和 PATH 中的 Python。
+各能力通过 `pnpm pack:target <目标>` 生成独立上传 ZIP。管理后台负责包校验、版本状态、目录与核心索引生成，以及制品下载。首次安装使用 center 构建出的引导 TGZ。部署与联调步骤见[管理台部署与联调](docs/development/offline-deployment.md)。
 
 ## 验收边界
 
-自动测试覆盖账本原子写、提交崩溃边界、普通异常回滚、模拟崩溃后恢复、插件回滚验证、可见插件目录与固定哈希、真实 BundleInfo 形状的安装/待重启/激活/卸载检查、共享固定依赖冲突、离线/下架卸载、无降级、旧 bootstrap 自然启动、hot 核心成功切换、同步 void dispose、候选失败回退/隔离、dev seed 提级、Node 24 close-FIN、真实 Python 3.12 venv、可信草稿桥、更新红点真实状态和分发服务。Office 测试使用真实 DSH Python 和实际 pip 安装的官方 pypdf，覆盖 fresh、borrowed、无制品端点复用、共享引用、冲突拒绝、异常回滚、注册表清理和卸载保留外部安装。
+自动测试覆盖账本原子写、提交崩溃边界、普通异常回滚、模拟崩溃后恢复、插件回滚验证、可见插件目录与固定哈希、真实 BundleInfo 形状的安装/待重启/激活/卸载检查、共享固定依赖冲突、离线/下架卸载、无降级、旧 bootstrap 自然启动、hot 核心成功切换、同步 void dispose、候选失败回退/隔离、dev seed 提级、Node 24 close-FIN、真实 Python 3.12 venv、可信草稿桥、更新红点真实状态。Office 测试使用真实 DSH Python 和实际 pip 安装的官方 pypdf，覆盖 fresh、borrowed、无制品端点复用、共享引用、冲突拒绝、异常回滚、注册表清理和卸载保留外部安装。
 
 macOS DSH Web `0.2.2-rc.3` 已实测：自动续跑 `1.1.0` 安装/宿主刷新/全局 toast、`1.1.1` 夹具更新/红点消失、核心 `0.2.7 → 0.2.8` hot activation/刷新/全局 toast、`0.2.9` 故障夹具保留 `0.2.8`，以及 feedback mailto 正文与底部布局。Windows 7 `0.2.1-rc.5-win7` 和 Windows 10 `0.2.1-rc.2` 仍需在目标机验证宿主 slot、真实 plugin manager 和 mailto 打开行为。

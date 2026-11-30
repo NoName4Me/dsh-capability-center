@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
+import { normalizeServerUrl } from '../apps/dsh-plugin/core/lib/manifest.js'
 
 const prefix = '/capability-center'
 const host = '127.0.0.1'
@@ -27,13 +28,13 @@ async function previewFeedbackEmail() {
     : undefined
 }
 
-const [manifest, catalog] = await Promise.all([
-  readProjectFile('../apps/dsh-plugin/core/manifest.json').then(JSON.parse),
-  readProjectFile('../dist/catalog.json').then(JSON.parse),
-])
-const { version } = manifest
+const { version } = JSON.parse(await readProjectFile('../apps/dsh-plugin/core/manifest.json'))
 const core = { activeVersion: version, version }
-const pages = readZip(await readProjectFile(`../dist/core/capability-center-core-${version}.zip`))
+const pages = readZip(await readProjectFile(
+  `../dist-independent/center/core/capability-center-core-${version}.zip`,
+))
+const catalogBase = normalizeServerUrl(process.env.CAPABILITY_CENTER_CATALOG_URL || 'http://127.0.0.1:8780/')
+const catalogUrl = new URL('catalog.json', catalogBase)
 const feedbackEmail = await previewFeedbackEmail()
 const json = 'application/json; charset=utf-8'
 const routes = new Map([
@@ -45,12 +46,9 @@ const routes = new Map([
   [prefix + '/api/config', [json, JSON.stringify(
     feedbackEmail === undefined ? {} : { feedbackEmail },
   )]],
-  [prefix + '/api/status', [json, JSON.stringify({
-    catalog, core, online: true, preview: true, localStates: {},
-  })]],
 ])
 
-createServer((req, res) => {
+createServer(async (req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD', 'content-type': json })
     res.end(JSON.stringify({ message: '请在 DSH 内执行此操作。' }))
@@ -60,6 +58,20 @@ createServer((req, res) => {
   const path = new URL(req.url, `http://${host}`).pathname
   if (path === '/' || path === prefix) {
     res.writeHead(302, { location: prefix + '/' }).end()
+    return
+  }
+  if (path === prefix + '/api/status') {
+    let catalog
+    try {
+      const response = await fetch(catalogUrl, { signal: AbortSignal.timeout(3000) })
+      if (response.ok) catalog = await response.json()
+    } catch {
+      // The UI can still be previewed while the admin service is offline.
+    }
+    res.writeHead(200, { 'content-type': json, 'cache-control': 'no-store' })
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({
+      catalog, core, online: Boolean(catalog), preview: true, localStates: {},
+    }))
     return
   }
   const route = routes.get(path)

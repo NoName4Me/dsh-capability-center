@@ -270,6 +270,10 @@ export class EngineSupervisor {
           // Feedback email configuration is optional.
         }
       }
+      const catalogConfig = await readJson(join(this.packageRoot, 'catalog-config.json'), {})
+      this.defaultCatalogUrl = catalogConfig.catalogUrl
+        ? normalizeServerUrl(catalogConfig.catalogUrl)
+        : undefined
       const seed = await this.ensureSeed()
       this.seed = seed
       let state = await this.state()
@@ -434,6 +438,7 @@ export class EngineSupervisor {
         dataRoot: this.root,
         http: this.http,
         devDistributionUrl: this.devDistributionUrl,
+        defaultCatalogUrl: this.defaultCatalogUrl,
         setEngine: engine => { candidateEngine = engine },
         coreCheck: serverUrl => this.check(serverUrl),
         coreStatus: () => this.status(),

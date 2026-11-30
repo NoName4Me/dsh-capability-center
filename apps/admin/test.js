@@ -25,25 +25,46 @@ test('上传、发布、目录、下架、撤回、权限与组合引用',async(
  const upload=(bytes,auth=true)=>fetch(base+'/api/admin/upload',{method:'POST',headers:{'content-type':'application/zip',...(auth?{authorization:'Bearer '+token}:{})},body:bytes})
  const change=(id,version,action)=>fetch(base+'/api/admin/change',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({id,version,action})})
  try{
+ const page=await fetch(base+'/')
+ assert.equal(page.status,200)
+ assert.match(await page.text(),/id="root"/u)
+ const script=await fetch(base+'/app.js')
+ assert.equal(script.status,200)
+ assert.match(script.headers.get('content-type')??'',/text\/javascript/u)
+ assert.match(await script.text(),/api\/admin\//u)
+ const styles=await fetch(base+'/style.css')
+ assert.equal(styles.status,200)
+ assert.match(styles.headers.get('content-type')??'',/text\/css/u)
  const a=fixture('fixture')
  assert.equal((await upload(a.upload,false)).status,401)
  assert.equal((await upload(Buffer.from('bad'))).status,400)
  assert.equal((await upload(a.upload)).status,201)
- const path='/packages/'+sha256(a.body)+'.zip'
+ assert.equal((await upload(a.upload)).status,201)
+ assert.equal((await fetch(base+'/packages/'+sha256(a.body)+'.zip')).status,404)
+ const path='/packages/fixture/1.0.0/skill.zip'
+ const sourcePath='/uploads/fixture/1.0.0/source.zip'
+ assert.deepEqual(readFileSync(join(root, sourcePath.slice(1))), a.upload)
+ assert.deepEqual(readFileSync(join(root, path.slice(1))), a.body)
+ assert.equal((await fetch(base+sourcePath)).status,404)
  assert.equal((await fetch(base+path)).status,404)
  assert.equal((await change('fixture','1.0.0','publish')).status,200)
  const catalog=await fetch(base+'/catalog.json')
- assert.equal((await catalog.json()).items[0].id,'fixture')
+ const [published] = (await catalog.json()).items
+ assert.equal(published.id,'fixture')
+ assert.equal(published.artifact.path,path.slice(1))
+ assert.equal(published.artifact.sha256,sha256(a.body))
  assert.equal((await fetch(base+'/catalog.json',{headers:{'if-none-match':catalog.headers.get('etag')}})).status,304)
  assert.deepEqual(Buffer.from(await (await fetch(base+path)).arrayBuffer()),a.body)
  const conflict=makeCapabilityZip({...a.item,name:'different'},new Map([[a.item.artifact.path,a.body]]))
  assert.equal((await upload(conflict)).status,400)
+ assert.deepEqual(readFileSync(join(root, sourcePath.slice(1))), a.upload)
  const combo={...desc('combo'),type:'composite',checks:[{type:'dependencies-ready'}],dependencies:[{id:'fixture',version:'1.0.0'}]}
  assert.equal((await upload(makeCapabilityZip(combo,new Map()))).status,201)
  assert.equal((await change('combo','1.0.0','publish')).status,200)
  assert.equal((await change('fixture','1.0.0','delist')).status,400)
  assert.equal((await upload(fixture('fixture','1.1.0').upload)).status,201)
  assert.equal((await change('fixture','1.1.0','publish')).status,200)
+ assert.deepEqual(Buffer.from(await (await fetch(base+'/packages/fixture/1.1.0/skill.zip')).arrayBuffer()),fixture('fixture','1.1.0').body)
  assert.equal((await change('combo','1.0.0','delist')).status,200)
  assert.equal((await change('fixture','1.0.0','delist')).status,200)
  assert.equal((await change('fixture','1.0.0','revoke')).status,200)
@@ -74,7 +95,20 @@ test('wheelhouse 必须含全部锁定 wheel；拒绝多余文件和摘要篡改
  const house=zipFiles(new Map([[wheelName,wheel]]))
  const item={...a.item,runtime:{python:{requirements:[{name:'pypdf',version:'7.1.0',hashes:[sha256(wheel)]}]},assets:[{name:'wheelhouse',format:'zip',...ref('payload/wheelhouse.zip',house)}]}}
  const files=new Map([[a.item.artifact.path,a.body],['payload/wheelhouse.zip',house]])
- assert.equal(readCapabilityUpload(makeCapabilityZip(item,files)).blobs.length,1)
+ const staged = readCapabilityUpload(makeCapabilityZip(item, files))
+ const root = mkdtempSync(join(tmpdir(), 'dsh-admin-assets-'))
+ const store = new Store(root)
+ try {
+  const path = 'packages/wheel-fixture/1.0.0/assets/wheelhouse.zip'
+  store.stage(staged)
+  assert.deepEqual(readFileSync(join(root, path)), house)
+  store.change(item.id, item.version, 'publish')
+  assert.equal(store.catalog().items[0].runtime.assets[0].path, path)
+  assert.deepEqual(store.artifact(path), house)
+ } finally {
+  store.close()
+  rmSync(root, {recursive:true, force:true})
+ }
  assert.throws(()=>makeCapabilityZip({...item,runtime:{python:item.runtime.python}},files),/wheelhouse/)
  assert.throws(()=>makeCapabilityZip(item,new Map([...files,['payload/extra.bin',Buffer.from('x')]])),/未声明/)
  assert.throws(()=>makeCapabilityZip(item,new Map([[a.item.artifact.path,Buffer.from('x')],['payload/wheelhouse.zip',house]])),/摘要/)
@@ -86,6 +120,7 @@ test('核心也只通过上传与发布提供更新索引',()=>{
  const core=zipFiles(new Map([['manifest.json',Buffer.from(JSON.stringify(m))],['package.json',Buffer.from('{"type":"module"}')],['engine/index.js',Buffer.from('export {}')],['page/index.html',Buffer.from('<html></html>')]]))
  const item={id:m.name,version:m.version,type:'core',artifact:ref('payload/core.zip',core)}
  store.stage(readCapabilityUpload(makeCapabilityZip(item,new Map([[item.artifact.path,core]]))))
+ assert.deepEqual(readFileSync(join(root, 'packages', m.name, m.version, 'core.zip')), core)
  assert.equal(store.coreIndex().releases.length,0)
  store.change(item.id,item.version,'publish')
  assert.equal(store.catalog().items.length,0);assert.equal(store.coreIndex().releases.length,1)

@@ -1,6 +1,6 @@
 import { CoreService } from './service.js'
 
-export const inject = ['skills', 'tools', 'pluginManager']
+export const inject = ['skills', 'tools', 'pluginManager', 'llm', 'agentDefaultModel']
 
 export async function apply(ctx, config) {
   const service = new CoreService(ctx, {

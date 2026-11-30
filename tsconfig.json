@@ -2,10 +2,22 @@
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": [],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
     "strict": true,
-    "noEmitOnError": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["apps/dsh-plugin/core/page/**/*.ts"]
+  "include": [
+    "apps/admin/page/**/*.tsx",
+    "apps/dsh-plugin/core/page/**/*.tsx",
+    "apps/web/**/*.ts",
+    "apps/web/**/*.tsx",
+    "vite.*.config.mjs"
+  ]
 }

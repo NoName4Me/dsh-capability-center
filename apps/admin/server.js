@@ -18,7 +18,7 @@ async function readJson(req){
   return JSON.parse(Buffer.concat(chunks).toString())
 }
 export function createAdmin({store,token}){
-  if(typeof token!=='string'||token.length<24)throw new Error('DSH_ADMIN_TOKEN 至少 24 字符')
+  if(typeof token!=='string'||token.length<24)throw new Error('CAPABILITY_CENTER_ADMIN_TOKEN 至少 24 字符')
   const authorized=req=>timingSafeEqual(hash(String(req.headers.authorization??'')),hash('Bearer '+token))
   let uploadInProgress=false
   return createServer(async(req,res)=>{
@@ -26,10 +26,16 @@ export function createAdmin({store,token}){
     try{
       if(req.method==='GET'&&path==='/'){
         const content=readFileSync(new URL('./index.html',import.meta.url))
-        res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(content);return
+        res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(content);return
       }
       if(req.method==='GET'&&['/app.js','/style.css'].includes(path)){
-        const content=readFileSync(new URL('.'+path,import.meta.url));res.writeHead(200,{'content-type':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','x-content-type-options':'nosniff'});res.end(content);return
+        const file=new URL('../../.build/admin/'+path.slice(1),import.meta.url)
+        let content
+        try{content=readFileSync(file)}catch(error){
+          if(error?.code!=='ENOENT')throw error
+          json(res,503,{error:'管理网页脚本尚未构建，请运行 pnpm build:admin'});return
+        }
+        res.writeHead(200,{'content-type':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','x-content-type-options':'nosniff'});res.end(content);return
       }
       if(req.method==='GET'&&path==='/catalog.json'){
         const catalog=store.catalog(), bytes=Buffer.from(JSON.stringify(catalog)), etag='"'+sha256(bytes)+'"'
@@ -42,9 +48,8 @@ export function createAdmin({store,token}){
         if(!bytes){json(res,404,{error:'核心制品不存在'});return}
         res.writeHead(200,{'content-type':'application/zip','content-length':bytes.length,'cache-control':'no-store'});res.end(bytes);return
       }
-      const artifact=/^\/packages\/([a-f0-9]{64})\.(tgz|zip|bin)$/.exec(path)
-      if(req.method==='GET'&&artifact){
-        const bytes=store.artifact(artifact[1],artifact[2]);if(!bytes){json(res,404,{error:'制品不存在'});return}
+      if(req.method==='GET'&&path.startsWith('/packages/')){
+        const bytes=store.artifact(path.slice(1));if(!bytes){json(res,404,{error:'制品不存在'});return}
         res.writeHead(200,{'content-type':'application/octet-stream','content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(bytes);return
       }
       if(!path.startsWith('/api/admin/')){json(res,404,{error:'不存在'});return}
@@ -71,9 +76,9 @@ export function createAdmin({store,token}){
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
-  const privateKey=process.env.DSH_CATALOG_SIGNING_KEY_FILE?readFileSync(process.env.DSH_CATALOG_SIGNING_KEY_FILE):undefined
-  if(!privateKey&&process.env.DSH_ALLOW_UNSIGNED_CATALOG!=='1')throw new Error('配置目录签名密钥，或仅在联调时显式允许未签名目录')
-  const store=new Store(process.env.DSH_ADMIN_DATA??'./.admin-data',{privateKey})
-  const server=createAdmin({store,token:process.env.DSH_ADMIN_TOKEN})
-  server.listen(Number(process.env.DSH_ADMIN_PORT??8780),process.env.DSH_ADMIN_HOST??'127.0.0.1',()=>console.log('Distribution URL: http://'+(process.env.DSH_ADMIN_HOST??'127.0.0.1')+':'+server.address().port+'/'))
+  const privateKey=process.env.CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE?readFileSync(process.env.CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE):undefined
+  if(!privateKey&&process.env.CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG!=='1')throw new Error('配置目录签名密钥，或仅在联调时显式允许未签名目录')
+  const store=new Store(process.env.CAPABILITY_CENTER_ADMIN_DATA??'./.admin-data',{privateKey})
+  const server=createAdmin({store,token:process.env.CAPABILITY_CENTER_ADMIN_TOKEN})
+  server.listen(Number(process.env.CAPABILITY_CENTER_ADMIN_PORT??8780),process.env.CAPABILITY_CENTER_ADMIN_HOST??'127.0.0.1',()=>console.log('Distribution URL: http://'+(process.env.CAPABILITY_CENTER_ADMIN_HOST??'127.0.0.1')+':'+server.address().port+'/'))
 }

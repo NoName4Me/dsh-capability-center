@@ -1,4 +1,4 @@
-import { createHash, randomUUID, randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import {
   closeSync,
@@ -11,15 +11,14 @@ import {
 } from 'node:fs'
 import {
   access,
-  copyFile,
-  cp,
   mkdir,
   readFile,
+  readdir,
   realpath,
   rename,
-  rm,
   writeFile,
 } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
 import { delimiter, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -27,7 +26,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const devRoot = join(root, '.dev')
 const lockPath = join(devRoot, 'dev.lock')
 const packagesRoot = join(devRoot, 'packages')
-const distributionRoot = join(devRoot, 'distribution')
+const adminTokenPath = join(devRoot, 'admin-token')
+const runtimeInfoPath = join(devRoot, 'runtime.json')
+const legacyAdminDataRoot = join(devRoot, 'admin-data')
 const defaultDsh = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
 const prefix = '/capability-center'
 
@@ -37,6 +38,7 @@ function usage() {
     '',
     'Options:',
     '  --no-open                 Start DSH Web without opening a browser',
+    '  --host <address>          Bind address exposed to the LAN (default: 0.0.0.0)',
     '  --web-port <port>         DSH Web port (default: 4174; 0 selects one)',
     '  --distribution-port <n>   Admin/distribution port (default: 8780)',
     '  --dsh <path>              DSH CLI path override',
@@ -56,6 +58,7 @@ function parsePort(value, label) {
 function parseArgs(argv) {
   const options = {
     noOpen: false,
+    host: process.env.CAPABILITY_CENTER_DEV_HOST || '0.0.0.0',
     webPort: 4174,
     distributionPort: 8780,
     dsh: process.env.CAPABILITY_CENTER_DSH_BIN,
@@ -70,11 +73,14 @@ function parseArgs(argv) {
       options.help = true
       continue
     }
-    if (argument === '--web-port' || argument === '--distribution-port' || argument === '--dsh') {
+    if (argument === '--host' || argument === '--web-port' || argument === '--distribution-port' || argument === '--dsh') {
       const value = argv[index + 1]
       if (value === undefined) throw new Error(`${argument} requires a value.`)
       index += 1
-      if (argument === '--web-port') options.webPort = parsePort(value, '--web-port')
+      if (argument === '--host') {
+        if (!value.trim() || /[\s/]/u.test(value)) throw new Error('--host must be a hostname or IP address.')
+        options.host = value.trim()
+      } else if (argument === '--web-port') options.webPort = parsePort(value, '--web-port')
       else if (argument === '--distribution-port') options.distributionPort = parsePort(value, '--distribution-port')
       else options.dsh = value
       continue
@@ -82,6 +88,32 @@ function parseArgs(argv) {
     throw new Error(`Unknown option: ${argument}`)
   }
   return options
+}
+
+function wildcardHost(host) {
+  return host === '0.0.0.0' || host === '::'
+}
+
+export function advertisedHost(host) {
+  if (!wildcardHost(host)) return host
+  const candidates = []
+  for (const [name, addresses] of Object.entries(networkInterfaces())) {
+    for (const address of addresses ?? []) {
+      if (address.internal || (address.family !== 'IPv4' && address.family !== 4)) continue
+      if (address.address.startsWith('169.254.')) continue
+      const priority = /^(en0|eth0|wlan0|wi-fi)$/iu.test(name)
+        ? 0
+        : /^(en|eth|wlan|wi-fi)/iu.test(name) ? 1 : 2
+      candidates.push({ address: address.address, priority })
+    }
+  }
+  candidates.sort((left, right) => left.priority - right.priority)
+  return candidates[0]?.address ?? '127.0.0.1'
+}
+
+export function httpUrl(host, port, path = '/') {
+  const formatted = host.includes(':') ? `[${host}]` : host
+  return `http://${formatted}:${port}${path.startsWith('/') ? path : `/${path}`}`
 }
 
 async function executable(path) {
@@ -184,22 +216,76 @@ export function releaseLock(path = lockPath, pid = process.pid) {
   try { unlinkSync(path) } catch {}
 }
 
-async function snapshotDistribution() {
-  const staging = join(devRoot, `.distribution-${randomUUID()}`)
-  await cp(join(root, 'dist-independent', 'center'), staging, { recursive: true, errorOnExist: true })
-  await rm(distributionRoot, { recursive: true, force: true })
-  await rename(staging, distributionRoot)
-  return distributionRoot
-}
-
-async function contentAddressedBootstrap(version, snapshotRoot) {
-  const source = join(snapshotRoot, 'packages', `capability-center-${version}.tgz`)
+async function contentAddressedBootstrap(version) {
+  const source = join(root, 'dist-independent', 'center', 'packages', `capability-center-${version}.tgz`)
   const bytes = await readFile(source)
   const hash = createHash('sha256').update(bytes).digest('hex')
   await mkdir(packagesRoot, { recursive: true })
   const target = join(packagesRoot, `capability-center-${version}-${hash.slice(0, 16)}.tgz`)
-  await copyFile(source, target)
+  await writeFile(target, bytes)
   return target
+}
+
+async function exists(path) {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function resolveAdminDataRoot() {
+  const configured = String(process.env.CAPABILITY_CENTER_ADMIN_DATA ?? '').trim()
+  const target = resolve(root, configured || '.admin-data')
+  if (target !== resolve(legacyAdminDataRoot) && await exists(legacyAdminDataRoot) && !(await exists(target))) {
+    await rename(legacyAdminDataRoot, target)
+    console.log(`已把开发目录数据从 ${legacyAdminDataRoot} 迁移到 ${target}`)
+  }
+  return target
+}
+
+async function responseJson(response, action) {
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(`${action}失败（HTTP ${response.status}）：${payload?.error ?? '未知错误'}`)
+  }
+  return payload
+}
+
+async function seedDevelopmentCatalog({ adminUrl, token, runChild }) {
+  const headers = { authorization: `Bearer ${token}` }
+  const initial = await responseJson(await fetch(new URL('api/admin/versions', adminUrl), {
+    headers,
+    signal: AbortSignal.timeout(5_000),
+  }), '读取开发目录')
+  if (Array.isArray(initial.versions) && initial.versions.length > 0) return
+
+  console.log('开发目录为空，正在构建并导入官方能力。')
+  const targets = ['auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement']
+  for (const target of targets) {
+    await runChild(process.execPath, [join(root, 'build.mjs'), '--target', target])
+    const outputRoot = join(root, 'dist-independent', target)
+    const uploads = (await readdir(outputRoot)).filter(name => name.endsWith('.upload.zip'))
+    if (uploads.length !== 1) {
+      throw new Error(`${target} 构建后应有且仅有一个开发上传包。`)
+    }
+    const uploadPath = join(outputRoot, uploads[0])
+    const uploadBody = await readFile(uploadPath)
+    const staged = await responseJson(await fetch(new URL('api/admin/upload', adminUrl), {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/zip' },
+      body: uploadBody,
+      signal: AbortSignal.timeout(30_000),
+    }), `上传开发能力 ${target}`)
+    await responseJson(await fetch(new URL('api/admin/change', adminUrl), {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: staged.id, version: staged.version, action: 'publish' }),
+      signal: AbortSignal.timeout(10_000),
+    }), `发布开发能力 ${target}`)
+    console.log(`已导入开发能力：${staged.id}@${staged.version}`)
+  }
 }
 
 async function verifyInstalled(home, bootstrapPath) {
@@ -212,7 +298,9 @@ async function verifyInstalled(home, bootstrapPath) {
   const installedRoot = join(profileRoot, 'node_modules', 'capability-center')
   const comparisons = [
     ['index.js', join(root, 'apps', 'dsh-plugin', 'bootstrap', 'index.js')],
+    ['engine-seed/engine/index.js', join(root, 'apps', 'dsh-plugin', 'core', 'index.js')],
     ['engine-seed/engine/service.js', join(root, 'apps', 'dsh-plugin', 'core', 'service.js')],
+    ['engine-seed/page/app.js', join(root, '.build', 'core-page', 'app.js')],
   ]
   for (const [relative, expected] of comparisons) {
     const [actualBytes, expectedBytes] = await Promise.all([
@@ -262,7 +350,17 @@ async function main() {
   }
 
   const dsh = await resolveDsh(options.dsh)
+  const publicHost = advertisedHost(options.host)
+  const dshHost = wildcardHost(options.host) ? publicHost : options.host
+  const localWebUrl = httpUrl('127.0.0.1', options.webPort, `${prefix}/`)
+  const publicWebUrl = httpUrl(publicHost, options.webPort, `${prefix}/`)
+  const webAccessUrl = ['127.0.0.1', 'localhost', '::1'].includes(dshHost)
+    ? localWebUrl
+    : publicWebUrl
+  const localAdminUrl = httpUrl('127.0.0.1', options.distributionPort)
+  const publicAdminUrl = httpUrl(publicHost, options.distributionPort)
   const home = resolve(process.env.CAPABILITY_CENTER_DEV_DSH_HOME || join(devRoot, 'dsh-home'))
+  const adminDataRoot = await resolveAdminDataRoot()
   const baseEnv = {
     ...process.env,
     DSH_HOME: home,
@@ -346,23 +444,39 @@ async function main() {
     await mkdir(home, { recursive: true })
     await runChild(process.execPath, [join(root, 'build.mjs'), '--target', 'center'])
     if (shuttingDown) return
-    const snapshotRoot = await snapshotDistribution()
-    if (shuttingDown) return
 
     const bootstrapVersion = JSON.parse(
       await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'package.json'), 'utf8'),
     ).version
-    const bootstrapPath = await contentAddressedBootstrap(bootstrapVersion, snapshotRoot)
+    const bootstrapPath = await contentAddressedBootstrap(bootstrapVersion)
     if (shuttingDown) return
 
-    const adminToken=process.env.DSH_ADMIN_TOKEN??randomBytes(32).toString('hex')
-    delete baseEnv.DSH_ADMIN_TOKEN
-    const configured=process.env.DSH_CATALOG_URL
+    const configuredAdminToken=String(process.env.CAPABILITY_CENTER_ADMIN_TOKEN??'').trim()
+    if(configuredAdminToken&&configuredAdminToken.length<24){
+      throw new Error('CAPABILITY_CENTER_ADMIN_TOKEN 至少 24 个字符；建议使用 openssl rand -hex 32 生成。')
+    }
+    const adminToken=configuredAdminToken||randomBytes(32).toString('hex')
+    delete baseEnv.CAPABILITY_CENTER_ADMIN_TOKEN
+    const configured=process.env.CAPABILITY_CENTER_CATALOG_URL
     const distribution = configured ? null : spawnTracked(process.execPath, [join(root,'apps','admin','server.js')], {
-      env:{...baseEnv,DSH_ADMIN_TOKEN:adminToken,DSH_ADMIN_HOST:'127.0.0.1',DSH_ADMIN_PORT:String(options.distributionPort),DSH_ADMIN_DATA:join(devRoot,'admin-data'),DSH_ALLOW_UNSIGNED_CATALOG:'1'},
+      env:{...baseEnv,CAPABILITY_CENTER_ADMIN_TOKEN:adminToken,CAPABILITY_CENTER_ADMIN_HOST:options.host,CAPABILITY_CENTER_ADMIN_PORT:String(options.distributionPort),CAPABILITY_CENTER_ADMIN_DATA:adminDataRoot,CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG:'1'},
       stdio:['ignore','pipe','pipe'],
     })
-    if(distribution) console.log('本地管理台令牌（仅开发）：'+adminToken)
+    if(distribution){
+      console.log('管理台地址（仅开发）：'+publicAdminUrl)
+      if(publicHost!=='127.0.0.1')console.log('本机管理台地址：'+localAdminUrl)
+      await mkdir(devRoot,{recursive:true})
+      if(configuredAdminToken){
+        try{unlinkSync(adminTokenPath)}catch(error){
+          if(error?.code!=='ENOENT')throw error
+        }
+        console.log('管理台令牌：读取 .env 中的 CAPABILITY_CENTER_ADMIN_TOKEN')
+      }else{
+        await writeFile(adminTokenPath,adminToken+'\n',{mode:0o600})
+        console.log('管理台令牌文件：'+adminTokenPath)
+        console.log('本次管理台登录令牌：'+adminToken)
+      }
+    }
     let distributionOutput = ''
     const distributionReady = configured ? Promise.resolve(new URL(configured).href) : new Promise((resolveReady, reject) => {
       let settled = false
@@ -390,8 +504,8 @@ async function main() {
       distribution.child.stdout.on('data', chunk => {
         distributionOutput = (distributionOutput + chunk.toString()).slice(-64 * 1024)
         process.stdout.write(chunk)
-        const match = /Distribution URL: (http:\/\/127\.0\.0\.1:\d+\/)/u.exec(distributionOutput)
-        if (match) finish(match[1])
+        const match = /Distribution URL: http:\/\/(?:\[[^\]]+\]|[^:\s]+):(\d+)\//u.exec(distributionOutput)
+        if (match) finish(httpUrl(publicHost, match[1]))
       })
       void distribution.exit.then(result => {
         fail(new Error(
@@ -401,6 +515,19 @@ async function main() {
     })
     const distributionUrl = await distributionReady
     if (shuttingDown) return
+    if (distribution) {
+      await seedDevelopmentCatalog({ adminUrl: distributionUrl, token: adminToken, runChild })
+      if (shuttingDown) return
+    }
+    await writeFile(runtimeInfoPath,JSON.stringify({
+      adminUrl:distributionUrl,
+      catalogUrl:distributionUrl,
+      dshUrl:publicWebUrl,
+      dataDir:adminDataRoot,
+      tokenFile:configuredAdminToken?'.env:CAPABILITY_CENTER_ADMIN_TOKEN':(distribution?'.dev/admin-token':null),
+      updatedAt:new Date().toISOString(),
+    },null,2)+'\n',{mode:0o600})
+    console.log('开发运行配置：'+runtimeInfoPath)
     const distributionFailure = distribution ? distribution.exit.then(result => {
       if (!shuttingDown) {
         return Promise.reject(new Error(
@@ -411,8 +538,8 @@ async function main() {
     })
     : new Promise(()=>{})
     void distributionFailure.catch(() => undefined)
-    baseEnv.DSH_CATALOG_URL = distributionUrl
-    if(distribution)baseEnv.CAPABILITY_CENTER_DEV_DISTRIBUTION_URL = distributionUrl
+    baseEnv.CAPABILITY_CENTER_CATALOG_URL = distributionUrl
+    if(distribution)baseEnv.CAPABILITY_CENTER_DEV_DISTRIBUTION_URL = httpUrl('127.0.0.1', new URL(distributionUrl).port)
 
     console.log(`Installing ${bootstrapPath}`)
     await Promise.race([
@@ -437,15 +564,14 @@ async function main() {
       'web',
       ...(workspacePatch === undefined ? [] : ['--patch', workspacePatch]),
       '--host',
-      '127.0.0.1',
+      dshHost,
       '--port',
       String(options.webPort),
     ]
     if (options.noOpen) appArgs.push('--no-open')
     if (workspacePatch !== undefined) console.log(`Adding workspace dependencies overlay ${workspacePatch}`)
-    console.log(
-      `Starting DSH Web at http://127.0.0.1:${options.webPort}/; open the sidebar capability center (${prefix}/).`,
-    )
+    console.log(`Starting DSH Web at ${webAccessUrl}; open the sidebar capability center.`)
+    if (publicHost !== '127.0.0.1') console.log(`LAN access: ${publicWebUrl}`)
     const app = spawnTracked(dsh, appArgs)
     const appResult = await Promise.race([app.exit, distributionFailure])
     if (!shuttingDown && (appResult.signal !== null || appResult.code !== 0)) {

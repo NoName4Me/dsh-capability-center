@@ -1,0 +1,222 @@
+export function fixtureCatalog({ artifacts, autoContinueManifest, ocrManifest, drawioManifest, genuiManifest }) {
+  return {
+    schemaVersion: 2,
+    name: 'DSH rc.2 内网能力目录',
+    generatedFor: 'dsh-v0.2.1-rc.2',
+    items: [
+      {
+        id: 'dsh-intranet-auto-continue',
+        type: 'plugin',
+        name: '自动续跑',
+        version: autoContinueManifest.version,
+        description: '遇到可恢复的中断时自动续跑。默认 1 次，可在 DSH 插件页设置次数、暂停会话并查看记录。',
+        compatibility: {
+          os: ['win32', 'darwin', 'linux'],
+          arch: ['x64', 'arm64'],
+        },
+        artifact: {
+          path: artifacts.autoContinue.path,
+          sha256: artifacts.autoContinue.sha256,
+          bytes: artifacts.autoContinue.bytes,
+        },
+        dependencies: [],
+        install: { packageName: 'dsh-intranet-auto-continue' },
+        checks: [{ type: 'plugin-bundle' }],
+        usage: {
+          steps: [
+            '点击“安装”后，DSH 会启用插件。',
+            '如果状态显示“刷新生效”，请刷新页面；只有宿主明确要求重启时才重启 DSH。',
+            '在 DSH“插件 → 自动续跑”中调整次数或查看记录。',
+          ],
+          inputs: '安装后新产生的人类输入与 DSH 回合事件。',
+          output: '遇到符合条件的失败时，按设置的次数上限自动追加续跑消息。',
+          example: '安装并重启后正常运行任务；遇到超时或传输中断时，插件按宿主事件决定是否追加一次续跑。',
+        },
+        trial: {
+          prompt: '自动续跑是宿主插件，不会通过试用自动发送消息或触发续跑。请查看本条目说明，并在需要时手动点击“安装”。',
+        },
+      },
+      {
+        id: 'capability-center-drawio',
+        type: 'plugin',
+        name: 'draw.io 画布',
+        version: drawioManifest.version,
+        description: '在原生会话左侧持续显示同源离线 draw.io，右侧复用原聊天和输入框；模型可按选区 ID 更新原图，支持样式与结构编辑。',
+        compatibility: {
+          os: ['win32', 'darwin', 'linux'],
+          arch: ['x64', 'arm64'],
+          dsh: '0.2.1-rc.2',
+        },
+        artifact: {
+          path: artifacts.drawio.path,
+          sha256: artifacts.drawio.sha256,
+          bytes: artifacts.drawio.bytes,
+        },
+        dependencies: [],
+        install: { packageName: 'capability-center-drawio' },
+        checks: [{ type: 'plugin-bundle' }],
+        usage: {
+          steps: [
+            '安装后在对话中让模型调用 drawio_create 创建画板。',
+            '创建时自动进入画布。左侧使用中文编辑器，右侧继续使用原会话和输入框。',
+            '完成后点击回复下方卡片的“打开画布”重开该图，也可从会话头部进入当前画布。',
+            '框选图元后在右侧直接描述样式或流程变更。',
+            '框选后可直接在右侧输入并发送；宿主会先等待精确选区写入，再通过 plugin context 把绑定的画板、revision 和图元 ID 交给模型。',
+            '需要独立文件时，在画布顶部点击“导出 .drawio”；服务端持久化仍是 DSH_HOME 下的原子 JSON 记录。',
+          ],
+          inputs: '节点的稳定 ID、标签、坐标、尺寸和样式，连线端点，以及 draw.io 当前选区。',
+          output: '会话绑定的同源 draw.io 画板、修订号、精确选区与原子更新结果。',
+          example: '框选两个节点并输入“把这两个改蓝，并把第三步移到它们之间”，模型读取选区后更新样式和连线。',
+        },
+        trial: {
+          prompt: 'draw.io 画布是宿主插件。安装并重启 DSH 后，在普通对话中让模型创建一张包含三个步骤的流程图，再通过消息卡片进入画布检查。不要建议公网 draw.io 或联网加载资源。',
+        },
+      },
+      {
+        id: ocrManifest.name,
+        type: 'plugin',
+        name: '离线文字识别',
+        version: ocrManifest.version,
+        description: '在本机 CPU 上识别图片和扫描 PDF 的简体中文及英文印刷文字。',
+        compatibility: { os: ['win32', 'darwin'], arch: ['x64', 'arm64'], dsh: '0.2.1-rc.2' },
+        artifact: artifacts.ocr,
+        dependencies: [],
+        install: { packageName: ocrManifest.name },
+        checks: [{ type: 'plugin-bundle' }, { type: 'named-tool-readonly-call', tool: 'offline_ocr_check' }],
+        usage: {
+          steps: ['安装后在 DSH 对话中选择或提供本地文件，让模型使用 offline-ocr 技能。', '扫描 PDF 使用宿主的 Office 渲染技能逐页处理，可指定页码。'],
+          inputs: 'PNG、JPEG 或宿主可渲染的 PDF 页面，支持简体中文和英文印刷文字。',
+          output: 'UTF-8 纯文本，或含页码、词级坐标和 OCR 置信度的 JSON。',
+          example: '请用离线文字识别读取这张截图，并把识别结果存为 UTF-8 文本。',
+        },
+        trial: { prompt: '请用 offline-ocr 技能识别我指定的本地图片。如果我还没提供文件，请先提示我添加一张 PNG 或 JPEG。' },
+      },
+      {
+        id: 'dsh-genui',
+        type: 'plugin',
+        name: 'GenUI 交互式回复',
+        version: genuiManifest.version,
+        description: '在 DSH 回复中显示可交互的图表、表格和表单。此版本供内网试用，Win10 和 Win7 桌面端待实机验收。',
+        compatibility: {
+          os: ['win32', 'darwin'],
+          arch: ['x64', 'arm64'],
+          dsh: '0.2.1-rc.2 || 0.2.1-rc.5 || 0.2.1-rc.5-win7 || 0.2.2-rc.3',
+        },
+        artifact: artifacts.genui,
+        dependencies: [],
+        install: { packageName: genuiManifest.name },
+        checks: [{ type: 'plugin-bundle' }],
+        usage: {
+          steps: [
+            '从能力中心安装。若提示“刷新生效”，请刷新页面；只有宿主明确要求重启时才重启 DSH。',
+            '在新对话中让模型用 GenUI 展示表格、图表或表单。',
+            '图表可用会话中的数据本地渲染。内网试用请使用本地媒体，地图默认没有街道底图。',
+          ],
+          inputs: '会话中的数据和需要用户选择或填写的项目。',
+          output: '回复内的交互组件。点击表单提交后，选择结果回到当前会话。',
+          example: '用虚构数据画一张三个月销量图，再给我一个选择月份的表单。',
+        },
+        trial: {
+          prompt: '请用 GenUI 在回复中展示一张三个月销量趋势图，使用虚构数据。再给我一个选择月份并提交的表单。请只使用本地组件，不加载任何外部资源。',
+        },
+      },
+      {
+        id: 'office-enhancement-skill',
+        type: 'skill',
+        name: 'Office 增强技能',
+        version: '1.0.0',
+        description: 'office-enhancement 的隐藏技能组件，提供固定 PDF、Word、Excel、PowerPoint 本地脚本与自动检查。',
+        hidden: true,
+        compatibility: {
+          os: ['win32', 'darwin', 'linux'],
+          arch: ['x64', 'arm64'],
+          dsh: '0.2.1-rc.2',
+          python: '>=3.11.0 <3.13.0',
+        },
+        artifact: {
+          path: 'packages/office-enhancement-skill-1.0.0.zip',
+          sha256: artifacts.officeSkill.sha256,
+          bytes: artifacts.officeSkill.bytes,
+        },
+        dependencies: [],
+        checks: [{ type: 'skill-discovery', name: 'office-enhancement-skill' }],
+        usage: {
+          steps: ['由 office-enhancement 统一安装。', '不能单独安装或卸载。'],
+          inputs: '由 office-enhancement 使用的本地 Office 文件。',
+          output: '固定脚本与自动检查资源。',
+          example: '通过 office-enhancement 使用。',
+        },
+        trial: { prompt: 'Office 增强技能是隐藏组件，请使用 office-enhancement。' },
+      },
+      {
+        id: 'python-pypdf',
+        type: 'python',
+        name: 'pypdf',
+        version: '7.1.0',
+        description: 'PyPI 官方 pypdf 7.1.0 纯 Python wheel，作为 office-enhancement 的隐藏 PDF 组件。',
+        hidden: true,
+        compatibility: {
+          os: ['win32', 'darwin', 'linux'],
+          arch: ['x64', 'arm64'],
+          dsh: '0.2.1-rc.2',
+          python: '>=3.11.0 <3.13.0',
+        },
+        artifact: {
+          path: 'packages/pypdf-7.1.0-py3-none-any.whl',
+          sha256: artifacts.pypdf.sha256,
+          bytes: artifacts.pypdf.bytes,
+        },
+        dependencies: [],
+        install: {
+          distribution: 'pypdf',
+          module: 'pypdf',
+          wheelTag: 'py3-none-any',
+        },
+        checks: [{ type: 'python-import', module: 'pypdf', version: '7.1.0' }],
+        usage: {
+          steps: ['由 office-enhancement 统一安装。', '已有同版本可信安装时只借用。'],
+          inputs: 'PDF 文件。',
+          output: 'PDF 页面与文本操作能力。',
+          example: '通过 office-enhancement 合并 PDF。',
+        },
+        trial: { prompt: 'pypdf 是隐藏组件，请使用 office-enhancement。' },
+      },
+      {
+        id: 'office-enhancement',
+        type: 'composite',
+        name: 'Office 增强',
+        version: '1.0.0',
+        description: '常用 PDF、Word、Excel、PPT 本地增强，复用 DSH 内置 Office 运行时，并提供原生导出、渲染和公式重算入口。',
+        compatibility: {
+          os: ['win32', 'darwin', 'linux'],
+          arch: ['x64', 'arm64'],
+          dsh: '0.2.1-rc.2',
+          python: '>=3.11.0 <3.13.0',
+        },
+        dependencies: [
+          { id: 'office-enhancement-skill', version: '1.0.0' },
+          { id: 'python-pypdf', version: '7.1.0' },
+        ],
+        checks: [{ type: 'office-smoke' }],
+        usage: {
+          steps: [
+            '先确认能力中心核心已升级到 v0.2.2 并重启 DSH。',
+            '安装后通过固定自动检查核对 DSH Python 中的 Office 库和真实文件操作。',
+            '按任务调用技能内固定脚本；导出 PDF、渲染和重算继续使用 DSH 原生 Office 技能。',
+            '输入保持不变，所有输出写入新的本地路径；脚本会拒绝冲突和覆盖。',
+          ],
+          inputs: '本地 PDF、DOCX、XLSX、PPTX、JSON 占位数据及本地图片。',
+          output: '新的 PDF、DOCX、XLSX、PPTX 或文本文件，以及可复核的本地操作摘要。',
+          example: '用 Word 模板填充表格和页眉页脚，用 pypdf 抽取 PDF 页码 1,3-5，再用 DSH 原生技能导出 PDF。',
+        },
+        trial: {
+          prompt: `请调用 load_workspace_dependencies 获取 DSH Python，然后使用已注册的 office-enhancement-skill 运行其固定 scripts/office_smoke.py。
+
+本次试用无附件。脚本只创建并删除系统临时目录中的合成 PDF、DOCX、XLSX、PPTX 和单像素图片夹具，执行 PDF 合并/抽页/旋转/文本提取、Word 正文与表格/页眉/页脚填充、Excel 去重/按 key 比较/合并/拆表、PPT 文本与图片替换。
+
+请报告实际 Python 路径、python-docx/openpyxl/python-pptx/pandas/pypdf 版本和脚本返回的真实页数、差异行数、幻灯片数。不得修改工作区或用户文件，不得声称未执行的操作成功。最后各给一个如何将该技能应用到用户文件的简短示例。`,
+        },
+      },
+    ],
+  }
+}

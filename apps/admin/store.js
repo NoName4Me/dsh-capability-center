@@ -1,10 +1,32 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { canonical, sha256, signedCatalog, SHA256 } from '../../packages/protocol/index.js'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { canonical, sha256, signedCatalog, ID, VERSION } from '../../packages/protocol/index.js'
 import { validateCatalog } from '../../apps/dsh-plugin/core/lib/manifest.js'
 import { validateGraph } from '../../apps/dsh-plugin/core/lib/graph.js'
 import { compareVersions } from '../../apps/dsh-plugin/core/lib/semver.js'
+
+const primaryFilename = { plugin: 'plugin.tgz', skill: 'skill.zip', core: 'core.zip' }
+const artifactRefs = item => [item.artifact, ...(item.runtime?.assets ?? [])].filter(Boolean)
+const releaseArtifactPath = /^packages\/([a-z0-9][a-z0-9-]{0,63})\/([^/]+)\//
+
+function checkStorageName(name) {
+  if (name.length > 240 || name.endsWith('.') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(name)) {
+    throw new Error('能力 ID、版本或资源名不能用作存储路径')
+  }
+}
+
+function writeReleaseFile(path, bytes) {
+  mkdirSync(dirname(path), { recursive: true })
+  const temporary = join(dirname(path), randomUUID() + '.tmp')
+  try {
+    writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o600 })
+    renameSync(temporary, path)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
 
 export class Store {
   constructor(root,{privateKey}={}) {
@@ -23,26 +45,44 @@ export class Store {
   stage({item,body,blobs=[],upload}){
     if(item.type!=='core')validateCatalog({schemaVersion:2,items:[item]},'https://catalog.invalid/')
     if(!['plugin','skill','composite','core'].includes(item.type))throw new Error('不支持的制品类型')
-    if(upload){const path=join(this.root,'uploads',sha256(upload)+'.zip');if(!existsSync(path))writeFileSync(path,upload,{flag:'wx',mode:0o600})}
-    const expected=[item.artifact,...(item.runtime?.assets??[])].filter(Boolean)
-    for(const a of expected){
-      const bytes=a===item.artifact?body:blobs.find(b=>b.path===a.path)?.body
-      if(!bytes||a.sha256!==sha256(bytes)||a.bytes!==bytes.length||!['tgz','zip','bin'].some(ext=>a.path==='packages/'+a.sha256+'.'+ext))throw new Error('制品摘要或路径错误')
-      const path=join(this.root,a.path)
-      if(!existsSync(path)){try{writeFileSync(path,bytes,{flag:'wx',mode:0o600})}catch(e){if(e.code!=='EEXIST')throw e}}
-      if(sha256(readFileSync(path))!==a.sha256)throw new Error('已有制品摘要冲突')
+    if (!ID.test(item.id) || !VERSION.test(item.version)) throw new Error('无效能力身份')
+    const release = item.id + '/' + item.version
+    const files = new Map()
+    const stored = structuredClone(item)
+    if (upload) files.set('uploads/' + release + '/source.zip', upload)
+    const addArtifact = (source, target, name, bytes) => {
+      const extension = name.split('.').at(-1)
+      if (!bytes || source.sha256 !== sha256(bytes) || source.bytes !== bytes.length ||
+          !source.path.startsWith('payload/') || !source.path.endsWith('.' + extension)) {
+        throw new Error('制品摘要或路径错误')
+      }
+      target.path = 'packages/' + release + '/' + name
+      files.set(target.path, bytes)
+    }
+    if (item.artifact) addArtifact(item.artifact, stored.artifact, primaryFilename[item.type], body)
+    for (const [index, asset] of (item.runtime?.assets ?? []).entries()) {
+      const extension = asset.format === 'zip' ? 'zip' : 'bin'
+      addArtifact(asset, stored.runtime.assets[index], 'assets/' + asset.name + '.' + extension,
+        blobs.find(blob => blob.path === asset.path)?.body)
     }
     return this.transaction(()=>{
       const previous=this.db.prepare('SELECT * FROM versions WHERE id=? AND version=?').get(item.id,item.version)
       if(previous){
-        if(canonical(JSON.parse(previous.item))!==canonical(item))throw new Error('已登记版本不可覆盖')
+        if (canonical(JSON.parse(previous.item)) !== canonical(stored)) throw new Error('已登记版本不可覆盖')
         return {id:item.id,version:item.version,state:previous.state}
+      }
+      for (const name of [item.id, item.version, ...(item.runtime?.assets ?? []).map(asset => asset.name)]) {
+        checkStorageName(name)
+      }
+      if (this.db.prepare('SELECT 1 FROM versions WHERE id=? AND version=? COLLATE NOCASE').get(item.id, item.version)) {
+        throw new Error('版本号与已有版本仅大小写不同')
       }
       const known=this.db.prepare('SELECT item FROM versions WHERE id=? LIMIT 1').get(item.id)
       if(known&&(JSON.parse(known.item).type!==item.type||JSON.parse(known.item).install?.packageName!==item.install?.packageName))throw new Error('能力 ID 已绑定其他实现')
       const all=this.db.prepare('SELECT item FROM versions WHERE id<>?').all(item.id)
       if(item.type==='plugin'&&all.some(row=>JSON.parse(row.item).install?.packageName===item.install.packageName))throw new Error('npm 包已绑定其他能力')
-      this.db.prepare('INSERT INTO versions VALUES(?,?,?,?,?,NULL,NULL)').run(item.id,item.version,JSON.stringify(item),'draft',new Date().toISOString())
+      for (const [path, bytes] of files) writeReleaseFile(join(this.root, path), bytes)
+      this.db.prepare('INSERT INTO versions VALUES(?,?,?,?,?,NULL,NULL)').run(item.id,item.version,JSON.stringify(stored),'draft',new Date().toISOString())
       if(upload)this.db.prepare('INSERT INTO upload_receipts VALUES(?,?,?,?)').run(item.id,item.version,sha256(upload),upload.length)
       this.audit('stage',item.id,item.version)
       return {id:item.id,version:item.version,state:'draft'}
@@ -85,15 +125,23 @@ export class Store {
   }
   coreArtifact(path){
     const release=this.coreIndex().releases.find(v=>'/'+v.archive===path)
-    return release?this.artifact(release.sha256,'zip'):undefined
+    if (!release) return undefined
+    const {item} = this.db.prepare('SELECT item FROM versions WHERE id=? AND version=?').get('capability-center-core', release.version)
+    return this.readArtifact(JSON.parse(item).artifact)
   }
-  artifact(digest,extension='tgz'){
-    if(!SHA256.test(digest)||!['tgz','zip','bin'].includes(extension))return undefined
-    const path='packages/'+digest+'.'+extension
-    const rows=this.db.prepare('SELECT item,state FROM versions WHERE published IS NOT NULL').all()
-    if(!rows.some(r=>{const item=JSON.parse(r.item);return r.state!=='revoked'&&[item.artifact,...(item.runtime?.assets??[])].filter(Boolean).some(a=>a.path===path)}))return undefined
-    const bytes=readFileSync(join(this.root,path))
-    if(sha256(bytes)!==digest)throw new Error('制品摘要错误')
+  artifact(path){
+    const match = releaseArtifactPath.exec(path)
+    if (!match || !VERSION.test(match[2])) return undefined
+    const row = this.db.prepare(
+      "SELECT item FROM versions WHERE id=? AND version=? AND published IS NOT NULL AND state != 'revoked'",
+    ).get(match[1], match[2])
+    if (!row) return undefined
+    const ref = artifactRefs(JSON.parse(row.item)).find(ref => ref.path === path)
+    return ref ? this.readArtifact(ref) : undefined
+  }
+  readArtifact(ref){
+    const bytes=readFileSync(join(this.root,ref.path))
+    if(sha256(bytes)!==ref.sha256)throw new Error('制品摘要错误')
     return bytes
   }
 }

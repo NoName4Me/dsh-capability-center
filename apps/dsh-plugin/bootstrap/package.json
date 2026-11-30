@@ -1,6 +1,6 @@
 {
   "name": "capability-center",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Intranet capability center for DSH skills, plugins, Python packages, and composites",
   "type": "module",
   "main": "index.js",
@@ -21,6 +21,7 @@
     "locale/*.json",
     "icon.svg",
     "feedback-config.json",
+    "catalog-config.json",
     "LICENSE"
   ],
   "license": "MIT",
