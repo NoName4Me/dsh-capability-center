@@ -8,7 +8,7 @@ import { UniverPreviewBody } from './univer-preview-body.tsx'
  * body registers under, and it must stay unique across every tab type in the
  * composition.
  */
-export const UNIVER_SIDEBAR_TAB_ID = 'dsh-univer-office'
+export const UNIVER_SIDEBAR_TAB_ID = 'dsh-cc-univer-office'
 
 /**
  * The tab kind `.univer` addresses open as. A kind carries at most one builtin

@@ -1,9 +1,9 @@
 {
-  "name": "@dsh-capability/sdk",
+  "name": "dsh-cc-sdk",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "dsh-capability": "./cli.js"
+    "dsh-cc": "./cli.js"
   }
 }

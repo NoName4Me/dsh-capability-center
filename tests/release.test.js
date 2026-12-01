@@ -23,7 +23,7 @@ test('packaged OCR recognizes the bilingual fixture using its local runtime', as
   const temp = await tempRoot('capability-center-ocr-')
   try {
     await runFile(python, [
-      '-m', 'tarfile', '-e', join(dist, 'packages', 'capability-center-ocr-0.2.1.tgz'), temp,
+      '-m', 'tarfile', '-e', join(dist, 'packages', 'dsh-cc-offline-ocr-1.0.0.tgz'), temp,
     ])
     const bundle = join(temp, 'package')
     const { stdout } = await runFile(process.execPath, [
@@ -40,8 +40,8 @@ test('packaged OCR recognizes the bilingual fixture using its local runtime', as
 
 test('GenUI offline plugin preserves the DSH bundle and excludes registry dependencies', async () => {
   const catalog = JSON.parse(await readFile(join(dist, 'catalog.json'), 'utf8'))
-  const item = catalog.items.find(candidate => candidate.id === 'dsh-genui')
-  assert.equal(item.install.packageName, '@changfenhuang/dsh-genui')
+  const item = catalog.items.find(candidate => candidate.id === 'genui')
+  assert.equal(item.install.packageName, 'dsh-cc-genui')
   const archive = join(dist, item.artifact.path)
   assert.equal(sha256(await readFile(archive)), item.artifact.sha256)
   const { stdout } = await runFile('tar', ['-xOf', archive, 'package/package.json'])
@@ -59,6 +59,10 @@ test('GenUI offline plugin preserves the DSH bundle and excludes registry depend
   ]) {
     assert.ok(files.has(`package/${path.replace(/^\.\//u, '')}`), path)
   }
+  const { stdout: hostCode } = await runFile('tar', ['-xOf', archive, 'package/lib/index.js'])
+  assert.match(hostCode, /const ASSET_ROUTE_PATH = "\/plugins\/dsh-cc-genui\/assets";/u)
+  assert.match(hostCode, /pathname\.slice\(ASSET_ROUTE_PATH\.length\)/u)
+  assert.doesNotMatch(hostCode, /pathname\.slice\(40\)/u)
 })
 
 test('Node 24 core HTTP transport completes a 64 KiB close/FIN response without global fetch', async () => {

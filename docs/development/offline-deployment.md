@@ -31,7 +31,7 @@ CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ pnpm pack:t
 
 也可以把 `CAPABILITY_CENTER_CATALOG_URL` 写入构建机根目录 `.env` 后执行 `pnpm pack:target center`。本地开发时该项留空，启动器会自动启动管理台，并把此次局域网管理台地址注入 DSH 进程。
 
-把生成的 `dist-independent/center/packages/capability-center-*.tgz` 交给终端首次安装。打开能力中心后会自动加载目录。分发地址和离线管理位于右上角「设置」。已有引导包的终端需要替换引导 TGZ 才能获得新的内置地址，核心上传 ZIP 用于更新核心页面与逻辑。用户已保存的地址优先于包内默认值，显式离线选择会保留。
+把生成的 `dist-independent/center/packages/dsh-cc-bootstrap-*.tgz` 交给终端首次安装。打开能力中心后会自动加载目录。分发地址和离线管理位于右上角「设置」。已有引导包的终端需要替换引导 TGZ 才能获得新的内置地址，核心上传 ZIP 用于更新核心页面与逻辑。用户已保存的地址优先于包内默认值，显式离线选择会保留。
 
 终端通过 `CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE` 配置信任公钥。如果部署方在 DSH **运行时**另外设置了 `CAPABILITY_CENTER_CATALOG_URL`，终端会锁定该地址。构建环境变量留空时包内没有默认地址，适用于本地开发或手动联调。终端安装无需管理令牌。
 

@@ -1649,9 +1649,9 @@
                   <table class="admin-table">
                     <thead><tr><th>能力</th><th>最新版本</th><th>状态</th><th></th></tr></thead>
                     <tbody>
-                      <tr><td>Office 增强</td><td>1.2.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="office">查看详情</button></td></tr>
-                      <tr><td>Draw.io 画布</td><td>0.3.1</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="drawio">查看详情</button></td></tr>
-                      <tr><td>离线 OCR</td><td>1.0.0-rc.1</td><td><span class="tag amber">草稿</span></td><td><button data-admin-item="ocr">查看详情</button></td></tr>
+                      <tr><td>Office 增强</td><td>1.0.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="office">查看详情</button></td></tr>
+                      <tr><td>Draw.io 画布</td><td>1.0.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="drawio">查看详情</button></td></tr>
+                      <tr><td>离线 OCR</td><td>1.0.0</td><td><span class="tag amber">草稿</span></td><td><button data-admin-item="ocr">查看详情</button></td></tr>
                     </tbody>
                   </table>
                 </div>
@@ -1663,9 +1663,9 @@
                   <table>
                     <thead><tr><th>时间</th><th>操作</th><th>能力</th><th>结果</th></tr></thead>
                     <tbody>
-                      <tr><td>09:42</td><td>发布</td><td>Office 增强 1.2.0</td><td>完成</td></tr>
-                      <tr><td>09:31</td><td>上传草稿</td><td>离线 OCR 1.0.0-rc.1</td><td>校验通过</td></tr>
-                      <tr><td>昨天</td><td>下架</td><td>Draw.io 0.3.0</td><td>完成</td></tr>
+                      <tr><td>09:42</td><td>发布</td><td>Office 增强 1.0.0</td><td>完成</td></tr>
+                      <tr><td>09:31</td><td>上传草稿</td><td>离线 OCR 1.0.0</td><td>校验通过</td></tr>
+                      <tr><td>昨天</td><td>下架</td><td>Draw.io 0.9.0</td><td>完成</td></tr>
                     </tbody>
                   </table>
                 </div>
@@ -1699,7 +1699,7 @@
           </div>
           <div class="split-note">
             <strong>原生兼容</strong>
-            <span>1.2.0 为 Windows 终端提供可选原生后端。若安装了可安全自动化的 Microsoft Office 或 WPS，可用源应用执行 Word 域更新、Excel 公式重算和 PDF 导出；固定 PDF 与表格批处理仍优先使用本地 Python。动画、SmartArt、复杂排版和内容控件继续交给 DSH 内置 Office 技能。原生应用不是安装依赖，默认禁用宏和外部数据刷新。</span>
+            <span>当前版本为 Windows 终端提供可选原生后端。若安装了可安全自动化的 Microsoft Office 或 WPS，可用源应用执行 Word 域更新、Excel 公式重算和 PDF 导出；固定 PDF 与表格批处理仍优先使用本地 Python。动画、SmartArt、复杂排版和内容控件继续交给 DSH 内置 Office 技能。原生应用不是安装依赖，默认禁用宏和外部数据刷新。</span>
           </div>
         </section>
 
@@ -2087,8 +2087,8 @@ pnpm pack:target office-enhancement</pre></div>
 
       const capabilities = [
         { id: "office-enhancement", name: "Office 增强", type: "Skill", description: "合并、拆分和提取 PDF，填充 Word/PPT 模板，并在 Windows 按需使用本机 Office 或 WPS 保持原生效果。", tags: ["办公", "本地文件", "PDF", "Word", "Excel", "PPT", "WPS"] },
-        { id: "capability-center-drawio", name: "Draw.io 画布", type: "插件", description: "在 DSH 中打开本地 draw.io 画布，并通过原生会话继续编辑和讨论图表。", tags: ["绘图", "画布", "流程图", "diagram"] },
-        { id: "capability-center-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] },
+        { id: "drawio", name: "Draw.io 画布", type: "插件", description: "在 DSH 中打开本地 draw.io 画布，并通过原生会话继续编辑和讨论图表。", tags: ["绘图", "画布", "流程图", "diagram"] },
+        { id: "offline-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] },
         { id: "auto-continue", name: "自动续跑", type: "插件", description: "在模型因上下文或请求限制中断时按策略继续当前任务，并保留真实停止原因。", tags: ["会话", "自动化", "续跑"] }
       ];
       const capabilityGrid = $("#capabilityGrid");
@@ -2209,9 +2209,9 @@ pnpm pack:target office-enhancement</pre></div>
         });
       });
       const adminData = {
-        office: { name: "Office 增强", version: "1.2.0", status: "已发布", files: "skill.zip + wheelhouse.zip", history: ["1.2.0 · 已发布 · 当前", "1.1.0 · 已下架", "1.0.0 · 已下架"] },
-        drawio: { name: "Draw.io 画布", version: "0.3.1", status: "已发布", files: "plugin.tgz", history: ["0.3.1 · 已发布 · 当前", "0.3.0 · 已下架"] },
-        ocr: { name: "离线 OCR", version: "1.0.0-rc.1", status: "草稿", files: "plugin.tgz", history: ["1.0.0-rc.1 · 草稿 · 待发布"] }
+        office: { name: "Office 增强", version: "1.0.0", status: "已发布", files: "office-enhancement-1.0.0-skill.zip + office-enhancement-1.0.0-wheelhouse.zip", history: ["1.0.0 · 已发布 · 当前"] },
+        drawio: { name: "Draw.io 画布", version: "1.0.0", status: "已发布", files: "dsh-cc-drawio-1.0.0.tgz", history: ["1.0.0 · 已发布 · 当前"] },
+        ocr: { name: "离线 OCR", version: "1.0.0", status: "草稿", files: "dsh-cc-offline-ocr-1.0.0.tgz", history: ["1.0.0 · 草稿 · 待发布"] }
       };
       $$("[data-admin-item]").forEach((button) => {
         button.addEventListener("click", () => {

@@ -11,5 +11,5 @@ export async function apply(ctx, config) {
   })
   await service.initialize()
   config.runtime.setEngine(service)
-  ctx.effect(() => () => service.dispose(), `capability-center-core: ${service.version}`)
+  ctx.effect(() => () => service.dispose(), `dsh-cc-core: ${service.version}`)
 }

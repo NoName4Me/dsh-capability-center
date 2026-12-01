@@ -3,7 +3,7 @@ import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { recognizeImage } from './ocr.js'
 
-export const name = 'capability-center-ocr'
+export const name = 'dsh-cc-offline-ocr'
 export const inject = ['skills', 'tools']
 
 const directory = dirname(fileURLToPath(import.meta.url))

@@ -1,11 +1,11 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-intranet-auto-continue',
+  id: 'dsh-cc-auto-continue',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const id = 'dsh-intranet-auto-continue'
+    const id = 'dsh-cc-auto-continue'
     const slot = 'plugins.bundle.config'
-    const activityUrl = '/api/dsh-intranet-auto-continue/activity'
+    const activityUrl = '/api/dsh-cc-auto-continue/activity'
 
     const reasons = {
       TIMEOUT: '模型请求超时',
@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
       RATE_LIMIT: '模型服务限流',
       SERVER: '模型服务异常',
       'max-tokens': '达到输出上限',
+      'unfinished-promise': '模型承诺继续但正常结束',
       'retry-after-too-long': '服务要求等待过久',
       'unknown-failure': '结束原因不明',
       'non-retryable': '错误不符合续跑条件',

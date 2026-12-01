@@ -11,7 +11,7 @@ import type { ViewerLocale } from '../viewer-locale.ts'
 import { PreviewNotice } from './preview-notice.tsx'
 import { UnitChips, unitViewerUrl } from './unit-chips.tsx'
 
-const PANEL_ID = 'dsh-univer-office'
+const PANEL_ID = 'dsh-cc-univer-office'
 const STORAGE_KEY = 'dsh-univer-office.workspace.v1'
 
 interface WorkspaceTarget {
@@ -66,7 +66,7 @@ export function UniverPreviewPanel(
 ): React.ReactElement {
   if (props.sessionId === undefined) {
     return (
-      <div className="uvf_workspaceLeft" data-capability-center-univer-workspace="">
+      <div className="uvf_workspaceLeft" data-dsh-cc-univer-workspace="">
         <header className="uvf_workspaceHead">
           <span className="uvf_workspaceTitle">Univer Office</span>
         </header>
@@ -111,7 +111,7 @@ function UniverPreviewReady(
   )
 
   return (
-    <div className="uvf_workspaceLeft" data-capability-center-univer-workspace="">
+    <div className="uvf_workspaceLeft" data-dsh-cc-univer-workspace="">
       <header className="uvf_workspaceHead">
         <span className="uvf_workspaceTitle">Univer Office</span>
         {target === undefined ? null : (
@@ -223,7 +223,7 @@ export function UniverWorkspacePanel(
   }, [])
 
   return (
-    <div ref={rootRef} className="uvf_workspace" data-capability-center-univer-workspace="">
+    <div ref={rootRef} className="uvf_workspace" data-dsh-cc-univer-workspace="">
       <section
         className="uvf_workspacePane uvf_workspacePreview"
         style={{ flexBasis: `${splitPercent}%` }}

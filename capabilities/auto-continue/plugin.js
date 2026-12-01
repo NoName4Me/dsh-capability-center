@@ -20,7 +20,7 @@ export function apply(ctx, config) {
     ctx.inject(['webServer', 'connection'], routeCtx => {
       routeCtx.effect(() => routeCtx.webServer.register({
         kind: 'exact',
-        path: '/api/dsh-intranet-auto-continue/activity',
+        path: '/api/dsh-cc-auto-continue/activity',
         handler(req, res) {
           const rejection = routeCtx.connection.requestRejection(req)
           if (rejection !== undefined) {

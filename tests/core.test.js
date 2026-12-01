@@ -31,7 +31,7 @@ const node = process.execPath
 function coreManifest(version) {
   return {
     schemaVersion: 1,
-    name: 'capability-center-core',
+    name: 'dsh-cc-core',
     version,
     protocolVersion: 1,
     entry: 'engine/index.js',
@@ -53,7 +53,7 @@ import { join } from 'node:path'
 
 export async function apply(ctx, config) {
   const state = JSON.parse(await readFile(
-    join(process.env.DSH_HOME, 'capability-center', 'engine-state.json'),
+    join(process.env.DSH_HOME, 'dsh-cc', 'engine-state.json'),
     'utf8',
   ))
   if (state.bootAttempt?.version !== config.runtime.version) {
@@ -87,7 +87,7 @@ async function writeCoreDirectory(directory, version, mode = 'ok') {
   await mkdir(join(directory, 'page'), { recursive: true })
   await writeFile(join(directory, 'manifest.json'), JSON.stringify(coreManifest(version)))
   await writeFile(join(directory, 'package.json'), JSON.stringify({
-    name: 'capability-center-core',
+    name: 'dsh-cc-core',
     version,
     private: true,
     type: 'module',
@@ -102,7 +102,7 @@ async function makeCoreZip(path, version, mode = 'ok') {
   const entries = {
     'manifest.json': `${JSON.stringify(coreManifest(version), null, 2)}\n`,
     'package.json': `${JSON.stringify({
-      name: 'capability-center-core',
+      name: 'dsh-cc-core',
       version,
       private: true,
       type: 'module',
@@ -219,7 +219,7 @@ function releaseIndex(releases) {
     targetDsh: 'dsh-v0.2.1-rc.2',
     releases: releases.map(release => ({
       version: release.version,
-      archive: `core/capability-center-core-${release.version}.zip`,
+      archive: `core/dsh-cc-core-${release.version}.zip`,
       sha256: sha256(release.bytes),
       bytes: release.bytes.byteLength,
       compatibility: coreManifest(release.version).compatibility,
@@ -239,14 +239,14 @@ async function withHome(home, callback) {
 }
 
 test('core stage activates on next startup and a failed candidate falls back to previous good core', async () => {
-  const temp = await tempRoot('capability-center-core-restart-')
+  const temp = await tempRoot('dsh-cc-core-restart-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const good = await makeCoreZip(join(temp, 'good.zip'), '0.2.1')
   const bad = await makeCoreZip(join(temp, 'bad.zip'), '0.2.2', 'fail')
   const server = await startFileServer(new Map([
-    ['/core/capability-center-core-0.2.1.zip', good],
-    ['/core/capability-center-core-0.2.2.zip', bad],
+    ['/core/dsh-cc-core-0.2.1.zip', good],
+    ['/core/dsh-cc-core-0.2.2.zip', bad],
   ]))
   try {
     await withHome(home, async () => {
@@ -285,7 +285,7 @@ test('core stage activates on next startup and a failed candidate falls back to 
       assert.equal(recovered.lastFailure.version, '0.2.2')
       assert.equal(third.engine.version, '0.2.1')
       await assert.rejects(
-        access(join(home, 'capability-center', 'releases', '0.2.2')),
+        access(join(home, 'dsh-cc', 'releases', '0.2.2')),
         error => error.code === 'ENOENT',
       )
       await third.dispose()
@@ -297,15 +297,15 @@ test('core stage activates on next startup and a failed candidate falls back to 
 })
 
 test('core staging writes its marker before commit and refuses immutable version conflicts', async () => {
-  const temp = await tempRoot('capability-center-core-immutable-')
+  const temp = await tempRoot('dsh-cc-core-immutable-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const firstBytes = await makeCoreZip(join(temp, 'first-0.2.1.zip'), '0.2.1')
   const secondBytes = await makeCoreZip(join(temp, 'second-0.2.1.zip'), '0.2.1', 'fail')
   const candidateBytes = await makeCoreZip(join(temp, 'candidate-0.2.2.zip'), '0.2.2')
   const server = await startFileServer(new Map([
-    ['/core/capability-center-core-0.2.1.zip', firstBytes],
-    ['/core/capability-center-core-0.2.2.zip', candidateBytes],
+    ['/core/dsh-cc-core-0.2.1.zip', firstBytes],
+    ['/core/dsh-cc-core-0.2.2.zip', candidateBytes],
   ]))
   try {
     await withHome(home, async () => {
@@ -316,12 +316,12 @@ test('core staging writes its marker before commit and refuses immutable version
       await supervisor.ready
       await supervisor.stage(server.base)
       const marker = JSON.parse(await readFile(
-        join(home, 'capability-center', 'releases', '0.2.1', '.archive.json'),
+        join(home, 'dsh-cc', 'releases', '0.2.1', '.archive.json'),
         'utf8',
       ))
       assert.equal(marker.sha256, sha256(firstBytes))
 
-      const conflicting = join(home, 'capability-center', 'releases', '0.2.2')
+      const conflicting = join(home, 'dsh-cc', 'releases', '0.2.2')
       await writeCoreDirectory(conflicting, '0.2.2')
       await writeFile(join(conflicting, '.archive.json'), JSON.stringify({
         version: '0.2.2',
@@ -350,7 +350,7 @@ test('core staging writes its marker before commit and refuses immutable version
 })
 
 test('hot core activation drains, verifies and atomically replaces the running core', async () => {
-  const temp = await tempRoot('capability-center-core-hot-activate-')
+  const temp = await tempRoot('dsh-cc-core-hot-activate-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const candidateBytes = await makeCoreZip(join(temp, 'candidate.zip'), '0.2.1')
@@ -358,7 +358,7 @@ test('hot core activation drains, verifies and atomically replaces the running c
     ['/core-release-index.json', Buffer.from(JSON.stringify(
       releaseIndex([{ version: '0.2.1', bytes: candidateBytes }]),
     ))],
-    ['/core/capability-center-core-0.2.1.zip', candidateBytes],
+    ['/core/dsh-cc-core-0.2.1.zip', candidateBytes],
   ]))
   try {
     await withHome(home, async () => {
@@ -386,7 +386,7 @@ test('hot core activation drains, verifies and atomically replaces the running c
 })
 
 test('hot activation persists bootAttempt, tolerates sync dispose, isolates failure and rolls back', async () => {
-  const temp = await tempRoot('capability-center-core-hot-rollback-')
+  const temp = await tempRoot('dsh-cc-core-hot-rollback-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const candidateBytes = await makeCoreZip(
@@ -398,7 +398,7 @@ test('hot activation persists bootAttempt, tolerates sync dispose, isolates fail
     ['/core-release-index.json', Buffer.from(JSON.stringify(
       releaseIndex([{ version: '0.2.1', bytes: candidateBytes }]),
     ))],
-    ['/core/capability-center-core-0.2.1.zip', candidateBytes],
+    ['/core/dsh-cc-core-0.2.1.zip', candidateBytes],
   ]))
   try {
     await withHome(home, async () => {
@@ -420,7 +420,7 @@ test('hot activation persists bootAttempt, tolerates sync dispose, isolates fail
       assert.equal(state.bootAttempt, null)
       assert.equal(state.lastFailure.version, '0.2.1')
       await assert.rejects(
-        access(join(home, 'capability-center', 'releases', '0.2.1')),
+        access(join(home, 'dsh-cc', 'releases', '0.2.1')),
         error => error.code === 'ENOENT',
       )
       await supervisor.dispose()
@@ -433,14 +433,14 @@ test('hot activation persists bootAttempt, tolerates sync dispose, isolates fail
 })
 
 test('hot activation rejects a stale window version before touching the running core', async () => {
-  const temp = await tempRoot('capability-center-core-hot-conflict-')
+  const temp = await tempRoot('dsh-cc-core-hot-conflict-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const first = await makeCoreZip(join(temp, 'first.zip'), '0.2.1')
   const second = await makeCoreZip(join(temp, 'second.zip'), '0.2.2')
   const server = await startFileServer(new Map([
-    ['/core/capability-center-core-0.2.1.zip', first],
-    ['/core/capability-center-core-0.2.2.zip', second],
+    ['/core/dsh-cc-core-0.2.1.zip', first],
+    ['/core/dsh-cc-core-0.2.2.zip', second],
   ]))
   try {
     await withHome(home, async () => {
@@ -474,7 +474,7 @@ test('hot activation rejects a stale window version before touching the running 
 })
 
 test('bootAttempt write failure leaves the current core untouched', async () => {
-  const temp = await tempRoot('capability-center-core-boot-write-failure-')
+  const temp = await tempRoot('dsh-cc-core-boot-write-failure-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const candidateBytes = await makeCoreZip(join(temp, 'candidate.zip'), '0.2.1')
@@ -482,7 +482,7 @@ test('bootAttempt write failure leaves the current core untouched', async () => 
     ['/core-release-index.json', Buffer.from(JSON.stringify(
       releaseIndex([{ version: '0.2.1', bytes: candidateBytes }]),
     ))],
-    ['/core/capability-center-core-0.2.1.zip', candidateBytes],
+    ['/core/dsh-cc-core-0.2.1.zip', candidateBytes],
   ]))
   try {
     await withHome(home, async () => {
@@ -513,11 +513,11 @@ test('bootAttempt write failure leaves the current core untouched', async () => 
 })
 
 test('dev seed activation reads the bundled seed instead of a stale same-version release cache', async () => {
-  const temp = await tempRoot('capability-center-core-dev-seed-')
+  const temp = await tempRoot('dsh-cc-core-dev-seed-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   await writeCoreDirectory(
-    join(home, 'capability-center', 'releases', '0.2.0'),
+    join(home, 'dsh-cc', 'releases', '0.2.0'),
     '0.2.0',
     'fail',
   )
@@ -541,15 +541,15 @@ test('dev seed activation reads the bundled seed instead of a stale same-version
 })
 
 test('dev seed automatically promotes a newer bundled core from its activation root', async () => {
-  const temp = await tempRoot('capability-center-core-dev-seed-promote-')
+  const temp = await tempRoot('dsh-cc-core-dev-seed-promote-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   await writeCoreDirectory(
-    join(home, 'capability-center', 'releases', '0.1.9'),
+    join(home, 'dsh-cc', 'releases', '0.1.9'),
     '0.1.9',
   )
-  await mkdir(join(home, 'capability-center'), { recursive: true })
-  await writeFile(join(home, 'capability-center', 'engine-state.json'), JSON.stringify({
+  await mkdir(join(home, 'dsh-cc'), { recursive: true })
+  await writeFile(join(home, 'dsh-cc', 'engine-state.json'), JSON.stringify({
     schemaVersion: 1,
     current: { version: '0.1.9', source: 'http://127.0.0.1/core.zip' },
     previous: null,
@@ -578,15 +578,15 @@ test('dev seed automatically promotes a newer bundled core from its activation r
 })
 
 test('an isolated bundled seed version is not automatically promoted again', async () => {
-  const temp = await tempRoot('capability-center-core-dev-seed-isolated-')
+  const temp = await tempRoot('dsh-cc-core-dev-seed-isolated-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   await writeCoreDirectory(
-    join(home, 'capability-center', 'releases', '0.1.9'),
+    join(home, 'dsh-cc', 'releases', '0.1.9'),
     '0.1.9',
   )
-  await mkdir(join(home, 'capability-center'), { recursive: true })
-  await writeFile(join(home, 'capability-center', 'engine-state.json'), JSON.stringify({
+  await mkdir(join(home, 'dsh-cc'), { recursive: true })
+  await writeFile(join(home, 'dsh-cc', 'engine-state.json'), JSON.stringify({
     schemaVersion: 1,
     current: { version: '0.1.9', source: 'http://127.0.0.1/core.zip' },
     previous: null,
@@ -613,16 +613,16 @@ test('an isolated bundled seed version is not automatically promoted again', asy
 })
 
 test('dev seed recovery resolves the bundled seed when rolling back a failed current release', async () => {
-  const temp = await tempRoot('capability-center-core-dev-seed-recovery-')
+  const temp = await tempRoot('dsh-cc-core-dev-seed-recovery-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   await writeCoreDirectory(
-    join(home, 'capability-center', 'releases', '0.2.0'),
+    join(home, 'dsh-cc', 'releases', '0.2.0'),
     '0.2.0',
     'fail',
   )
-  await mkdir(join(home, 'capability-center'), { recursive: true })
-  await writeFile(join(home, 'capability-center', 'engine-state.json'), JSON.stringify({
+  await mkdir(join(home, 'dsh-cc'), { recursive: true })
+  await writeFile(join(home, 'dsh-cc', 'engine-state.json'), JSON.stringify({
     schemaVersion: 1,
     current: { version: '0.2.1', source: 'http://127.0.0.1/core.zip' },
     previous: { version: '0.2.0', source: 'seed' },
@@ -666,7 +666,7 @@ test('development distribution URL is loopback-only and the page meta appears on
 
   const temp = await tempRoot('capability-center-dev-meta-')
   const home = join(temp, 'home')
-  const files = readZip(await readFile(join(dist, 'core', 'capability-center-core-0.3.2.zip')))
+  const files = readZip(await readFile(join(dist, 'core', 'dsh-cc-core-1.0.0.zip')))
   const coreRoot = join(temp, 'release')
   for (const [name, bytes] of files) {
     const target = join(coreRoot, ...name.split('/'))
@@ -679,7 +679,7 @@ test('development distribution URL is loopback-only and the page meta appears on
   const page = async devDistributionUrl => {
     const service = new BuiltCoreService(fakeContext(), {
       version: '0.3.2',
-      dataRoot: join(home, 'capability-center'),
+      dataRoot: join(home, 'dsh-cc'),
       http: { readBoundedUrl },
       devDistributionUrl,
     })
@@ -706,10 +706,10 @@ test('development distribution URL is loopback-only and the page meta appears on
       const development = await page('http://127.0.0.1:8765/')
       assert.match(
         development,
-        /<meta name="capability-center-dev-distribution-url" content="http:\/\/127\.0\.0\.1:8765\/">/u,
+        /<meta name="dsh-cc-dev-distribution-url" content="http:\/\/127\.0\.0\.1:8765\/">/u,
       )
       const production = await page(undefined)
-      assert.doesNotMatch(production, /capability-center-dev-distribution-url/u)
+      assert.doesNotMatch(production, /dsh-cc-dev-distribution-url/u)
     })
   } finally {
     await rm(temp, { recursive: true, force: true })
@@ -717,7 +717,7 @@ test('development distribution URL is loopback-only and the page meta appears on
 })
 
 test('pending candidate that exits the process is quarantined and previous core recovers on next start', async () => {
-  const temp = await tempRoot('capability-center-core-exit-')
+  const temp = await tempRoot('dsh-cc-core-exit-')
   const home = join(temp, 'home')
   const packageRoot = await seedPackageRoot(temp)
   const exiting = await makeCoreZip(join(temp, 'exit.zip'), '0.2.1', 'exit')
@@ -725,7 +725,7 @@ test('pending candidate that exits the process is quarantined and previous core 
     ['/core-release-index.json', Buffer.from(JSON.stringify(
       releaseIndex([{ version: '0.2.1', bytes: exiting }]),
     ))],
-    ['/core/capability-center-core-0.2.1.zip', exiting],
+    ['/core/dsh-cc-core-0.2.1.zip', exiting],
   ]))
   try {
     await withHome(home, async () => {
@@ -762,7 +762,7 @@ test('pending candidate that exits the process is quarantined and previous core 
       const code = await new Promise(resolveExit => child.once('exit', resolveExit))
       assert.equal(code, 37, stderr)
       const interrupted = JSON.parse(await readFile(
-        join(home, 'capability-center', 'engine-state.json'),
+        join(home, 'dsh-cc', 'engine-state.json'),
         'utf8',
       ))
       assert.equal(interrupted.bootAttempt.version, '0.2.1')
@@ -778,7 +778,7 @@ test('pending candidate that exits the process is quarantined and previous core 
       assert.match(status.lastFailure.message, /启动未完成/u)
       assert.equal(recovered.engine.version, '0.2.0')
       await assert.rejects(
-        access(join(home, 'capability-center', 'releases', '0.2.1')),
+        access(join(home, 'dsh-cc', 'releases', '0.2.1')),
         error => error.code === 'ENOENT',
       )
       await recovered.dispose()
@@ -793,7 +793,7 @@ test('actual built core ZIP serves its UI from the release-root page directory',
   const temp = await tempRoot('capability-center-built-core-page-')
   const home = join(temp, 'home')
   try {
-    const files = readZip(await readFile(join(dist, 'core', 'capability-center-core-0.3.2.zip')))
+    const files = readZip(await readFile(join(dist, 'core', 'dsh-cc-core-1.0.0.zip')))
     assert.equal([...files.keys()].some(name => name.endsWith('.ts')), false)
     const coreRoot = join(temp, 'release')
     for (const [name, bytes] of files) {
@@ -827,14 +827,14 @@ test('actual built core ZIP serves its UI from the release-root page directory',
       await module.apply(ctx, {
         runtime: {
           version: '0.3.2',
-          dataRoot: join(home, 'capability-center'),
+          dataRoot: join(home, 'dsh-cc'),
           http: { readBoundedUrl },
           setEngine(value) { engine = value },
         },
       })
       for (const [route, expected] of [
         ['/', /id="root"/u],
-        ['/app.js', /capability-center\/api\/status/u],
+        ['/app.js', /dsh-cc\/api\/status/u],
         ['/styles.css', /--primary:/u],
       ]) {
         const chunks = []

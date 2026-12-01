@@ -1,6 +1,6 @@
 {
-  "name": "capability-center-core",
-  "version": "0.3.2",
+  "name": "dsh-cc-core",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": "./index.js"

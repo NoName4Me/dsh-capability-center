@@ -53,7 +53,7 @@ function serviceFor(home, context, options = {}) {
     : options.http ?? { readBoundedUrl }
   return new CoreService(context, {
     version: options.version ?? '0.2.0',
-    dataRoot: join(home, 'capability-center'),
+    dataRoot: join(home, 'dsh-cc'),
     http,
     dshHome: home,
     faultInjection: options.faultInjection,
@@ -126,7 +126,7 @@ async function reportServer(directory) {
 
 test('ledger protects prototype IDs and recovery rolls back a write before commit marker', async () => {
   const home = await tempRoot('capability-center-commit-boundary-')
-  const dataRoot = join(home, 'capability-center')
+  const dataRoot = join(home, 'dsh-cc')
   try {
     const ledger = new LocalLedger(dataRoot)
     await ledger.open()
@@ -164,7 +164,7 @@ test('ledger protects prototype IDs and recovery rolls back a write before commi
 
 test('unreadable operation journal survives restart and blocks further writes', async () => {
   const home = await tempRoot('capability-center-unreadable-journal-')
-  const journalRoot = join(home, 'capability-center', 'operations')
+  const journalRoot = join(home, 'dsh-cc', 'operations')
   const journalPath = join(journalRoot, 'corrupt-operation.json')
   const corruptContent = '{"phase":"prepared", broken'
   try {
@@ -493,7 +493,7 @@ test('ordinary exceptions after every flat child reload the latest journal and r
       }
       assert.deepEqual(service.ledger.list(), [])
       assert.equal(service.recoveryRequired, false)
-      assert.deepEqual(await readdir(join(home, 'capability-center', 'operations')), [])
+      assert.deepEqual(await readdir(join(home, 'dsh-cc', 'operations')), [])
     } finally {
       await service.dispose()
       await server.close()
@@ -528,7 +528,7 @@ test('simulated process exit after every flat child recovers on restart without 
       for (const id of ['skill-alpha', 'skill-beta', 'skill-gamma']) {
         await assert.rejects(access(join(home, 'skills', id)), error => error.code === 'ENOENT')
       }
-      assert.deepEqual(await readdir(join(home, 'capability-center', 'operations')), [])
+      assert.deepEqual(await readdir(join(home, 'dsh-cc', 'operations')), [])
     } finally {
       await recovered.dispose()
       await server.close()
@@ -828,7 +828,7 @@ async function writeLegacyFixture(home, archive, receipt) {
     await writeFile(destination, content)
     records.push({ path, bytes: content.length, sha256: sha256(content) })
   }
-  await writeJson(join(home, 'capability-center', 'installed', `${receipt.id}.json`), {
+  await writeJson(join(home, 'dsh-cc', 'installed', `${receipt.id}.json`), {
     schemaVersion: 1,
     installedAt: '2026-01-01T00:00:00.000Z',
     ...receipt,
@@ -849,7 +849,7 @@ test('v0.1.2-format receipts migrate for offline inspect, diagnosis, and safe un
     target: join(skillHome, 'skills', 'report-format'),
   })
   const legacyReceipt = JSON.parse(await readFile(
-    join(skillHome, 'capability-center', 'installed', 'report-format.json'),
+    join(skillHome, 'dsh-cc', 'installed', 'report-format.json'),
     'utf8',
   ))
   assert.equal(legacyReceipt.root, join(skillHome, 'skills'))
@@ -893,7 +893,7 @@ test('v0.1.2-format receipts migrate for offline inspect, diagnosis, and safe un
       assert.equal(summary.localStates['report-format'], undefined)
       assert.equal(recovered.ledger.get('report-format'), undefined)
       assert.ok(await readFile(
-        join(skillHome, 'capability-center', 'installed', 'report-format.json'),
+        join(skillHome, 'dsh-cc', 'installed', 'report-format.json'),
         'utf8',
       ))
     } finally {
@@ -911,7 +911,7 @@ test('v0.1.2-format receipts migrate for offline inspect, diagnosis, and safe un
     pythonPackages: runtime.pythonPackages,
   })
   const pythonReceipt = JSON.parse(await readFile(
-    join(pythonHome, 'capability-center', 'installed', 'python-tabulate.json'),
+    join(pythonHome, 'dsh-cc', 'installed', 'python-tabulate.json'),
     'utf8',
   ))
   assert.equal(pythonReceipt.root, runtime.pythonPackages)
@@ -945,7 +945,7 @@ test('v0.1.2-format receipts migrate for offline inspect, diagnosis, and safe un
       assert.equal(summary.localStates['python-tabulate'], undefined)
       assert.equal(recovered.ledger.get('python-tabulate'), undefined)
       assert.ok(await readFile(
-        join(pythonHome, 'capability-center', 'installed', 'python-tabulate.json'),
+        join(pythonHome, 'dsh-cc', 'installed', 'python-tabulate.json'),
         'utf8',
       ))
     } finally {
@@ -959,11 +959,11 @@ test('a center-managed install uninstalled while an old receipt remains stays ab
   const home = await tempRoot('capability-center-new-install-stale-receipt-')
   const server = await reportServer(home)
   const service = serviceFor(home, fakeContext({ skills: runtimeSkills() }))
-  const receiptPath = join(home, 'capability-center', 'installed', 'report-format.json')
+  const receiptPath = join(home, 'dsh-cc', 'installed', 'report-format.json')
   try {
     await service.initialize()
     assert.equal((await installFull(service, server.base, 'report-format')).status, 'ready')
-    await mkdir(join(home, 'capability-center', 'installed'), { recursive: true })
+    await mkdir(join(home, 'dsh-cc', 'installed'), { recursive: true })
     await writeFile(receiptPath, `${JSON.stringify({
       id: 'report-format',
       type: 'skill',
@@ -974,7 +974,7 @@ test('a center-managed install uninstalled while an old receipt remains stays ab
     }, null, 2)}\n`, 'utf8')
     assert.equal((await wait(service, service.startAction(server.base, 'report-format', 'uninstall'))).status, 'ready')
     const persisted = JSON.parse(await readFile(
-      join(home, 'capability-center', 'data', 'ledger.json'),
+      join(home, 'dsh-cc', 'data', 'ledger.json'),
       'utf8',
     ))
     assert.equal(persisted.migrationTombstones['report-format'].reason, 'uninstalled')
@@ -1340,7 +1340,7 @@ test('actual Python 3.12 isolated venv installs, checks, imports, and uninstalls
     assert.match(probe.stdout, /^0\.9\.0/mu)
     assert.match(probe.stdout, /能力/u)
     assert.match(probe.stdout, /状态/u)
-    const pth = join(runtime.pythonPackages, 'capability-center-python-tabulate.pth')
+    const pth = join(runtime.pythonPackages, 'dsh-cc-python-tabulate.pth')
     const disabled = await wait(service, service.startAction('', 'python-tabulate', 'disable'))
     assert.equal(disabled.status, 'ready', disabled.error)
     assert.equal(service.ledger.get('python-tabulate').enabled, false)

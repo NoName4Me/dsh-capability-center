@@ -1,7 +1,6 @@
 import * as React from 'react'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { ConversationTimelineSnapshot } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
@@ -9,6 +8,7 @@ import {
   resolveTurnFiles,
   type UniverTurnOperation
 } from '../conversation/univer-turn-definition.ts'
+import { univerTurnsFromChat } from '../univer-chat.ts'
 import type { UniverPreferences } from '../settings/univer-preferences.ts'
 
 interface UniverDockShared extends PropsLocale<'univer'> {
@@ -31,19 +31,19 @@ interface WorkspaceTarget {
 
 /**
  * Headless auto-open entry. The first successful write-like Univer operation
- * in the running Turn switches to the left split. A per-Session seen set
- * prevents a timeline replay from reopening a split the user already closed.
+ * switches to the left split, including when the Turn settles before the
+ * browser observes it. A per-Session seen set prevents a Chat replay from
+ * reopening a split the user already closed.
  */
 export function UniverDock(props: UniverDockProps): React.ReactElement | null {
-  const timeline = props.useChat((snapshot: ChatSnapshot) => snapshot.timeline)
+  const chat = props.useChat((snapshot: ChatSnapshot) => snapshot)
   const cwd = props.useSessions((state: SessionListState) => state.byId[props.sessionId]?.cwd)
   return (
     <UniverSessionAutoOpen
       key={props.sessionId}
       {...props}
-      timeline={timeline}
+      chat={chat}
       cwd={cwd}
-      running={props.session?.running === true}
     />
   )
 }
@@ -51,9 +51,8 @@ export function UniverDock(props: UniverDockProps): React.ReactElement | null {
 function UniverSessionAutoOpen(
   props: UniverDockShared & {
     readonly sessionId: SessionId
-    readonly timeline: ConversationTimelineSnapshot | undefined
+    readonly chat: ChatSnapshot
     readonly cwd: string | undefined
-    readonly running: boolean
   }
 ): React.ReactElement | null {
   const livePreviewEnabled = React.useSyncExternalStore(
@@ -64,15 +63,16 @@ function UniverSessionAutoOpen(
   const seen = React.useRef(new Set<string>())
 
   React.useEffect(() => {
-    if (!props.running || !livePreviewEnabled) return
-    const latestTurn = props.timeline?.turnOrder.at(-1)
+    if (!livePreviewEnabled) return
+    const turns = univerTurnsFromChat(props.chat)
+    const latestTurn = [...turns.keys()].sort((left, right) => right - left)[0]
     if (latestTurn === undefined) return
-    const files = props.timeline?.turns.get(latestTurn)?.data.get('univerTurn')?.files
+    const files = turns.get(latestTurn)?.files
     if (files === undefined) return
     for (const file of resolveTurnFiles(files, props.cwd)) {
       for (const operation of file.operations) {
         if (
-          operation.phase === 'failed' ||
+          operation.phase !== 'succeeded' ||
           !opensFloatingWindow(operation) ||
           seen.current.has(operation.callId)
         )
@@ -82,7 +82,7 @@ function UniverSessionAutoOpen(
         return
       }
     }
-  }, [props.running, props.timeline, props.cwd, livePreviewEnabled, props.openWorkspace])
+  }, [props.chat, props.cwd, livePreviewEnabled, props.openWorkspace])
 
   return null
 }

@@ -68,4 +68,4 @@ Node 服务端继续使用 JavaScript；浏览器交互代码使用 TypeScript/T
 
 组合能力目前只支持平面引用，不接受任意 shell 脚本，不支持嵌套组合。Python 运行资源只支持已锁定、可校验的纯 Python wheel；平台相关 native wheel 必须在目标系统单独验证。
 
-Office 增强以 DSH 内置库和固定脚本为基线。1.2.0 为 Windows 终端加入可选原生后端：若安装了经过安全探测可用的 Microsoft Office 或 WPS，可用源应用执行 Word 域更新、Excel 公式重算和 Office/WPS 文档导出 PDF；固定 PDF 和表格批处理继续使用本地 Python，避免不必要地启动桌面应用。动画、SmartArt、复杂排版和内容控件等更广的原生编辑仍通过 DSH 内置 Office 技能处理，只有目标机业务样例验证通过后才增加专用自动化入口。原生应用不是安装依赖，可通过 `CAPABILITY_CENTER_OFFICE_BACKEND=auto|builtin|office|wps` 选择路由。默认禁用宏与外部数据刷新，所有操作只写新文件。
+Office 增强以 DSH 内置库和固定脚本为基线。当前版本为 Windows 终端提供可选原生后端：若安装了经过安全探测可用的 Microsoft Office 或 WPS，可用源应用执行 Word 域更新、Excel 公式重算和 Office/WPS 文档导出 PDF；固定 PDF 和表格批处理继续使用本地 Python，避免不必要地启动桌面应用。动画、SmartArt、复杂排版和内容控件等更广的原生编辑仍通过 DSH 内置 Office 技能处理，只有目标机业务样例验证通过后才增加专用自动化入口。原生应用不是安装依赖，可通过 `CAPABILITY_CENTER_OFFICE_BACKEND=auto|builtin|office|wps` 选择路由。默认禁用宏与外部数据刷新，所有操作只写新文件。

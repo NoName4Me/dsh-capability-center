@@ -5,7 +5,7 @@ import { EngineSupervisor, normalizeServerUrl } from './lib/supervisor.js'
 
 export const inject = ['webServer', 'connection', 'skills', 'tools', 'pluginManager']
 
-const PREFIX = '/capability-center'
+const PREFIX = '/dsh-cc'
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url))
 const FILES = new Map([
   ['/', ['page/fallback.html', 'text/html; charset=utf-8']],
@@ -42,7 +42,7 @@ function sameOriginMutation(req, res) {
     res.setHeader('content-length', String(body.byteLength))
     res.end(body)
   }
-  if (String(req.headers['x-capability-center'] ?? '') !== '1') {
+  if (String(req.headers['x-dsh-cc'] ?? '') !== '1') {
     reject('缺少能力中心同源请求标记。')
     return false
   }
@@ -108,9 +108,9 @@ export function apply(ctx) {
         res.end(body)
       }
     },
-  }), `capability-center: ${PREFIX}`)
+  }), `dsh-cc-bootstrap: ${PREFIX}`)
 
-  ctx.effect(() => () => supervisor.dispose(), 'capability-center: versioned core')
+  ctx.effect(() => () => supervisor.dispose(), 'dsh-cc-bootstrap: versioned core')
 }
 
 export { normalizeServerUrl }

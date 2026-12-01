@@ -124,7 +124,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     },
   }
   vm.runInNewContext(code, sandbox)
-  assert.equal(registration.id, 'capability-center')
+  assert.equal(registration.id, 'dsh-cc-bootstrap')
   assert.equal(typeof registration.factory, 'function')
   const react = {
     createElement(tag, props, ...children) {
@@ -168,16 +168,16 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
   const main = registered.find(value => value.options.name === 'main')
   const sidebar = registered.find(value => value.options.name === 'sidebar.panellist')
   const overlay = registered.find(value => value.options.name === 'shell.overlay')
-  assert.equal(main.options.key, 'capability-center')
-  assert.equal(sidebar.options.id, 'capability-center')
-  assert.equal(overlay.options.id, 'capability-center.refresh-toast')
+  assert.equal(main.options.key, 'dsh-cc')
+  assert.equal(sidebar.options.id, 'dsh-cc')
+  assert.equal(overlay.options.id, 'dsh-cc.refresh-toast')
   const rendered = main.component()
-  assert.equal(rendered.children[0].props.src, '/capability-center/')
+  assert.equal(rendered.children[0].props.src, '/dsh-cc/')
   rendered.children[0].props.ref({ contentWindow: source })
 
   const prompt = '这是真实换行提示词\n第二行只进入草稿。'
   const message = {
-    type: 'capability-center/open-draft',
+    type: 'dsh-cc/open-draft',
     requestId: 'request_12345678',
     itemId: 'office-enhancement',
     prompt,
@@ -202,7 +202,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
   await new Promise(resolveWait => setTimeout(resolveWait, 30))
   const icon = sidebar.component({ size: 16, active: false })
   assert.equal(icon.children[0].props.style.width, 16)
-  assert.match(icon.children[0].props.style.mask, /\/capability-center\/icon\.svg/u)
+  assert.match(icon.children[0].props.style.mask, /\/dsh-cc\/icon\.svg/u)
   assert.equal(icon.children.length, 2)
   assert.ok(requests.some(url => url.includes('/api/updates')))
 
@@ -221,7 +221,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     origin: 'https://dsh.local',
     source,
     data: {
-      type: 'capability-center/reload-dsh',
+      type: 'dsh-cc/reload-dsh',
       target: 'plugin',
       itemId: 'auto-continue',
       version: '1.1.0',
@@ -237,7 +237,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     origin: 'https://dsh.local',
     source,
     data: {
-      type: 'capability-center/reload-dsh',
+      type: 'dsh-cc/reload-dsh',
       target: 'plugin',
       itemId: 'auto-continue',
       version: '1.1.0',
@@ -248,7 +248,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
   await new Promise(resolveWait => setTimeout(resolveWait, 60))
   assert.equal(browserWindow.location.reloads, 1)
   assert.equal(
-    JSON.parse(browserWindow.sessionStorage.getItem('capability-center.refresh-pending')).action,
+    JSON.parse(browserWindow.sessionStorage.getItem('dsh-cc.refresh-pending')).action,
     'install',
   )
 
@@ -271,8 +271,8 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   }
   assert.doesNotMatch(app, />Python 库</u)
   assert.match(html, /<div id="root"><\/div>/u)
-  assert.match(html, /href="\/capability-center\/styles\.css"/u)
-  assert.match(html, /src="\/capability-center\/app\.js"/u)
+  assert.match(html, /href="\/dsh-cc\/styles\.css"/u)
+  assert.match(html, /src="\/dsh-cc\/app\.js"/u)
   assert.match(button, /class-variance-authority/u)
   assert.match(button, /@radix-ui\/react-slot/u)
   assert.match(dialog, /@radix-ui\/react-dialog/u)
@@ -320,7 +320,7 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(app, /\/api\/actions\/\$\{action\}/u)
   assert.match(app, /localOnly \? "" : serverUrl/u)
   assert.match(app, /devDistributionUrl\(\) \|\| localStorage\.getItem\(STORAGE_KEY\)/u)
-  assert.match(app, /capability-center-dev-distribution-url/u)
+  assert.match(app, /dsh-cc-dev-distribution-url/u)
   assert.match(app, /md:grid-cols-2/u)
   assert.match(app, /草稿尚未发送/u)
   assert.match(app, /legacyManagerEnabled/u)

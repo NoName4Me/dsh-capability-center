@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { canonical, sha256, signedCatalog, ID, VERSION } from '../../packages/protocol/index.js'
 import { validateCatalog } from '../../apps/dsh-plugin/core/lib/manifest.js'
@@ -8,6 +8,8 @@ import { validateGraph } from '../../apps/dsh-plugin/core/lib/graph.js'
 import { compareVersions } from '../../apps/dsh-plugin/core/lib/semver.js'
 
 const primaryFilename = { plugin: 'plugin.tgz', skill: 'skill.zip', core: 'core.zip' }
+// 平台包：终端首次安装用的原生 npm TGZ，不进入能力目录，单独走只读路由。
+const PLATFORM_PACKAGE = /^dsh-cc-bootstrap-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/u
 const artifactRefs = item => [item.artifact, ...(item.runtime?.assets ?? [])].filter(Boolean)
 const releaseArtifactPath = /^packages\/([a-z0-9][a-z0-9-]{0,63})\/([^/]+)\//
 
@@ -33,6 +35,7 @@ export class Store {
     this.root=root; this.privateKey=privateKey
     mkdirSync(join(root,'packages'),{recursive:true})
     mkdirSync(join(root,'uploads'),{recursive:true})
+    mkdirSync(join(root,'bootstrap'),{recursive:true})
     this.db=new DatabaseSync(join(root,'catalog.sqlite'))
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version));")
   }
@@ -120,13 +123,13 @@ export class Store {
     return signedCatalog({schemaVersion:2,name:'内网能力目录',generatedFor:'dsh-v0.2.1-rc.2',revision:this.db.prepare("SELECT value FROM meta WHERE key='revision'").get().value,items,versions:all.sort((a,b)=>a.id.localeCompare(b.id)||compareVersions(b.version,a.version)),revocations:this.db.prepare("SELECT id,version FROM versions WHERE state='revoked' ORDER BY id,version").all()},this.privateKey)
   }
   coreIndex(){
-    const releases=this.list().filter(r=>r.state==='published'&&r.item.type==='core').map(({item})=>({version:item.version,archive:'core/capability-center-core-'+item.version+'.zip',sha256:item.artifact.sha256,bytes:item.artifact.bytes,compatibility:item.compatibility})).sort((a,b)=>compareVersions(b.version,a.version))
+    const releases=this.list().filter(r=>r.state==='published'&&r.item.type==='core').map(({item})=>({version:item.version,archive:'core/dsh-cc-core-'+item.version+'.zip',sha256:item.artifact.sha256,bytes:item.artifact.bytes,compatibility:item.compatibility})).sort((a,b)=>compareVersions(b.version,a.version))
     return signedCatalog({schemaVersion:1,protocolVersion:1,releases},this.privateKey)
   }
   coreArtifact(path){
     const release=this.coreIndex().releases.find(v=>'/'+v.archive===path)
     if (!release) return undefined
-    const {item} = this.db.prepare('SELECT item FROM versions WHERE id=? AND version=?').get('capability-center-core', release.version)
+    const {item} = this.db.prepare('SELECT item FROM versions WHERE id=? AND version=?').get('dsh-cc-core', release.version)
     return this.readArtifact(JSON.parse(item).artifact)
   }
   artifact(path){
@@ -143,5 +146,30 @@ export class Store {
     const bytes=readFileSync(join(this.root,ref.path))
     if(sha256(bytes)!==ref.sha256)throw new Error('制品摘要错误')
     return bytes
+  }
+  // 平台包不进入能力目录：终端首次安装引导插件时按版本直接下载。
+  platformPackages(){
+    let names=[]
+    try{names=readdirSync(join(this.root,'bootstrap'))}catch{return []}
+    return names
+      .map(name=>{
+        const match=PLATFORM_PACKAGE.exec(name)
+        if(!match)return null
+        const path=join(this.root,'bootstrap',name)
+        const stats=statSync(path)
+        if(!stats.isFile())return null
+        return {name,version:match[1],bytes:stats.size,modified:stats.mtime.toISOString()}
+      })
+      .filter(Boolean)
+      .sort((a,b)=>compareVersions(b.version,a.version))
+  }
+  platformPackage(name){
+    if(!PLATFORM_PACKAGE.test(name))return undefined
+    const path=join(this.root,'bootstrap',name)
+    try{
+      const stats=statSync(path)
+      if(!stats.isFile())return undefined
+      return readFileSync(path)
+    }catch{return undefined}
   }
 }

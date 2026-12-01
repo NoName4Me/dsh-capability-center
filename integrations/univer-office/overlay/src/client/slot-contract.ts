@@ -15,7 +15,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       kind: 'keyed'
       scope: 'root'
     }
-    'dsh-univer-office.preview': {
+    'dsh-cc-univer-office.preview': {
       kind: 'single'
       scope: 'session-maybe'
       inject: { readonly ctx: Context }
@@ -23,4 +23,4 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export const UNIVER_PREVIEW_SLOT = 'dsh-univer-office.preview' as const
+export const UNIVER_PREVIEW_SLOT = 'dsh-cc-univer-office.preview' as const

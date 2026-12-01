@@ -1,4 +1,4 @@
-# capability-center-drawio
+# dsh-cc-drawio
 
 This DSH bundle adds a session-bound, same-origin draw.io workspace. The left
 pane keeps the bundled draw.io editor mounted. The right pane embeds the
@@ -66,7 +66,7 @@ slash commands, and running-session queue/steer gestures retain their native
 path.
 
 At the first model step of a human turn, the host appends a sourced
-`capability-center-drawio` context message containing the active board,
+`dsh-cc-drawio` context message containing the active board,
 revision, page, and exact selected IDs. The chat displays a count below the
 sent message, derived from the recorded context. The model uses the captured
 IDs and verifies the board revision before calling `drawio_edit`.
@@ -82,8 +82,8 @@ Board records are not standalone `.drawio` files on disk. DSH stores atomic
 JSON records under:
 
 ```text
-$DSH_HOME/capability-center-drawio/drawio/boards/<board-id>.json
-$DSH_HOME/capability-center-drawio/drawio/sessions/<session-hash>.json
+$DSH_HOME/dsh-cc-drawio/drawio/boards/<board-id>.json
+$DSH_HOME/dsh-cc-drawio/drawio/sessions/<session-hash>.json
 ```
 
 Each board record contains the draw.io XML, session owner, active page,
@@ -103,5 +103,5 @@ through a local browser `Blob`. Export does not write a new server file.
 The editor is draw.io `v32.0.2`, extracted at build time from the pinned
 `@next-ai-drawio/mcp-server@0.4.15` npm archive. See
 `drawio-provenance.json` and the license files under `drawio/`. Runtime loading
-uses only same-origin assets under `/capability-center-drawio/drawio/` and
+uses only same-origin assets under `/dsh-cc-drawio/drawio/` and
 does not invoke `npx` or a public draw.io endpoint.

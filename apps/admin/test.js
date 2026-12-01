@@ -116,7 +116,7 @@ test('wheelhouse 必须含全部锁定 wheel；拒绝多余文件和摘要篡改
 test('核心也只通过上传与发布提供更新索引',()=>{
  const root=mkdtempSync(join(tmpdir(),'dsh-core-upload-')),store=new Store(root)
  try{
- const m={name:'capability-center-core',version:'1.0.0',schemaVersion:1,protocolVersion:1,entry:'engine/index.js',compatibility:{dsh:'0.2.1-rc.2',os:['darwin'],arch:['arm64']}}
+ const m={name:'dsh-cc-core',version:'1.0.0',schemaVersion:1,protocolVersion:1,entry:'engine/index.js',compatibility:{dsh:'0.2.1-rc.2',os:['darwin'],arch:['arm64']}}
  const core=zipFiles(new Map([['manifest.json',Buffer.from(JSON.stringify(m))],['package.json',Buffer.from('{"type":"module"}')],['engine/index.js',Buffer.from('export {}')],['page/index.html',Buffer.from('<html></html>')]]))
  const item={id:m.name,version:m.version,type:'core',artifact:ref('payload/core.zip',core)}
  store.stage(readCapabilityUpload(makeCapabilityZip(item,new Map([[item.artifact.path,core]]))))
@@ -124,7 +124,35 @@ test('核心也只通过上传与发布提供更新索引',()=>{
  assert.equal(store.coreIndex().releases.length,0)
  store.change(item.id,item.version,'publish')
  assert.equal(store.catalog().items.length,0);assert.equal(store.coreIndex().releases.length,1)
- assert.deepEqual(store.coreArtifact('/core/capability-center-core-1.0.0.zip'),core)
+ assert.deepEqual(store.coreArtifact('/core/dsh-cc-core-1.0.0.zip'),core)
  store.change(item.id,item.version,'revoke');assert.equal(store.coreIndex().releases.length,0)
  }finally{store.close();rmSync(root,{recursive:true,force:true})}
+})
+test('引导包走独立只读通道，不进入能力目录',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'dsh-bootstrap-')),store=new Store(root)
+ const server=createAdmin({store,token})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ const base='http://127.0.0.1:'+server.address().port
+ const name='dsh-cc-bootstrap-1.0.0.tgz',body=Buffer.from('fake-tgz-bytes')
+ try{
+  assert.deepEqual(store.platformPackages(),[])
+  assert.equal((await fetch(base+'/bootstrap/'+name)).status,404)
+  writeFileSync(join(root,'bootstrap',name),body)
+  const index=await (await fetch(base+'/bootstrap-index.json')).json()
+  assert.equal(index.schemaVersion,1)
+  assert.deepEqual(index.packages.map(p=>[p.name,p.version,p.bytes]),[[name,'1.0.0',body.length]])
+  const download=await fetch(base+'/bootstrap/'+name)
+  assert.equal(download.status,200)
+  assert.equal(download.headers.get('content-type'),'application/octet-stream')
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()),body)
+  // 平台包不进能力目录，也不受管理令牌保护。
+  assert.equal(store.catalog().items.length,0)
+  assert.equal((await fetch(base+'/bootstrap/dsh-cc-bootstrap-9.9.9.tgz')).status,404)
+  assert.equal((await fetch(base+'/bootstrap/..%2Fcatalog.sqlite')).status,404)
+  assert.equal((await fetch(base+'/bootstrap/notes.txt')).status,404)
+ }finally{
+  await new Promise(r=>server.close(r))
+  store.close()
+  rmSync(root,{recursive:true,force:true})
+ }
 })

@@ -1,5 +1,5 @@
 import { gunzipSync } from 'node:zlib'
-import { ID, VERSION, PACKAGE_NAME, sha256 } from '../protocol/index.js'
+import { ID, VERSION, PACKAGE_NAME, OFFICIAL_PREFIX, sha256 } from '../protocol/index.js'
 import { validateCatalog, validateRuntime, serializableItem, MAX_ARTIFACT_BYTES } from '../../apps/dsh-plugin/core/lib/manifest.js'
 import { readZip, safeRelativePath } from '../../apps/dsh-plugin/core/lib/archive.js'
 import { parseVersion } from '../../apps/dsh-plugin/core/lib/semver.js'
@@ -8,6 +8,7 @@ export const MAX_UPLOAD_BYTES=128*1024*1024
 export const MAX_NPM_UNPACKED_BYTES=512*1024*1024
 const ZIP_LIMITS={maxFileBytes:MAX_ARTIFACT_BYTES,maxUnpackedBytes:192*1024*1024,maxFiles:1024}
 const base='https://upload.invalid/'
+const CORE_ID='dsh-cc-core'
 const plain=v=>v&&typeof v==='object'&&!Array.isArray(v)
 const validVersion=v=>typeof v==='string'&&VERSION.test(v)&&parseVersion(v)!==null
 function json(bytes){if(!bytes||bytes.length>1024*1024)throw Error('缺少或过大的 JSON 声明');return JSON.parse(bytes.toString('utf8'))}
@@ -85,8 +86,8 @@ function skill(bytes,item){
 }
 function core(bytes){
  const files=readZip(bytes),m=json(files.get('manifest.json'))
- if(m.name!=='capability-center-core'||!validVersion(m.version)||m.schemaVersion!==1||m.protocolVersion!==1||m.entry!=='engine/index.js'||!plain(m.compatibility)||!Array.isArray(m.compatibility.os)||!Array.isArray(m.compatibility.arch)||!files.has(m.entry)||!files.has('page/index.html')||json(files.get('package.json')).type!=='module')throw Error('无效核心 ZIP')
- return {id:'capability-center-core',name:'能力中心核心',type:'core',version:m.version,compatibility:m.compatibility,description:'能力中心核心更新'}
+ if(m.name!=='dsh-cc-core'||!validVersion(m.version)||m.schemaVersion!==1||m.protocolVersion!==1||m.entry!=='engine/index.js'||!plain(m.compatibility)||!Array.isArray(m.compatibility.os)||!Array.isArray(m.compatibility.arch)||!files.has(m.entry)||!files.has('page/index.html')||json(files.get('package.json')).type!=='module')throw Error('无效核心 ZIP')
+ return {id:'dsh-cc-core',name:'能力中心核心',type:'core',version:m.version,compatibility:m.compatibility,description:'能力中心核心更新'}
 }
 export function readCapabilityUpload(upload){
  if(!Buffer.isBuffer(upload)||upload.length>MAX_UPLOAD_BYTES)throw Error('上传 ZIP 超过 128 MiB')
@@ -103,10 +104,12 @@ export function readCapabilityUpload(upload){
   const a=take(raw.artifact,'zip');body=a.body;item={...core(body),artifact:a.artifact}
   if(raw.version!==item.version||raw.id!==item.id)throw Error('核心身份不一致')
  }else{
-  if(!['plugin','skill','composite'].includes(raw.type)||!ID.test(raw.id)||!validVersion(raw.version)||raw.id==='capability-center-core')throw Error('无效能力身份')
+  if(!['plugin','skill','composite'].includes(raw.type)||!ID.test(raw.id)||!validVersion(raw.version)||raw.id===CORE_ID)throw Error('无效能力身份')
   // No arbitrary dependency downloads: only an explicit payload or references to published capabilities.
   const normalized=validateCatalog({schemaVersion:2,items:[raw]},base).items[0]
   item=serializableItem(normalized)
+  if(item.id.startsWith(OFFICIAL_PREFIX))throw Error(`能力 ID 不能使用保留前缀 ${OFFICIAL_PREFIX}`)
+  if(item.type==='plugin'&&item.install?.packageName?.startsWith(OFFICIAL_PREFIX)&&item.install.packageName!==OFFICIAL_PREFIX+item.id)throw Error(`官方插件包名必须是 ${OFFICIAL_PREFIX}${item.id}`)
   if(item.type==='composite'){
    if(item.runtime||item.install||item.hidden||item.checks.some(c=>c.type!=='dependencies-ready'))throw Error('组合包只允许已有能力引用与组合检查')
   }else{

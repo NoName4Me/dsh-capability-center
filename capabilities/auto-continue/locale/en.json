@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Automatic continuation",
-    "description": "Continues after recoverable interruptions, with configurable limits, session pauses, and recent activity."
+    "description": "Continues after recoverable interruptions or an explicit unfinished promise, with configurable limits, session pauses, and recent activity."
   }
 }

@@ -359,7 +359,7 @@ export async function installPython({
     await mkdir(dirname(output), { recursive: true })
     await writeFile(output, content, { flag: 'wx' })
   }
-  const pth = join(pythonPackages, `capability-center-${item.id}.pth`)
+  const pth = join(pythonPackages, `dsh-cc-${item.id}.pth`)
   let previousPth
   let hadPreviousRuntime = false
   try { previousPth = await readFile(pth, 'utf8') } catch (error) {
@@ -541,7 +541,7 @@ export async function uninstallPython({ item, entry, dataRoot, pythonPackages, o
   if (resolve(entry.pythonPackages) !== resolve(pythonPackages)) {
     throw new CapabilityError('runtime-mismatch', '当前 DSH Python 与安装账本记录不一致，已保留文件。')
   }
-  const pth = join(pythonPackages, `capability-center-${item.id}.pth`)
+  const pth = join(pythonPackages, `dsh-cc-${item.id}.pth`)
   let content
   try {
     content = await readFile(pth, 'utf8')

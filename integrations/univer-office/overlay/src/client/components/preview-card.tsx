@@ -1,19 +1,18 @@
 import * as React from 'react'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { ConversationTimelineSnapshot } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
   outcomeOfTurnFile,
   resolveTurnFiles,
-  selectUniverTurn,
   type UniverTurnFile,
-  type UniverTurnMatch
+  type UniverTurnMatch,
 } from '../conversation/univer-turn-definition.ts'
 import { isMissingUniverFile } from '../api/univer-api.ts'
 import { useUniverStates } from '../hooks/use-univer-state.ts'
 import type { UniverPreferences } from '../settings/univer-preferences.ts'
+import { univerTurnFromChat, univerTurnsFromChat } from '../univer-chat.ts'
 import { ReviewPanel } from './review-panel.tsx'
 
 interface PreviewCardShared extends PropsLocale<'univer'> {
@@ -41,18 +40,21 @@ export function PreviewCard(props: PreviewCardProps): React.ReactElement | null 
     () => props.preferences.getSnapshot().conversationReviewCards,
     () => props.preferences.getSnapshot().conversationReviewCards
   )
-  const matched = selectUniverTurn(props)
-  const timeline = props.useChat((snapshot: ChatSnapshot) => snapshot.timeline)
+  const chat = props.useChat((snapshot: ChatSnapshot) => snapshot)
+  const matched = React.useMemo(
+    () => univerTurnFromChat(chat, props.turn.turn),
+    [chat, props.turn.turn]
+  )
   const cwd = props.useSessions((state: SessionListState) => state.byId[props.sessionId]?.cwd)
   if (matched === null || !reviewCards) return null
-  return <PreviewCardContent {...props} matched={matched} timeline={timeline} cwd={cwd} />
+  return <PreviewCardContent {...props} matched={matched} chat={chat} cwd={cwd} />
 }
 
 /** Render one unified Univer card for every file touched during the owning Turn. */
 function PreviewCardContent(
   props: PreviewCardShared & {
     readonly sessionId: SessionId
-    readonly timeline: ConversationTimelineSnapshot
+    readonly chat: ChatSnapshot
     readonly cwd: string | undefined
   }
 ): React.ReactElement {
@@ -64,7 +66,7 @@ function PreviewCardContent(
     files.map((entry) => entry.file),
     props.sessionId
   )
-  const latestTurn = React.useMemo(() => latestCardTurn(props.timeline), [props.timeline])
+  const latestTurn = React.useMemo(() => latestCardTurn(props.chat), [props.chat])
   // Only the latest Turn with cards opens by default; folded cards mount no Viewer, so one
   // file has a single live Viewer however long the conversation grows (#99).
   const historical = latestTurn !== undefined && props.matched.turn < latestTurn
@@ -103,13 +105,7 @@ function pendingWorktree(target: UniverTurnFile): string | null {
   return null
 }
 
-/** The newest Turn that renders cards, matching `selectUniverTurn`; turns without Univer files do not count. */
-function latestCardTurn(timeline: ConversationTimelineSnapshot): number | undefined {
-  let latest: number | undefined
-  for (const [turnNumber, turn] of timeline.turns) {
-    const data = turn.data.get('univerTurn')
-    if (data === undefined || data.files.length === 0) continue
-    if (latest === undefined || turnNumber > latest) latest = turnNumber
-  }
-  return latest
+/** The newest Turn with durable Univer tool evidence. */
+function latestCardTurn(chat: ChatSnapshot): number | undefined {
+  return [...univerTurnsFromChat(chat).keys()].sort((left, right) => right - left)[0]
 }

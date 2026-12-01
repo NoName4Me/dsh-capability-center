@@ -1,21 +1,21 @@
 window.__ModuleLoader__.load({
-  id: 'capability-center',
+  id: 'dsh-cc-bootstrap',
   factory(require) {
     var module = { exports: {} };
     var exports = module.exports;
     const React = require('react');
     const h = React.createElement;
-    const PANEL_ID = 'capability-center';
-    const PREFIX = '/capability-center';
-    const OPEN_DRAFT = 'capability-center/open-draft';
-    const OPEN_DRAFT_ACK = 'capability-center/open-draft-ack';
-    const RELOAD_DSH = 'capability-center/reload-dsh';
-    const UPDATES_CHANGED = 'capability-center/updates-changed';
-    const SERVER_STORAGE_KEY = 'capability-center.serverUrl';
-    const OFFLINE_STORAGE_KEY = 'capability-center.offline';
-    const REFRESH_PENDING_KEY = 'capability-center.refresh-pending';
-    const REFRESH_CLAIM_KEY = 'capability-center.refresh-claim';
-    const PLUGIN_REFRESH_KEY = 'capability-center.plugin-refresh-required';
+    const PANEL_ID = 'dsh-cc';
+    const PREFIX = '/dsh-cc';
+    const OPEN_DRAFT = 'dsh-cc/open-draft';
+    const OPEN_DRAFT_ACK = 'dsh-cc/open-draft-ack';
+    const RELOAD_DSH = 'dsh-cc/reload-dsh';
+    const UPDATES_CHANGED = 'dsh-cc/updates-changed';
+    const SERVER_STORAGE_KEY = 'dsh-cc.serverUrl';
+    const OFFLINE_STORAGE_KEY = 'dsh-cc.offline';
+    const REFRESH_PENDING_KEY = 'dsh-cc.refresh-pending';
+    const REFRESH_CLAIM_KEY = 'dsh-cc.refresh-claim';
+    const PLUGIN_REFRESH_KEY = 'dsh-cc.plugin-refresh-required';
     const REQUEST_ID = /^[A-Za-z0-9_-]{8,96}$/;
     const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
     const DRAFT_MESSAGE_KEYS = new Set(['type', 'requestId', 'itemId', 'prompt', 'origin']);
@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
         && value.type === RELOAD_DSH
         && ['plugin', 'core'].includes(value.target)
         && typeof value.itemId === 'string'
-        && (value.target === 'core' ? value.itemId === 'capability-center-core' : ITEM_ID.test(value.itemId))
+        && (value.target === 'core' ? value.itemId === 'dsh-cc-core' : ITEM_ID.test(value.itemId))
         && typeof value.version === 'string'
         && value.version.length > 0
         && value.version.length <= 80
@@ -161,7 +161,7 @@ window.__ModuleLoader__.load({
         if (!['plugin', 'core'].includes(value?.target)
           || typeof value?.itemId !== 'string'
           || (value.target === 'core'
-            ? value.itemId !== 'capability-center-core'
+            ? value.itemId !== 'dsh-cc-core'
             : !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value.itemId))
           || typeof value?.version !== 'string'
           || value.version.length === 0
@@ -471,7 +471,7 @@ window.__ModuleLoader__.load({
               controller.abort(new Error('能力中心已关闭。'));
             }
           };
-        }, 'capability-center: iframe bridge and update watcher');
+        }, 'dsh-cc-bootstrap: iframe bridge and update watcher');
 
         function CapabilityCenterFrame() {
           return h('div', {
@@ -601,7 +601,7 @@ window.__ModuleLoader__.load({
         }, CapabilityCenterIcon));
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
-          id: 'capability-center.refresh-toast',
+          id: 'dsh-cc.refresh-toast',
           label: () => '能力中心',
         }, RefreshToast));
       },

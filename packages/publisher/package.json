@@ -1,5 +1,5 @@
 {
-  "name": "@dsh-capability/publisher",
+  "name": "dsh-cc-publisher",
   "version": "0.1.0",
   "private": true,
   "type": "module",

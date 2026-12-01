@@ -19,15 +19,20 @@ import { buildOfflineResources } from './integrations/univer-office/offline-reso
 const root = dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
 const fixtures = args.length === 1 && args[0] === '--fixtures'
-const target = args.length === 0 ? 'center' : args[1]
-const targets = ['center', 'auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement', 'univer']
-if (!fixtures && args.length !== 0 && (args.length !== 2 || args[0] !== '--target' || !targets.includes(target))) {
-  throw new Error('Usage: node build.mjs [--target ' + targets.join('|') + ' | --fixtures]')
+const targets = ['center', 'auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement', 'univer-office']
+// 旧目录名 univer 曾用于同一能力；构建时统一归到 univer-office，避免新旧产物并存。
+const aliases = { univer: 'univer-office' }
+const requested = args.length === 0 ? 'center' : args[1]
+const buildAll = !fixtures && requested === 'all'
+const target = aliases[requested] ?? requested
+if (!fixtures && !buildAll && (args.length !== 2 || args[0] !== '--target' || !targets.includes(target))) {
+  throw new Error('Usage: node build.mjs [--target ' + [...targets, 'all'].join('|') + ' | --fixtures]')
 }
-const dist = fixtures ? join(root, 'dist') : join(root, 'dist-independent', target)
-const packages = join(dist, 'packages')
-const coreDirectory = join(dist, 'core')
-const work = fixtures ? join(root, '.build', 'fixtures') : join(root, '.build-independent', target)
+// --all 顺序构建时按 target 重定向，其余构建函数继续使用这些名字。
+let dist = fixtures ? join(root, 'dist') : join(root, 'dist-independent', target)
+let packages = join(dist, 'packages')
+let coreDirectory = join(dist, 'core')
+let work = fixtures ? join(root, '.build', 'fixtures') : join(root, '.build-independent', target)
 const python = process.env.CAPABILITY_CENTER_BUILD_PYTHON || 'python3'
 const { version } = JSON.parse(await readFile(join(root, 'apps', 'dsh-plugin', 'core', 'manifest.json'), 'utf8'))
 const vite = join(root, 'node_modules', 'vite', 'bin', 'vite.js')
@@ -199,11 +204,21 @@ async function extractDrawio(archivePath, target) {
   return { count, provenance }
 }
 
-await rm(work, { recursive: true, force: true })
-await mkdir(work, { recursive: true })
-await rm(dist, { recursive: true, force: true })
-await mkdir(packages, { recursive: true })
-await mkdir(coreDirectory, { recursive: true })
+// 单个 target 时在这里准备目录；--all 由 buildOne 逐个重定向后再准备。
+async function prepareTarget(){
+  await rm(work, { recursive: true, force: true })
+  await mkdir(work, { recursive: true })
+  await rm(dist, { recursive: true, force: true })
+  await mkdir(packages, { recursive: true })
+  await mkdir(coreDirectory, { recursive: true })
+}
+function selectTarget(name){
+  dist = join(root, 'dist-independent', name)
+  packages = join(dist, 'packages')
+  coreDirectory = join(dist, 'core')
+  work = join(root, '.build-independent', name)
+}
+if (!buildAll) await prepareTarget()
 buildFrontends()
 
 async function buildCenter() {
@@ -219,7 +234,7 @@ await cp(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'index.html'), join(co
 await cp(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'icon.svg'), join(coreBuild, 'page', 'icon.svg'))
 await cp(join(root, '.build', 'core-page', 'app.js'), join(coreBuild, 'page', 'app.js'))
 await cp(join(root, '.build', 'core-page', 'style.css'), join(coreBuild, 'page', 'styles.css'))
-const coreZip = join(coreDirectory, `capability-center-core-${version}.zip`)
+const coreZip = join(coreDirectory, `dsh-cc-core-${version}.zip`)
 await makeZip(coreBuild, coreZip)
 
 const bootstrapPack = join(work, 'bootstrap')
@@ -338,6 +353,8 @@ return { drawioManifest, packedDrawio }
 
 async function buildGenui() {
 const genuiProvenanceFile = 'dsh-genui-0.16.0-provenance.json'
+const GENUI_PACKAGE_NAME = 'dsh-cc-genui'
+const GENUI_UPSTREAM_NAME = '@changfenhuang/dsh-genui'
 const genuiProvenanceBytes = await readFile(join(root, 'vendor', genuiProvenanceFile))
 const genuiProvenance = JSON.parse(genuiProvenanceBytes)
 const genuiArchive = join(root, 'vendor', genuiProvenance.archive)
@@ -359,15 +376,28 @@ const genuiRuntimeFiles = [
   'README.md', 'README.zh-CN.md', 'ICON-NAMES.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
 ]
 for (const file of genuiRuntimeFiles) {
-  const bytes = genuiFiles.get(`package/${file}`)
+  let bytes = genuiFiles.get(`package/${file}`)
   if (bytes === undefined) throw new Error(`GenUI archive is missing ${file}`)
+  if (['lib/index.js', 'lib/client.js', 'cordis.patch.yml'].includes(file)) {
+    bytes = Buffer.from(bytes.toString('utf8').replaceAll(GENUI_UPSTREAM_NAME, GENUI_PACKAGE_NAME))
+  }
+  if (file === 'lib/index.js') {
+    const code = bytes.toString('utf8')
+    if (!code.includes('pathname.slice(40)')) {
+      throw new Error('GenUI asset route offset changed upstream')
+    }
+    bytes = Buffer.from(code.replace('pathname.slice(40)', 'pathname.slice(ASSET_ROUTE_PATH.length)'))
+  }
+  if (file === 'cordis.patch.yml') {
+    bytes = Buffer.from(bytes.toString('utf8').replace('    - id: genui', `    - id: ${GENUI_PACKAGE_NAME}`))
+  }
   const target = join(genuiBuild, file)
   await mkdir(dirname(target), { recursive: true })
   await writeFile(target, bytes)
 }
 const genuiManifest = {
-  name: genuiUpstream.name,
-  version: genuiUpstream.version,
+  name: GENUI_PACKAGE_NAME,
+  version: '1.0.0',
   description: genuiUpstream.description,
   license: genuiUpstream.license,
   type: genuiUpstream.type,
@@ -386,6 +416,13 @@ const genuiManifest = {
   dsh: genuiUpstream.dsh,
   dshGo: genuiUpstream.dshGo,
   files: [...genuiRuntimeFiles, genuiProvenanceFile],
+  capability: {
+    id: 'genui',
+    title: 'GenUI 交互式回复',
+    description: '在 DSH 回复中展示交互式图表、表格和表单。',
+    os: ['win32', 'darwin'],
+    arch: ['x64', 'arm64'],
+  },
 }
 await writeFile(join(genuiBuild, genuiProvenanceFile), genuiProvenanceBytes)
 await writeFile(join(genuiBuild, 'package.json'), JSON.stringify(genuiManifest, null, 2) + '\n')
@@ -399,8 +436,10 @@ return { genuiManifest, packedGenui }
 }
 
 async function buildUniver() {
-  const distributionVersion = '0.6.3'
+  const distributionVersion = '1.0.1'
   const dshCompatibility = '>=0.2.1-rc.2 <0.2.3'
+  const dshPeerCompatibility = '^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1'
+  const UNIVER_PACKAGE_NAME = 'dsh-cc-univer-office'
   const provenancePath = join(root, 'vendor', 'dsh-univer-office-0.6.2-provenance.json')
   const provenance = JSON.parse(await readFile(provenancePath, 'utf8'))
   const sourceArchive = join(root, 'vendor', provenance.sourceArchive)
@@ -448,7 +487,7 @@ async function buildUniver() {
   if (clientCode === undefined) throw new Error('Univer client build produced no JavaScript')
   const clientBundle = [
     'window.__ModuleLoader__.load({',
-    '  id: "dsh-univer-office",',
+    '  id: "dsh-cc-univer-office",',
     '  factory: (require) => {',
     '    var module = { exports: {} };',
     '    var exports = module.exports;',
@@ -542,6 +581,16 @@ async function buildUniver() {
     if (!offlineHost.includes(marker)) throw new Error(`Univer host offline patch missing: ${marker}`)
   }
   await writeFile(hostPath, offlineHost)
+  const renamedHost = (await readFile(hostPath, 'utf8')).replaceAll('dsh-univer-office', UNIVER_PACKAGE_NAME)
+  await writeFile(hostPath, renamedHost)
+  const patchPath = join(runtimeRoot, 'cordis.patch.yml')
+  const patchText = await readFile(patchPath, 'utf8')
+  await writeFile(
+    patchPath,
+    patchText
+      .replaceAll('dsh-univer-office', UNIVER_PACKAGE_NAME)
+      .replace('    - id: univer', `    - id: ${UNIVER_PACKAGE_NAME}`),
+  )
   const resourceManifestPath = join(
     runtimeRoot,
     'node_modules',
@@ -579,10 +628,17 @@ async function buildUniver() {
 
   runtimeManifest.description =
     'Univer Office for DSH with a left document pane and the original conversation pane kept side by side.'
+  runtimeManifest.name = UNIVER_PACKAGE_NAME
   runtimeManifest.version = distributionVersion
   runtimeManifest.engines = {
     ...runtimeManifest.engines,
     dsh: dshCompatibility,
+  }
+  // 上游 0.6.2 的 DSH peer 从 rc.3 开始；rc.2 已有本插件使用的宿主 API。
+  for (const name of Object.keys(runtimeManifest.peerDependencies ?? {})) {
+    if (name.startsWith('@deepseek-ai/dsh-')) {
+      runtimeManifest.peerDependencies[name] = dshPeerCompatibility
+    }
   }
   runtimeManifest.dsh.client.inject = [
     ...new Set([
@@ -604,7 +660,7 @@ async function buildUniver() {
     'LICENSE',
   ]
   runtimeManifest.capability = {
-    id: 'dsh-univer-office',
+    id: 'univer-office',
     title: 'Univer Office',
     description:
       '在原生会话左侧直接打开 Univer 文档，右侧保留原聊天和输入框；支持可拖动分栏、实时修改预览与审阅卡片。',
@@ -675,7 +731,7 @@ async function buildUniver() {
 }
 
 const OFFICE_ID = 'office-enhancement'
-const OFFICE_VERSION = '1.2.0'
+const OFFICE_VERSION = '1.0.0'
 const PYPDF_VERSION = '7.1.0'
 const PYPDF_WHEEL = `pypdf-${PYPDF_VERSION}-py3-none-any.whl`
 
@@ -776,22 +832,31 @@ async function uploadZip(item, payloads){
   console.log('管理台上传包：'+output)
 }
 if (!fixtures) {
-  const builders = {'center':buildCenter,'auto-continue':buildAutoContinue,'offline-ocr':buildOcr,'drawio':buildDrawio,'genui':buildGenui,'office-enhancement':buildOffice,'univer':buildUniver}
-  const result = await builders[target]()
-  if(target==='center'){
-    const item={id:'capability-center-core',type:'core',version,artifact:{}}
-    await uploadZip(item,[[item.artifact,result.coreZip]])
-  }else if(target==='office-enhancement'){
-    const asset = { name: 'wheelhouse', format: 'zip' }
-    const item = officeCatalogItem({}, asset, hashBytes(result.wheel))
-    await uploadZip(item, [[item.artifact, result.officeSkillZip], [asset, result.wheelhouse]])
-  }else{
-    const [manifest,packed]=Object.values(result)
-    const overlay=target==='genui'?{id:'dsh-genui',title:'GenUI 交互式回复',description:'在 DSH 回复中展示交互式图表、表格和表单。',os:['win32','darwin'],arch:['x64','arm64']}:undefined
-    const item={...pluginDescriptor(manifest,overlay),artifact:{}}
-    await uploadZip(item,[[item.artifact,join(packages,packed.filename)]])
+  const builders = {'center':buildCenter,'auto-continue':buildAutoContinue,'offline-ocr':buildOcr,'drawio':buildDrawio,'genui':buildGenui,'office-enhancement':buildOffice,'univer-office':buildUniver}
+  // 每个 target 的产物目录和临时工作目录都独立，便于 --all 顺序构建。
+  async function buildOne(name){
+    selectTarget(name)
+    await prepareTarget()
+    const result = await builders[name]()
+    if(name==='center'){
+      const item={id:'dsh-cc-core',type:'core',version,artifact:{}}
+      await uploadZip(item,[[item.artifact,result.coreZip]])
+    }else if(name==='office-enhancement'){
+      const asset = { name: 'wheelhouse', format: 'zip' }
+      const item = officeCatalogItem({}, asset, hashBytes(result.wheel))
+      await uploadZip(item, [[item.artifact, result.officeSkillZip], [asset, result.wheelhouse]])
+    }else{
+      const [manifest,packed]=Object.values(result)
+      const item={...pluginDescriptor(manifest),artifact:{}}
+      await uploadZip(item,[[item.artifact,join(packages,packed.filename)]])
+    }
+    await rm(work,{recursive:true,force:true})
   }
-  await rm(work,{recursive:true,force:true})
+  if(buildAll){
+    for(const name of targets) await buildOne(name)
+  }else{
+    await buildOne(target)
+  }
   process.exit(0)
 }
 

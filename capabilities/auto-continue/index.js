@@ -6,7 +6,7 @@ export const MAX_CONTINUATIONS = 5
 export const MAX_PAUSED_SESSIONS = 100
 const MAX_RECENT_ACTIVITY = 30
 
-export const SOURCE_KIND = 'dsh-intranet-auto-continue'
+export const SOURCE_KIND = 'dsh-cc-auto-continue'
 
 export const CONTINUE_PROMPT = '请继续完成当前任务中尚未完成的工作。先检查现有结果和剩余步骤；已经完成的工具调用或有副作用的操作不要重复执行。只有确认仍缺少必要步骤时才继续执行，并在完成后简要说明实际结果。'
 
@@ -54,6 +54,8 @@ const RELEVANT_SESSION_EVENTS = new Set([
   'approval/policy',
   'agent/inbox/spliced',
 ])
+
+const UNFINISHED_PROMISE = /(?:(?:让|讓)\s*(?:我|me)|(?:我|我们|我們)(?:现在|現在|接下来|接下來|马上|馬上|会|將|将|再|重新|继续|繼續|先)|(?:接下来|接下來|下一步)(?:我)?(?:会|將|将|需要|继续|繼續|开始|開始))\s*(?:先|再|重新|继续|繼續|来|來|去|会|將|将|需要|开始|開始|检查|檢查|查看|确认|確認|补充|補充|修复|修復|重写|重寫|改写|改寫|运行|運行|执行|執行|读取|讀取|打开|打開|修改|处理|處理|创建|創建|导出|匯出|验证|驗證|试|試|写|寫|跑|看|查|完成|整理|生成|调用|調用|安装|安裝|配置|更新|提交|测试|測試)/iu
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -109,8 +111,12 @@ function emptyInbox(agent) {
     && nextStep.length === 0
 }
 
-function classifyTurnEnd(reason, timing) {
-  if (reason?.kind === 'completed') return null
+function classifyTurnEnd(reason, timing, lastAssistantText) {
+  if (reason?.kind === 'completed') {
+    return unfinishedPromise(lastAssistantText)
+      ? { reason: 'unfinished-promise', delayMs: timing.transientMs }
+      : null
+  }
   if (reason?.kind === 'max-tokens') return { reason: 'max-tokens', delayMs: timing.transientMs }
   if (['aborted', 'blocked', 'interrupted'].includes(reason?.kind)) return { reason: reason.kind }
   const failure = reason?.error
@@ -133,6 +139,27 @@ function classifyTurnEnd(reason, timing) {
   }
   const delayMs = Math.max(baseDelayMs, retryAfter ?? 0)
   return delayMs > timing.maxMs ? { reason: 'retry-after-too-long' } : { reason: failure.code, delayMs }
+}
+
+function unfinishedPromise(text) {
+  if (!isNonEmptyString(text)) return false
+  const tail = text.slice(-2_400).trim()
+  if (tail === '' || /[?？]\s*$/u.test(tail)) return false
+  const paragraphs = tail.split(/\n\s*\n/u)
+  const finalParagraph = paragraphs.at(-1)?.trim()
+  return finalParagraph !== undefined
+    && finalParagraph !== ''
+    && UNFINISHED_PROMISE.test(finalParagraph)
+}
+
+function assistantText(event) {
+  const message = event.data?.message
+  if (message?.role !== 'assistant' || !Array.isArray(message.content)) return undefined
+  const text = message.content
+    .flatMap(block => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
+    .join('\n')
+    .trim()
+  return text === '' ? undefined : text.slice(-32_768)
 }
 
 function readPolicy(config) {
@@ -213,6 +240,7 @@ export class AutoContinueController {
       toolCalls: new Set(),
       toolError: false,
       toolOutcomeUncertain: false,
+      lastAssistantText: undefined,
       pending: undefined,
     }
     this.states.set(session.id, state)
@@ -294,6 +322,9 @@ export class AutoContinueController {
       case 'tool/result':
         this.onToolResult(state, event)
         break
+      case 'assistant/message':
+        this.onAssistantMessage(state, event)
+        break
       case 'turn/end':
         this.onTurnEnd(state, event)
         break
@@ -316,6 +347,7 @@ export class AutoContinueController {
     state.toolCalls.clear()
     state.toolError = false
     state.toolOutcomeUncertain = false
+    state.lastAssistantText = undefined
   }
 
   onUserMessage(state, event) {
@@ -378,10 +410,22 @@ export class AutoContinueController {
     if (message.isError === true) state.toolError = true
   }
 
+  onAssistantMessage(state, event) {
+    if (state.turn === undefined || event.data?.turn !== state.turn) {
+      state.lastAssistantText = undefined
+      return
+    }
+    state.lastAssistantText = assistantText(event)
+  }
+
   onTurnEnd(state, event) {
     const turn = event.data?.turn
     const chain = state.inputTurn === turn && state.turn === turn ? state.chain : undefined
-    const toolRisk = state.toolError || state.toolOutcomeUncertain || state.toolCalls.size > 0
+    const lastAssistantText = state.lastAssistantText
+    const outcome = classifyTurnEnd(event.data?.reason, this.timing, lastAssistantText)
+    const toolRisk = state.toolOutcomeUncertain
+      || state.toolCalls.size > 0
+      || (state.toolError && outcome?.reason !== 'unfinished-promise')
     state.turn = undefined
     state.inputTurn = undefined
     state.expectedMessageId = undefined
@@ -389,9 +433,9 @@ export class AutoContinueController {
     state.toolCalls.clear()
     state.toolError = false
     state.toolOutcomeUncertain = false
+    state.lastAssistantText = undefined
     if (chain === undefined) return
 
-    const outcome = classifyTurnEnd(event.data?.reason, this.timing)
     if (outcome === null) return
     const skip = toolRisk ? 'tool-outcome' : outcome.delayMs === undefined ? outcome.reason : this.policyBlock(state, chain)
     if (skip) {
@@ -473,5 +517,5 @@ export function apply(ctx) {
   ctx.effect(() => {
     const controller = new AutoContinueController(ctx)
     return () => controller.dispose()
-  }, 'dsh-intranet-auto-continue: continuation state machine')
+  }, 'dsh-cc-auto-continue: continuation state machine')
 }

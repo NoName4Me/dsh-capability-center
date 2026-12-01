@@ -13,7 +13,7 @@ export function fixtureCatalog({
     generatedFor: 'dsh-v0.2.1-rc.2',
     items: [
       {
-        id: 'dsh-intranet-auto-continue',
+        id: 'auto-continue',
         type: 'plugin',
         name: '自动续跑',
         version: autoContinueManifest.version,
@@ -28,7 +28,7 @@ export function fixtureCatalog({
           bytes: artifacts.autoContinue.bytes,
         },
         dependencies: [],
-        install: { packageName: 'dsh-intranet-auto-continue' },
+        install: { packageName: 'dsh-cc-auto-continue' },
         checks: [{ type: 'plugin-bundle' }],
         usage: {
           steps: [
@@ -45,7 +45,7 @@ export function fixtureCatalog({
         },
       },
       {
-        id: 'capability-center-drawio',
+        id: 'drawio',
         type: 'plugin',
         name: 'draw.io 画布',
         version: drawioManifest.version,
@@ -61,7 +61,7 @@ export function fixtureCatalog({
           bytes: artifacts.drawio.bytes,
         },
         dependencies: [],
-        install: { packageName: 'capability-center-drawio' },
+        install: { packageName: 'dsh-cc-drawio' },
         checks: [{ type: 'plugin-bundle' }],
         usage: {
           steps: [
@@ -81,7 +81,7 @@ export function fixtureCatalog({
         },
       },
       {
-        id: ocrManifest.name,
+        id: 'offline-ocr',
         type: 'plugin',
         name: '离线文字识别',
         version: ocrManifest.version,
@@ -100,7 +100,7 @@ export function fixtureCatalog({
         trial: { prompt: '请用 offline-ocr 技能识别我指定的本地图片。如果我还没提供文件，请先提示我添加一张 PNG 或 JPEG。' },
       },
       {
-        id: 'dsh-genui',
+        id: 'genui',
         type: 'plugin',
         name: 'GenUI 交互式回复',
         version: genuiManifest.version,
@@ -129,7 +129,7 @@ export function fixtureCatalog({
         },
       },
       {
-        id: 'dsh-univer-office',
+        id: 'univer-office',
         type: 'plugin',
         name: 'Univer Office',
         version: univerManifest.version,
@@ -161,7 +161,7 @@ export function fixtureCatalog({
         id: 'office-enhancement',
         type: 'skill',
         name: 'Office 增强',
-        version: '1.2.0',
+        version: '1.0.0',
         description: '常用 PDF、Word、Excel、PPT 本地批处理，并可在 Windows 按需使用本机 Microsoft Office 或 WPS 保持原生效果。',
         compatibility: {
           os: ['win32', 'darwin', 'linux'],

@@ -1,7 +1,7 @@
 {
-  "name": "dsh-intranet-auto-continue",
-  "version": "1.2.0",
-  "description": "Continues a conversation after recoverable interruptions, with configurable retry limits.",
+  "name": "dsh-cc-auto-continue",
+  "version": "1.0.1",
+  "description": "Continues after recoverable interruptions or an explicit unfinished promise, with configurable retry limits.",
   "type": "module",
   "main": "plugin.js",
   "exports": {
@@ -36,8 +36,9 @@
   },
   "license": "MIT",
   "capability": {
+    "id": "auto-continue",
     "title": "自动续跑",
-    "description": "可恢复中断时按次数上限自动追加续跑消息，可暂停并查看记录。",
+    "description": "可恢复中断或模型明确承诺继续却正常结束时，按次数上限自动追加续跑消息。",
     "usage": {
       "steps": [
         "从能力中心安装并等待 DSH 激活。",
@@ -45,7 +46,7 @@
       ],
       "inputs": "DSH 会话事件",
       "output": "自动续跑记录",
-      "example": "遇到可恢复的网络中断时自动续跑。"
+      "example": "网络中断，或模型写下“让我继续处理”却提前结束时自动续跑。"
     },
     "os": [
       "win32",

@@ -22,10 +22,10 @@ import {
   tempRoot,
 } from './helpers.js'
 
-const AUTO_ID = 'dsh-intranet-auto-continue'
-const AUTO_NAME = 'dsh-intranet-auto-continue'
-const AUTO_VERSION = '1.2.0'
-const AUTO_ENTRY_ID = 'include:dsh-intranet-auto-continue'
+const AUTO_ID = 'auto-continue'
+const AUTO_NAME = 'dsh-cc-auto-continue'
+const AUTO_VERSION = '1.0.1'
+const AUTO_ENTRY_ID = 'include:dsh-cc-auto-continue'
 
 function bundleInfo(overrides = {}) {
   return {
@@ -46,7 +46,7 @@ function bundleInfo(overrides = {}) {
 function serviceFor(home, context) {
   return new CoreService(context, {
     version: '0.3.2',
-    dataRoot: join(home, 'capability-center'),
+    dataRoot: join(home, 'dsh-cc'),
     http: { readBoundedUrl },
     dshHome: home,
   })
@@ -207,6 +207,17 @@ function endTurn(host, turn, reason) {
   host.setStatus('idle')
 }
 
+function assistantMessage(host, turn, text, step = 1) {
+  const message = {
+    id: `assistant-${turn}-${step}`,
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    source: { kind: 'model' },
+  }
+  host.emitSession('assistant/message', { turn, step, message })
+  return message
+}
+
 function transientReason(code = 'TIMEOUT', extra = {}) {
   return {
     kind: 'error',
@@ -340,11 +351,12 @@ test('settings changes cancel waiting runs and recent activity stays bounded', (
   }
 })
 
-test('normal completion, explicit abort, unknown and permanent failures do not schedule', () => {
+test('ordinary completion, explicit abort, unknown and permanent failures do not schedule', () => {
   const host = makeHost()
   const controller = host.controller()
   try {
     beginHumanTurn(host, { turn: 1 })
+    assistantMessage(host, 1, '任务已经完成，结果如下。')
     endTurn(host, 1, { kind: 'completed' })
     assert.equal(host.activeTimers().length, 0)
 
@@ -361,6 +373,98 @@ test('normal completion, explicit abort, unknown and permanent failures do not s
     assert.equal(host.activeTimers().length, 0)
   } finally {
     controller.dispose()
+  }
+})
+
+test('completed turn with an explicit unfinished promise schedules one continuation', () => {
+  const host = makeHost()
+  const controller = host.controller()
+  try {
+    beginHumanTurn(host, { turn: 1 })
+    assistantMessage(host, 1, 'PowerShell 命令引号问题。让me重新写，避免复杂引号。')
+    endTurn(host, 1, { kind: 'completed' })
+    assert.equal(host.activeTimers().length, 1)
+    assert.equal(host.activeTimers()[0].delayMs, DEFAULT_TIMING.transientMs)
+    host.runTimer()
+    assert.equal(host.agent.followups.length, 1)
+    assert.equal(host.agent.followups[0].content[0].text, CONTINUE_PROMPT)
+    assert.equal(controller.activity()[0].reason, 'unfinished-promise')
+  } finally {
+    controller.dispose()
+  }
+})
+
+test('questions, offers, ordinary conclusions and historical promises need current-tail evidence', () => {
+  const host = makeHost()
+  const controller = host.controller()
+  try {
+    for (const [turn, text] of [
+      [1, '你希望我继续处理哪一部分？'],
+      [2, '如果需要，我可以继续处理。'],
+      [3, '所有修改和检查均已完成。'],
+      [4, '让我检查一下。\n\n检查已完成，任务全部结束。'],
+    ]) {
+      beginHumanTurn(host, { turn })
+      assistantMessage(host, turn, text)
+      endTurn(host, turn, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 0, text)
+    }
+  } finally {
+    controller.dispose()
+  }
+})
+
+test('a known failed tool may be retried after an explicit promise, while uncertain outcomes stay blocked', () => {
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host)
+      host.emitSession('tool/call', {
+        turn: 1,
+        step: 1,
+        callId: 'failed-call',
+        name: 'pwsh',
+        arguments: '{}',
+      })
+      host.emitSession('tool/result', {
+        turn: 1,
+        step: 1,
+        message: {
+          id: 'failed-result',
+          role: 'tool',
+          toolCallId: 'failed-call',
+          source: { kind: 'tool', callId: 'failed-call' },
+          content: [{ type: 'text', text: 'quote parsing failed' }],
+          isError: true,
+        },
+      })
+      assistantMessage(host, 1, '命令引号有问题。让我重新写。')
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 1)
+    } finally {
+      controller.dispose()
+    }
+  }
+
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host)
+      host.emitSession('tool/call', {
+        turn: 1,
+        step: 1,
+        callId: 'pending-call',
+        name: 'pwsh',
+        arguments: '{}',
+      })
+      assistantMessage(host, 1, '让我重新写。')
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 0)
+    } finally {
+      controller.dispose()
+    }
   }
 })
 
@@ -730,7 +834,7 @@ test('catalog installs, activates, diagnoses and uninstalls the auto-continue pl
     assert.equal(item.hidden, undefined)
     assert.equal(item.type, 'plugin')
     assert.equal(item.version, AUTO_VERSION)
-    assert.equal(item.artifact.path, `packages/dsh-intranet-auto-continue-${AUTO_VERSION}.tgz`)
+    assert.equal(item.artifact.path, `packages/dsh-cc-auto-continue-${AUTO_VERSION}.tgz`)
     assert.match(item.trial.prompt, /不会通过试用自动发送/u)
     const artifactBytes = await readFile(join(dist, item.artifact.path))
     assert.equal(item.artifact.sha256, sha256(artifactBytes))
@@ -811,7 +915,7 @@ test('catalog installs, activates, diagnoses and uninstalls the auto-continue pl
     await failed.initialize()
     assert.equal(failed.ledger.get(AUTO_ID).latestHealth.status, 'failed')
     const persistedFailed = JSON.parse(await readFile(
-      join(installHome, 'capability-center', 'data', 'ledger.json'),
+      join(installHome, 'dsh-cc', 'data', 'ledger.json'),
       'utf8',
     ))
     assert.equal(persistedFailed.entries[AUTO_ID].latestHealth.status, 'failed')
@@ -859,7 +963,7 @@ test('catalog installs, activates, diagnoses and uninstalls the auto-continue pl
 })
 
 test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', async () => {
-  const packagePath = join(dist, 'packages', `dsh-intranet-auto-continue-${AUTO_VERSION}.tgz`)
+  const packagePath = join(dist, 'packages', `dsh-cc-auto-continue-${AUTO_VERSION}.tgz`)
   const bytes = await readFile(packagePath)
   const entries = readTarGz(bytes)
   assert.ok(entries.has('package/package.json'))
@@ -870,7 +974,7 @@ test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', as
   assert.equal([...entries.keys()].some(name => name.includes('node_modules')), false)
 
   const manifest = JSON.parse(entries.get('package/package.json').toString('utf8'))
-  assert.equal(manifest.name, 'dsh-intranet-auto-continue')
+  assert.equal(manifest.name, 'dsh-cc-auto-continue')
   assert.equal(manifest.version, AUTO_VERSION)
   assert.equal(manifest.engines.dsh, '>=0.2.1-rc.2 <0.2.3')
   for (const version of ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2']) {
@@ -886,14 +990,14 @@ test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', as
   assert.equal(manifest.dependencies, undefined)
   assert.equal(manifest.peerDependencies, undefined)
   const patch = entries.get('package/cordis.patch.yml').toString('utf8')
-  assert.match(patch, /id: dsh-intranet-auto-continue/u)
-  assert.match(patch, /name: dsh-intranet-auto-continue/u)
+  assert.match(patch, /id: dsh-cc-auto-continue/u)
+  assert.match(patch, /name: dsh-cc-auto-continue/u)
 
   const bootstrap = readTarGz(await readFile(
-    join(dist, 'packages', 'capability-center-0.3.2.tgz'),
+    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.0.tgz'),
   ))
   const bootstrapManifest = JSON.parse(bootstrap.get('package/package.json').toString('utf8'))
-  assert.equal(bootstrapManifest.version, '0.3.2')
+  assert.equal(bootstrapManifest.version, '1.0.0')
   assert.equal(bootstrapManifest.engines.dsh, '>=0.2.1-rc.2 <0.2.3')
   for (const version of ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2']) {
     assert.equal(satisfies(version, bootstrapManifest.engines.dsh), true, version)

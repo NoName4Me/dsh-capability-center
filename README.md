@@ -40,15 +40,18 @@ pnpm pack:target offline-ocr
 pnpm pack:target drawio
 pnpm pack:target office-enhancement
 pnpm pack:target genui
+pnpm pack:target univer-office
 ```
 
-每项生成 `dist-independent/<目标>/*.upload.zip`。在管理台上传并检查草稿，点击发布后后台更新目录或核心索引，DSH 刷新目录后按需下载。直接运行 `pnpm build` 等同于构建 `center`。中心的 packages/capability-center-0.3.2.tgz 是首次引导安装的 DSH 原生文件；后续核心更新通过 center 的上传 ZIP 发布。第三方能力参见 [离线能力包协议](docs/architecture/target-design.md)，一般使用 `pnpm pack:capability capability.json output.zip`。
+每项生成 `dist-independent/<目标>/*.upload.zip`。在管理台上传并检查草稿，点击发布后后台更新目录或核心索引，DSH 刷新目录后按需下载。直接运行 `pnpm build` 等同于构建 `center`。中心的 packages/dsh-cc-bootstrap-1.0.0.tgz 是首次引导安装的 DSH 原生文件；后续核心更新通过 center 的上传 ZIP 发布。第三方能力参见 [离线能力包协议](docs/architecture/target-design.md)，一般使用 `pnpm pack:capability capability.json output.zip`。
+
+命名规则：能力 ID 不带前缀（如 `drawio`、`univer-office`），官方插件包名统一为 `dsh-cc-<能力 ID>`，Skill 制品为 `<能力 ID>-<版本>-skill.zip`。上游包名只记录在 `provenance` 中，不作为安装身份。完整对照表见[命名](docs/architecture/target-design.md#命名)。
 
 ## 一体部署管理后台与分发
 
 ```sh
 export CAPABILITY_CENTER_ADMIN_TOKEN="$(openssl rand -hex 32)"
-export CAPABILITY_CENTER_ADMIN_DATA="$HOME/dsh-capability-admin"
+export CAPABILITY_CENTER_ADMIN_DATA="$HOME/dsh-cc-admin"
 # 仅本机联调可显式允许未签名目录
 export CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG=1
 pnpm start:admin

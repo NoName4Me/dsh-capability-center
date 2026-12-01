@@ -544,7 +544,7 @@ test('client gates only plain idle sends and pre-step context carries the exact 
     },
   })
   assert.equal(pluginContext.role, 'user')
-  assert.equal(pluginContext.source.kind, 'capability-center-drawio')
+  assert.equal(pluginContext.source.kind, 'dsh-cc-drawio')
   assert.equal(pluginContext.source.form, 'snapshot')
   assert.equal(pluginContext.source.selectedCellCount, 2)
   assert.match(pluginContext.content[0].text, /selectedCellIds=alpha,beta/u)
@@ -630,11 +630,11 @@ test('canvas layout collapses only an expanded global sidebar and restores its o
 })
 
 test('built plugin contains deterministic same-origin editor assets, licenses, and provenance', async () => {
-  const archive = join(dist, 'packages', 'capability-center-drawio-0.2.0.tgz')
+  const archive = join(dist, 'packages', 'dsh-cc-drawio-1.0.0.tgz')
   const bytes = await readFile(archive)
   assert.ok(bytes.byteLength < 32 * 1024 * 1024)
   const catalog = JSON.parse(await readFile(join(dist, 'catalog.json'), 'utf8'))
-  const entry = catalog.items.find(item => item.id === 'capability-center-drawio')
+  const entry = catalog.items.find(item => item.id === 'drawio')
   assert.ok(entry)
   assert.equal(
     createHash('sha256').update(bytes).digest('hex'),
@@ -684,7 +684,7 @@ test('the built plugin serves the editor with same-origin MIME, CSP, and travers
   const home = join(temp, 'home')
   const extracted = join(temp, 'package')
   await mkdir(extracted, { recursive: true })
-  const archive = join(dist, 'packages', 'capability-center-drawio-0.2.0.tgz')
+  const archive = join(dist, 'packages', 'dsh-cc-drawio-1.0.0.tgz')
   await runFile('tar', ['-xzf', archive, '-C', extracted])
   const oldHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
@@ -738,22 +738,22 @@ test('the built plugin serves the editor with same-origin MIME, CSP, and travers
     plugin.apply(ctx)
     assert.equal(typeof handler, 'function')
     assert.deepEqual(hostEvents, ['agent/pre-step'])
-    const index = await requestStatic(handler, '/capability-center-drawio/drawio/index.html')
+    const index = await requestStatic(handler, '/dsh-cc-drawio/drawio/index.html')
     assert.equal(index.status, 200)
     assert.match(index.headers['content-type'], /text\/html/u)
     assert.match(index.headers['content-security-policy'], /default-src 'self'/u)
     assert.equal(index.headers['cross-origin-resource-policy'], 'same-origin')
-    const script = await requestStatic(handler, '/capability-center-drawio/drawio/js/app.min.js')
+    const script = await requestStatic(handler, '/dsh-cc-drawio/drawio/js/app.min.js')
     assert.equal(script.status, 200)
     assert.match(script.headers['content-type'], /javascript/u)
     const traversal = await requestStatic(
       handler,
-      '/capability-center-drawio/drawio/%252e%252e/plugin.js',
+      '/dsh-cc-drawio/drawio/%252e%252e/plugin.js',
     )
     assert.equal(traversal.status, 404)
     const mutation = await requestStatic(
       handler,
-      '/capability-center-drawio/api/drawio/active?session=fixture',
+      '/dsh-cc-drawio/api/drawio/active?session=fixture',
       'POST',
       {},
     )
@@ -775,11 +775,11 @@ test('the built plugin serves the editor with same-origin MIME, CSP, and travers
     }, { agent })
     await step('不用画图，只解释 OAuth 的流程', 3)
     await assert.rejects(create.execute(args, { agent }), { code: 'drawing-not-requested' })
-    await step('请画一张 OAuth 授权登录流程图', 4, 'capability-center-drawio')
+    await step('请画一张 OAuth 授权登录流程图', 4, 'dsh-cc-drawio')
     await assert.rejects(create.execute(args, { agent }), { code: 'drawing-not-requested' })
     const selection = await requestStatic(
       handler,
-      `/capability-center-drawio/api/drawio/boards/${created.boardId}/selection`,
+      `/dsh-cc-drawio/api/drawio/boards/${created.boardId}/selection`,
       'POST',
       undefined,
       {
@@ -797,7 +797,7 @@ test('the built plugin serves the editor with same-origin MIME, CSP, and travers
     }, async () => ({ kind: 'enter', messages: [] }))
     assert.equal(decision.messages.length, 1)
     assert.match(decision.messages[0].content[0].text, /selectedCellIds=alpha/u)
-    assert.equal(decision.messages[0].source.kind, 'capability-center-drawio')
+    assert.equal(decision.messages[0].source.kind, 'dsh-cc-drawio')
   } finally {
     for (const dispose of disposers.reverse()) await dispose?.()
     if (oldHome === undefined) delete process.env.DSH_HOME
@@ -831,7 +831,7 @@ async function requestStatic(handler, url, method = 'GET', extraHeaders = undefi
     url,
     headers: {
       ...(extraHeaders ?? {
-        'x-capability-center': '1',
+        'x-dsh-cc': '1',
         'sec-fetch-site': 'same-origin',
       }),
       ...(bodyValue === undefined ? {} : { 'content-type': 'application/json' }),

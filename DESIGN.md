@@ -4,7 +4,7 @@
 
 ## 目标与兼容边界
 
-当前能力中心核心版本是 `0.2.12`。这里的 `0.2.12` 是能力中心发布版本，不是 DSH 宿主版本。核心协议继续以 DSH `0.2.1-rc.2` 作为内部兼容标记，稳定引导的 `engines.dsh` 则声明为 `>=0.2.1-rc.2 <0.2.3`，覆盖文档中的 Win7、Win10 和已实测 macOS Web 基线。稳定引导包名为 `capability-center`，可替换核心包名为 `capability-center-core`。产品不访问公共 npm、GitHub、pip 或模型；所有运行制品和依赖闭包由内网只读服务提供。
+当前能力中心核心版本是 `1.0.0`。这里的 `1.0.0` 是能力中心发布版本，不是 DSH 宿主版本。核心协议继续以 DSH `0.2.1-rc.2` 作为内部兼容标记，稳定引导的 `engines.dsh` 则声明为 `>=0.2.1-rc.2 <0.2.3`，覆盖文档中的 Win7、Win10 和已实测 macOS Web 基线。稳定引导包名为 `dsh-cc-bootstrap`，可替换核心包名为 `dsh-cc-core`。产品不访问公共 npm、GitHub、pip 或模型；所有运行制品和依赖闭包由内网只读服务提供。
 
 设计参考了 [dsh-market](https://github.com/dsh-market/dsh-market/tree/88de9575946485c1dac5e1a5fbe57fa1f3c3988c)。对该仓库 `88de9575946485c1dac5e1a5fbe57fa1f3c3988c`（`dshmarket@1.73.20`，MIT）仅借鉴目录/本机分离、变更前日志、明确更新状态和失败码，以及 `shell.overlay` 全局提示/`sessionStorage` 一次性消费等架构模式，没有复制其大段实现或品牌资产。其官方桌面原位更新在宿主提供 package manager 时可用，但依赖公共包通道；本产品改用稳定引导与版本化核心，以适配隔离内网。
 
@@ -22,11 +22,11 @@
 ## 进程与生命周期
 
 ```text
-DSH native plugin: capability-center
-  ├─ sidebar + /capability-center same-origin routes
+DSH native plugin: dsh-cc-bootstrap
+  ├─ sidebar + /dsh-cc same-origin routes
   ├─ EngineSupervisor
   ├─ engine-seed (shipped in bootstrap tgz)
-  └─ DSH_HOME/capability-center/
+  └─ DSH_HOME/dsh-cc/
        ├─ engine-state.json
        ├─ releases/<version>/
        ├─ data/ledger.json

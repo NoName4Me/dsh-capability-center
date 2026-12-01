@@ -30,7 +30,7 @@ const adminTokenPath = join(devRoot, 'admin-token')
 const runtimeInfoPath = join(devRoot, 'runtime.json')
 const legacyAdminDataRoot = join(devRoot, 'admin-data')
 const defaultDsh = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
-const prefix = '/capability-center'
+const prefix = '/dsh-cc'
 
 function usage() {
   return [
@@ -217,11 +217,11 @@ export function releaseLock(path = lockPath, pid = process.pid) {
 }
 
 async function contentAddressedBootstrap(version) {
-  const source = join(root, 'dist-independent', 'center', 'packages', `capability-center-${version}.tgz`)
+  const source = join(root, 'dist-independent', 'center', 'packages', `dsh-cc-bootstrap-${version}.tgz`)
   const bytes = await readFile(source)
   const hash = createHash('sha256').update(bytes).digest('hex')
   await mkdir(packagesRoot, { recursive: true })
-  const target = join(packagesRoot, `capability-center-${version}-${hash.slice(0, 16)}.tgz`)
+  const target = join(packagesRoot, `dsh-cc-bootstrap-${version}-${hash.slice(0, 16)}.tgz`)
   await writeFile(target, bytes)
   return target
 }
@@ -291,11 +291,11 @@ async function seedDevelopmentCatalog({ adminUrl, token, runChild }) {
 async function verifyInstalled(home, bootstrapPath) {
   const profileRoot = join(home, 'profiles', 'web')
   const profile = JSON.parse(await readFile(join(profileRoot, 'package.json'), 'utf8'))
-  const spec = profile?.dependencies?.['capability-center']
+  const spec = profile?.dependencies?.['dsh-cc-bootstrap']
   if (typeof spec !== 'string' || spec !== `file:${bootstrapPath}`) {
     throw new Error(`DSH profile 未切换到本次构建：${String(spec)}`)
   }
-  const installedRoot = join(profileRoot, 'node_modules', 'capability-center')
+  const installedRoot = join(profileRoot, 'node_modules', 'dsh-cc-bootstrap')
   const comparisons = [
     ['index.js', join(root, 'apps', 'dsh-plugin', 'bootstrap', 'index.js')],
     ['engine-seed/engine/index.js', join(root, 'apps', 'dsh-plugin', 'core', 'index.js')],
@@ -308,7 +308,7 @@ async function verifyInstalled(home, bootstrapPath) {
       readFile(expected),
     ])
     if (!actualBytes.equals(expectedBytes)) {
-      throw new Error(`DSH profile 中的 capability-center/${relative} 仍是旧内容。`)
+      throw new Error(`DSH profile 中的 dsh-cc-bootstrap/${relative} 仍是旧内容。`)
     }
   }
 }
@@ -327,7 +327,7 @@ async function workspaceDependenciesOverlay(dsh, home) {
   const patchPath = join(devRoot, 'workspace-dependencies.patch.json')
   const overlay = [{
     insert: [{
-      id: 'capability-center-dev-workspace-dependencies',
+      id: 'dsh-cc-dev-workspace-dependencies',
       name: '@deepseek-ai/dsh-tool-workspace-dependencies',
       config: {
         source: payload,

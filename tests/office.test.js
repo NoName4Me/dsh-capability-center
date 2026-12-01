@@ -25,7 +25,7 @@ const runFile = promisify(execFile)
 function serviceFor(home, context, faultInjection) {
   return new CoreService(context, {
     version: '0.3.2',
-    dataRoot: join(home, 'capability-center'),
+    dataRoot: join(home, 'dsh-cc'),
     http: { readBoundedUrl },
     dshHome: home,
     faultInjection,
@@ -60,7 +60,7 @@ async function baseRuntime(directory) {
   return await createVenv(directory, { systemSitePackages: true })
 }
 
-test('Office 1.2.0 installs as one skill, creates an isolated runtime, and can reuse and remove it', async () => {
+test('Office 1.0.0 installs as one skill, creates an isolated runtime, and can reuse and remove it', async () => {
   const temp = await tempRoot('capability-center-office-direct-')
   const home = join(temp, 'home')
   const runtime = await baseRuntime(join(temp, 'base'))
@@ -75,7 +75,7 @@ test('Office 1.2.0 installs as one skill, creates an isolated runtime, and can r
 
     const entry = service.ledger.get('office-enhancement')
     assert.equal(entry.type, 'skill')
-    assert.equal(entry.version, '1.2.0')
+    assert.equal(entry.version, '1.0.0')
     assert.equal(entry.hidden, undefined)
     assert.equal(service.ledger.get('office-enhancement-skill'), undefined)
     assert.equal(service.ledger.get('python-pypdf'), undefined)
@@ -158,7 +158,7 @@ test('Office 1.2.0 installs as one skill, creates an isolated runtime, and can r
   }
 })
 
-test('Office 1.2.0 packages safe native routing and rejects active OOXML content', async () => {
+test('Office 1.0.0 packages safe native routing and rejects active OOXML content', async () => {
   const temp = await tempRoot('capability-center-office-native-')
   const home = join(temp, 'home')
   const runtime = await baseRuntime(join(temp, 'base'))
@@ -371,7 +371,7 @@ test('Office install rollback removes both the skill and its isolated runtime', 
       error => error.code === 'ENOENT',
     )
     await assert.rejects(
-      access(join(home, 'capability-center', 'runtimes', 'office-enhancement', '1.2.0')),
+      access(join(home, 'dsh-cc', 'runtimes', 'office-enhancement', '1.0.0')),
       error => error.code === 'ENOENT',
     )
   } finally {

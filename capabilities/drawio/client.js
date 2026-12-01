@@ -1,13 +1,13 @@
 window.__ModuleLoader__.load({
-  id: 'capability-center-drawio',
+  id: 'dsh-cc-drawio',
   factory(require) {
     var module = { exports: {} };
     var exports = module.exports;
     const React = require('react');
     const h = React.createElement;
-    const PANEL_ID = 'capability-center-drawio';
-    const CHAT_SLOT = 'capability-center.drawio.conversation';
-    const PREFIX = '/capability-center-drawio';
+    const PANEL_ID = 'dsh-cc-drawio';
+    const CHAT_SLOT = 'dsh-cc-drawio.conversation';
+    const PREFIX = '/dsh-cc-drawio';
     const CanvasSelection = React.createContext(null);
     const TOOL_NAMES = [
       'drawio_create',
@@ -17,7 +17,6 @@ window.__ModuleLoader__.load({
       'drawio_open',
     ];
     const STORAGE_KEY = 'capability-center.drawio.boards.v1';
-    const LEGACY_STORAGE_KEY = 'capability-center.drawio.board';
     const SELECTION_DEBOUNCE_MS = 120;
     const SAVE_DEBOUNCE_MS = 700;
     const FALLBACK_SELECTION_POLL_MS = 900;
@@ -131,9 +130,7 @@ window.__ModuleLoader__.load({
           }
           return boards;
         }
-        const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-        const board = legacy === null ? undefined : boundedBoard(JSON.parse(legacy));
-        return new Map(board === undefined ? [] : [[board.sessionId, board]]);
+        return new Map();
       } catch {
         return new Map();
       }
@@ -147,7 +144,6 @@ window.__ModuleLoader__.load({
         const value = {};
         for (const [sessionId, board] of storedBoards) value[sessionId] = board;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-        localStorage.removeItem(LEGACY_STORAGE_KEY);
       } catch {
         // A private browser profile may reject persistence; the live store still works.
       }
@@ -271,7 +267,7 @@ window.__ModuleLoader__.load({
         credentials: 'same-origin',
         headers: {
           'content-type': 'application/json',
-          'x-capability-center': '1',
+          'x-dsh-cc': '1',
         },
         body: JSON.stringify({ sessionId: board.sessionId }),
       });
@@ -514,7 +510,7 @@ window.__ModuleLoader__.load({
             credentials: 'same-origin',
             headers: {
               'content-type': 'application/json',
-              'x-capability-center': '1',
+              'x-dsh-cc': '1',
             },
             body: JSON.stringify({
               sessionId: snapshot.board.sessionId,
@@ -794,7 +790,7 @@ window.__ModuleLoader__.load({
               credentials: 'same-origin',
               headers: {
                 'content-type': 'application/json',
-                'x-capability-center': '1',
+                'x-dsh-cc': '1',
               },
               body: JSON.stringify({
                 sessionId: board.sessionId,
@@ -1222,7 +1218,7 @@ window.__ModuleLoader__.load({
         const onSubmitGesture = event => {
           const target = event.target;
           if (!(target instanceof Element)
-            || target.closest('[data-capability-center-drawio]') === null
+            || target.closest('[data-dsh-cc-drawio]') === null
             || !canGateCanvasSubmit(event, input, session, currentDraft)) return;
           if (event.type === 'keydown') {
             if (event.key !== 'Enter' || target.closest('[data-composer-input][contenteditable=true]') === null) {
@@ -1407,7 +1403,7 @@ window.__ModuleLoader__.load({
       if (board === undefined && !creating) {
         return h('div', {
           className: 'cc-drawio-empty',
-          'data-capability-center-drawio': '',
+          'data-dsh-cc-drawio': '',
         },
         h('h2', { style: { margin: 0 } }, 'draw.io 画布'),
         h('p', { style: { margin: 0, color: '#666' } }, '请先在对话中创建或打开一个画布。'),
@@ -1435,7 +1431,7 @@ window.__ModuleLoader__.load({
         h('div', {
           ref: rootRef,
           className: 'cc-drawio-root',
-          'data-capability-center-drawio': '',
+          'data-dsh-cc-drawio': '',
           'data-drawio-board-id': board?.boardId,
           'data-drawio-revision': board === undefined ? undefined : String(board.revision),
           'data-drawio-selection-count': String(board === undefined ? 0 : status.selection.length),
@@ -1689,7 +1685,7 @@ window.__ModuleLoader__.load({
 
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
           name: 'conversation.session.header.actions',
-          id: 'capability-center-drawio',
+          id: 'dsh-cc-drawio',
           order: 20,
         }, props => h(DrawioHeaderAction, {
           ...props,
@@ -1698,10 +1694,10 @@ window.__ModuleLoader__.load({
 
         ctx.effect(() => () => {
           boardStore.publish(boardStore.getSnapshot());
-        }, 'capability-center-drawio: client store');
+        }, 'dsh-cc-drawio: client store');
 
         if (sessions === undefined || typeof sessions.retain !== 'function') {
-          throw new Error('capability-center-drawio: DSH sessions.retain 不可用。');
+          throw new Error('dsh-cc-drawio: DSH sessions.retain 不可用。');
         }
       },
     };

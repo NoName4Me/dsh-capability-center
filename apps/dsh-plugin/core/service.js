@@ -51,7 +51,7 @@ const MAX_AI_QUERY_LENGTH = 1_000
 const MAX_AI_CONTEXT_CHARS = 48 * 1024
 const FEEDBACK_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u
 const LEGACY_IDS = new Set(['report-format', 'dsh-local-sysinfo', 'python-tabulate'])
-const AUTO_CONTINUE_ID = 'dsh-intranet-auto-continue'
+const AUTO_CONTINUE_ID = 'auto-continue'
 const ENGINE_ROOT = dirname(fileURLToPath(import.meta.url))
 const PAGE_ROOT = join(dirname(ENGINE_ROOT), 'page')
 const STATIC = new Map([
@@ -689,7 +689,7 @@ export class CoreService {
       content: parsed.content + (entry.auxRuntime?.python ? '\n\n能力专用 Python 解释器：'+JSON.stringify(entry.auxRuntime.python) : '') + (entry.auxRuntime?.assets ? '\n\n能力资源绝对路径：'+JSON.stringify(entry.auxRuntime.assets) : ''),
       path: join(target, 'SKILL.md'),
       source: 'custom',
-      provider: 'capability-center',
+      provider: 'dsh-cc',
       resourceBase: { kind: 'directory', path: target.split(sep).join('/') },
       invocation: { modelInvocable: enabled, userInvocable: enabled },
     })
@@ -1329,11 +1329,11 @@ export class CoreService {
       if (!['ready', 'restart-required'].includes(health.status)) {
         throw new CapabilityError('skill-enable-check-failed', health.detail)
       }
-      return { health, output: { provider: 'capability-center' } }
+      return { health, output: { provider: 'dsh-cc' } }
     }
     return {
       health: { status: 'disabled', detail: `技能 ${entry.id} 已停用，安装文件保留。` },
-      output: { provider: 'capability-center' },
+      output: { provider: 'dsh-cc' },
     }
   }
 
@@ -1718,7 +1718,7 @@ export class CoreService {
           const checkedEntry = this.ledger.get(checkedId) ?? entry
           await this.syncSkill({ ...checkedEntry, id: checkedId })
           const definition = await this.skillRegistry()?.get?.(checkedId, { signal: AbortSignal.timeout(3_000) })
-          if (definition?.provider !== 'capability-center') {
+          if (definition?.provider !== 'dsh-cc') {
             return { status: 'failed', detail: `技能 ${checkedId} 文件存在，但 DSH 尚未发现能力中心注册的版本` }
           }
           if (definition.invocation?.modelInvocable === false || definition.invocation?.userInvocable === false) {
@@ -1941,7 +1941,7 @@ export class CoreService {
   }
 
   async executeTool(name, args, signal, purpose) {
-    const callId = `capability-center-${purpose}-${randomUUID()}`
+    const callId = `dsh-cc-${purpose}-${randomUUID()}`
     if (typeof this.ctx.tools.setExecutor === 'function') {
       const response = await this.ctx.tools.execute({
         calls: [{
@@ -2285,7 +2285,7 @@ export class CoreService {
         })
       } else {
         const runtime = await this.workspaceDependencies()
-        const pth = join(runtime.pythonPackages, `capability-center-${item.id}.pth`)
+        const pth = join(runtime.pythonPackages, `dsh-cc-${item.id}.pth`)
         let previousPth
         try {
           previousPth = await readFile(pth, 'utf8')
@@ -2688,7 +2688,7 @@ export class CoreService {
         const [file, type] = STATIC.get(route)
         let body = await readFile(join(PAGE_ROOT, file))
         if (file === 'index.html' && typeof this.devDistributionUrl === 'string') {
-          const meta = `<meta name="capability-center-dev-distribution-url" content="${
+          const meta = `<meta name="dsh-cc-dev-distribution-url" content="${
             this.devDistributionUrl
               .replaceAll('&', '&amp;')
               .replaceAll('"', '&quot;')

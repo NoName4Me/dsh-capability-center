@@ -1,6 +1,6 @@
 {
-  "name": "capability-center",
-  "version": "0.3.2",
+  "name": "dsh-cc-bootstrap",
+  "version": "1.0.0",
   "description": "Intranet capability center for DSH skills, plugins, Python packages, and composites",
   "type": "module",
   "main": "index.js",

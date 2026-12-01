@@ -23,7 +23,7 @@ import { assertTrustedSource, trustedPayload } from './signature.js'
 import { compareVersions, parseVersion, satisfies } from './semver.js'
 
 export const CORE_PROTOCOL_VERSION = 1
-export const CORE_PACKAGE_NAME = 'capability-center-core'
+export const CORE_PACKAGE_NAME = 'dsh-cc-core'
 export const TARGET_DSH_VERSION = '0.2.1-rc.2'
 const INDEX_MAX_BYTES = 1024 * 1024
 const CORE_ARCHIVE_MAX_BYTES = 96 * 1024 * 1024
@@ -200,7 +200,7 @@ export class EngineSupervisor {
   }) {
     this.ctx = ctx
     this.packageRoot = packageRoot
-    this.root = join(dshHome(), 'capability-center')
+    this.root = join(dshHome(), 'dsh-cc')
     this.releasesRoot = join(this.root, 'releases')
     this.statePath = join(this.root, 'engine-state.json')
     this.http = http

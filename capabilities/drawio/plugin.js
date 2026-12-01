@@ -9,7 +9,7 @@ import { DrawioCanvasService } from './index.js'
 export const inject = ['tools', 'agents']
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url))
-const PREFIX = '/capability-center-drawio'
+const PREFIX = '/dsh-cc-drawio'
 const DRAWIO_ROOT = join(PACKAGE_ROOT, 'drawio')
 const CONTENT_TYPES = new Map([
   ['.css', 'text/css; charset=utf-8'],
@@ -68,7 +68,7 @@ export function createDrawioSelectionContext(selection) {
     role: 'user',
     content: Object.freeze([{ type: 'text', text }]),
     source: Object.freeze({
-      kind: 'capability-center-drawio',
+      kind: 'dsh-cc-drawio',
       form: 'snapshot',
       selectedCellCount: selected.length,
       sections,
@@ -90,7 +90,7 @@ export function createDrawioDesignContext(selection) {
     role: 'user',
     content: Object.freeze([{ type: 'text', text }]),
     source: Object.freeze({
-      kind: 'capability-center-drawio',
+      kind: 'dsh-cc-drawio',
       form: 'guideline',
       sections,
     }),
@@ -110,7 +110,7 @@ function sameOriginMutation(req, res) {
       'content-length': String(body.byteLength),
     }).end(body)
   }
-  if (String(req.headers['x-capability-center'] ?? '') !== '1') {
+  if (String(req.headers['x-dsh-cc'] ?? '') !== '1') {
     reject('缺少能力中心同源请求标记。')
     return false
   }
@@ -205,11 +205,11 @@ function explicitlyRequestsDrawing(text) {
 export function apply(ctx) {
   const drawingRequests = new WeakMap()
   const service = new DrawioCanvasService({
-    dataRoot: join(dshHome(), 'capability-center-drawio'),
+    dataRoot: join(dshHome(), 'dsh-cc-drawio'),
   })
   const toolDisposers = service.registerTools(ctx.tools, agent => drawingRequests.get(agent) === true)
   const ready = service.initialize()
-  ready.catch(error => ctx.logger?.warn?.(`capability-center-drawio: ${error?.message ?? error}`))
+  ready.catch(error => ctx.logger?.warn?.(`dsh-cc-drawio: ${error?.message ?? error}`))
 
   ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next) => {
     const decision = await next()
@@ -288,11 +288,11 @@ export function apply(ctx) {
           }).end(body)
         }
       },
-    }), 'capability-center-drawio: HTTP and static editor')
+    }), 'dsh-cc-drawio: HTTP and static editor')
   })
 
   ctx.effect(() => () => {
     for (const dispose of toolDisposers.reverse()) dispose()
     void ready.catch(() => undefined)
-  }, 'capability-center-drawio: tools')
+  }, 'dsh-cc-drawio: tools')
 }

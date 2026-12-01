@@ -42,8 +42,8 @@ ZIP 根目录必须有 capability.json，结构为 {"schemaVersion":1,"item":{..
     "version": "1.0.0",
     "description": "组合办公增强与离线识别",
     "dependencies": [
-      {"id": "office-enhancement", "version": "1.2.0"},
-      {"id": "capability-center-ocr", "version": "0.2.1"}
+      {"id": "office-enhancement", "version": "1.0.0"},
+      {"id": "offline-ocr", "version": "1.0.0"}
     ],
     "checks": [{"type": "dependencies-ready"}],
     "usage": {"steps": ["安装组合", "使用子能力"], "inputs": "本地文档", "output": "处理结果", "example": "识别文档并处理 PDF"},
@@ -53,6 +53,28 @@ ZIP 根目录必须有 capability.json，结构为 {"schemaVersion":1,"item":{..
 ```
 
 独立能力还需要 artifact：path、bytes、sha256。plugin 增加 install.packageName 及 plugin-bundle 检查；skill 增加 skill-discovery 检查。所有能力都有固定 ID、SemVer、说明、使用方式和试用提示。兼容条件可声明 dsh、os、arch、python。构建工具根据真实字节填充摘要与大小。
+
+### 命名
+
+能力 ID 是稳定身份，不带厂商前缀，使用小写字母、数字和连字符，例如 `drawio`、`offline-ocr`。保留前缀 `dsh-cc-` 只用于制品与运行时命名，能力 ID 不得以它开头；ID 里也不重复产品名，写 `genui` 而不是 `dsh-genui`。
+
+包名不由交付方式决定，而由安装身份决定。本系统用同源 HTTP 交付 TGZ，不经 npm registry，`@scope/name` 不带来任何解析收益，只会让同一能力出现两套名字。所有官方插件统一使用 `dsh-cc-<能力 ID>`，对应关系由发布端强制校验。
+
+| 对象 | 规则 | 示例 |
+| --- | --- | --- |
+| 能力 ID | 小写短名，与上游包名解耦 | `univer-office` |
+| 官方插件 npm 包名 | `dsh-cc-<能力 ID>` | `dsh-cc-univer-office` |
+| 插件制品 | `<npm 包名>-<版本>.tgz` | `dsh-cc-univer-office-1.0.0.tgz` |
+| 平台包 | 固定名，不参与能力 ID 空间 | `dsh-cc-bootstrap`、`dsh-cc-core` |
+| 核心制品 | `dsh-cc-core-<版本>.zip` | `dsh-cc-core-1.0.0.zip` |
+| Skill 制品 | `<能力 ID>-<版本>-skill.zip`，Skill 没有 npm 安装身份，不加前缀 | `office-enhancement-1.0.0-skill.zip` |
+| 运行资源 | `<能力 ID>-<版本>-<资源名>.zip` | `office-enhancement-1.0.0-wheelhouse.zip` |
+| 上传包 | `<能力 ID>-<版本>.upload.zip`，仅管理台内部交接 | `genui-1.0.0.upload.zip` |
+| 同源路由 | `/dsh-cc` 与 `/dsh-cc-<能力 ID>` | `/dsh-cc/api/status`、`/dsh-cc-drawio` |
+| 请求头 | `x-dsh-cc` | `x-dsh-cc: 1` |
+| 运行时目录 | `DSH_HOME/dsh-cc` | `DSH_HOME/dsh-cc/runtimes/office-enhancement/1.0.0` |
+
+上游制品需要保留作者与许可信息时，来源记录写入 `provenance`（上游包名、版本、仓库、摘要与许可），交付包名仍按上表改为 `dsh-cc-<能力 ID>`；不保留上游包名，避免同一能力出现两套安装身份。宿主提供的 `@deepseek-ai/*` 依赖是 peer，不随包交付，作用域保持不变。
 
 ### npm
 运行依赖使用真实 npm bundleDependencies，把完整传递闭包随 TGZ 打包，不允许 Git/URL/file 依赖或依赖安装脚本。可选平台依赖、宿主提供的 @deepseek-ai peer 仍需目标机验证；不要将宿主自身依赖重复打包。终端使用本地 TGZ，并显式指定不可用的 loopback registry；rc.2 源码表明未知 registry 不进入配置的默认 fallback 列表，但实际 DSH/pnpm 行为、作用域配置、锁文件及断公网需真实验收。构建阶段允许在受控开发环境准备依赖，终端不能联网补齐。OCR 使用已准备好的固定上游运行文件；构建时移除捆绑依赖的安装钩子，不执行钩子，也不修改原 vendor 制品，实际识别回归用于验证运行文件可用。

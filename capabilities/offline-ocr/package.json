@@ -1,6 +1,6 @@
 {
-  "name": "capability-center-ocr",
-  "version": "0.2.1",
+  "name": "dsh-cc-offline-ocr",
+  "version": "1.0.0",
   "description": "Offline Chinese and English image OCR for DSH",
   "type": "module",
   "main": "plugin.js",
@@ -30,6 +30,7 @@
   },
   "license": "MIT",
   "capability": {
+    "id": "offline-ocr",
     "title": "离线文字识别",
     "description": "在本机识别简体中文及英文图片文字，扫描 PDF 可逐页渲染后识别。",
     "checks": [

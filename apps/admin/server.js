@@ -1,12 +1,22 @@
 import { createServer } from 'node:http'
 import { timingSafeEqual, createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { readCapabilityUpload, MAX_UPLOAD_BYTES } from '../../packages/publisher/index.js'
 import { sha256 } from '../../packages/protocol/index.js'
 import { Store } from './store.js'
 
 const hash=x=>createHash('sha256').update(x).digest()
+// 管理台静态资源查找顺序：显式环境变量 → 部署包内的 apps/admin/assets → 仓库开发构建产物。
+function adminAsset(name){
+  const candidates=[
+    process.env.CAPABILITY_CENTER_ADMIN_ASSETS?new URL('file://'+process.env.CAPABILITY_CENTER_ADMIN_ASSETS.replace(/\\/gu,'/').replace(/\/?$/u,'/')+name):null,
+    new URL('./assets/'+name,import.meta.url),
+    new URL('../../.build/admin/'+name,import.meta.url),
+  ].filter(Boolean)
+  for(const candidate of candidates)if(existsSync(candidate))return readFileSync(candidate)
+  return undefined
+}
 function json(res,status,data,headers={}){
   const bytes=Buffer.from(JSON.stringify(data))
   res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','content-length':bytes.length,'x-content-type-options':'nosniff',...headers});res.end(bytes)
@@ -29,12 +39,8 @@ export function createAdmin({store,token}){
         res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(content);return
       }
       if(req.method==='GET'&&['/app.js','/style.css'].includes(path)){
-        const file=new URL('../../.build/admin/'+path.slice(1),import.meta.url)
-        let content
-        try{content=readFileSync(file)}catch(error){
-          if(error?.code!=='ENOENT')throw error
-          json(res,503,{error:'管理网页脚本尚未构建，请运行 pnpm build:admin'});return
-        }
+        const content=adminAsset(path.slice(1))
+        if(!content){json(res,503,{error:'管理网页脚本尚未构建，请运行 pnpm build:admin'});return}
         res.writeHead(200,{'content-type':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','x-content-type-options':'nosniff'});res.end(content);return
       }
       if(req.method==='GET'&&path==='/catalog.json'){
@@ -43,7 +49,16 @@ export function createAdmin({store,token}){
         json(res,200,catalog,{etag,'cache-control':'no-cache'});return
       }
       if(req.method==='GET'&&path==='/core-release-index.json'){json(res,200,store.coreIndex(),{'cache-control':'no-cache'});return}
-      if(req.method==='GET'&&/^\/core\/capability-center-core-[0-9A-Za-z.-]+\.zip$/.test(path)){
+      // 平台包通道：引导插件不进能力目录，终端按版本从同源只读路由安装。
+      if(req.method==='GET'&&path==='/bootstrap-index.json'){
+        json(res,200,{schemaVersion:1,packages:store.platformPackages()},{'cache-control':'no-cache'});return
+      }
+      if(req.method==='GET'&&/^\/bootstrap\/dsh-cc-bootstrap-[0-9A-Za-z.-]+\.tgz$/u.test(path)){
+        const bytes=store.platformPackage(path.slice('/bootstrap/'.length))
+        if(!bytes){json(res,404,{error:'引导包不存在'});return}
+        res.writeHead(200,{'content-type':'application/octet-stream','content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(bytes);return
+      }
+      if(req.method==='GET'&&/^\/core\/dsh-cc-core-[0-9A-Za-z.-]+\.zip$/.test(path)){
         const bytes=store.coreArtifact(path)
         if(!bytes){json(res,404,{error:'核心制品不存在'});return}
         res.writeHead(200,{'content-type':'application/zip','content-length':bytes.length,'cache-control':'no-store'});res.end(bytes);return

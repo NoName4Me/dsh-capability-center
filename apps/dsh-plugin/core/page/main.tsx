@@ -61,15 +61,15 @@ import {
 import { cn } from "../../../web/lib/utils"
 import "../../../web/styles.css"
 
-const STORAGE_KEY = "capability-center.serverUrl"
-const OFFLINE_STORAGE_KEY = "capability-center.offline"
+const STORAGE_KEY = "dsh-cc.serverUrl"
+const OFFLINE_STORAGE_KEY = "dsh-cc.offline"
 const AI_FILTER_KEY = "capability-center.ai-filter"
-const PLUGIN_REFRESH_KEY = "capability-center.plugin-refresh-required"
-const DEV_DISTRIBUTION_META = "capability-center-dev-distribution-url"
-const OPEN_DRAFT = "capability-center/open-draft"
-const OPEN_DRAFT_ACK = "capability-center/open-draft-ack"
-const RELOAD_DSH = "capability-center/reload-dsh"
-const UPDATES_CHANGED = "capability-center/updates-changed"
+const PLUGIN_REFRESH_KEY = "dsh-cc.plugin-refresh-required"
+const DEV_DISTRIBUTION_META = "dsh-cc-dev-distribution-url"
+const OPEN_DRAFT = "dsh-cc/open-draft"
+const OPEN_DRAFT_ACK = "dsh-cc/open-draft-ack"
+const RELOAD_DSH = "dsh-cc/reload-dsh"
+const UPDATES_CHANGED = "dsh-cc/updates-changed"
 const DRAFT_ACK_TIMEOUT_MS = 16_000
 
 type CapabilityType = "skill" | "plugin" | "python" | "composite"
@@ -439,7 +439,7 @@ function App() {
     if (!background) setLoading(true)
     try {
       const suffix = localOnly ? "?offline=1" : url ? `?server=${encodeURIComponent(url)}` : ""
-      applyStatus(await requestJson<StatusPayload>(`/capability-center/api/status${suffix}`, {
+      applyStatus(await requestJson<StatusPayload>(`/dsh-cc/api/status${suffix}`, {
         headers: { accept: "application/json" },
       }))
     } catch (cause) {
@@ -453,7 +453,7 @@ function App() {
 
   async function loadCoreStatus() {
     try {
-      const payload = await requestJson<CoreStatus>("/capability-center/api/core/status", {
+      const payload = await requestJson<CoreStatus>("/dsh-cc/api/core/status", {
         headers: { accept: "application/json" },
       })
       setCore(payload)
@@ -473,7 +473,7 @@ function App() {
     let cancelled = false
     async function bootstrap() {
       try {
-        const config = await requestJson<RuntimeConfig>("/capability-center/api/config", {
+        const config = await requestJson<RuntimeConfig>("/dsh-cc/api/config", {
           headers: { accept: "application/json" },
         })
         if (cancelled) return
@@ -617,12 +617,12 @@ function App() {
     aiSearchAbort.current = controller
     setAiSearch({ query: submitted, status: "loading", ids: [] })
     try {
-      const payload = await requestJson<{ ids?: unknown }>("/capability-center/api/ai-search", {
+      const payload = await requestJson<{ ids?: unknown }>("/dsh-cc/api/ai-search", {
         method: "POST",
         headers: {
           accept: "application/json",
           "content-type": "application/json",
-          "x-capability-center": "1",
+          "x-dsh-cc": "1",
         },
         body: JSON.stringify({
           query: submitted,
@@ -697,9 +697,9 @@ function App() {
   async function markNewRead() {
     if (!activeServerUrl) return
     try {
-      const next = await requestJson<UpdateSummary>("/capability-center/api/updates/read", {
+      const next = await requestJson<UpdateSummary>("/dsh-cc/api/updates/read", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-capability-center": "1" },
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
         body: JSON.stringify({ serverUrl: activeServerUrl, ids: updates.unread ?? [] }),
       })
       setUpdates(next)
@@ -746,16 +746,16 @@ function App() {
       [item.id]: { action, status: "queued", phase: "正在提交", progress: 0, terminal: false },
     }))
     try {
-      const payload = await requestJson<{ operation: Operation }>(`/capability-center/api/actions/${action}`, {
+      const payload = await requestJson<{ operation: Operation }>(`/dsh-cc/api/actions/${action}`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-capability-center": "1" },
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
         body: JSON.stringify({ serverUrl: activeServerUrl, itemId: item.id }),
       })
       let operation = { ...payload.operation, id: payload.operation.id }
       setOperations(previous => ({ ...previous, [item.id]: operation }))
       while (!operation.terminal) {
         await new Promise(resolve => window.setTimeout(resolve, 500))
-        const next = await requestJson<{ operation: Operation }>(`/capability-center/api/operations/${encodeURIComponent(operation.id!)}`, {
+        const next = await requestJson<{ operation: Operation }>(`/dsh-cc/api/operations/${encodeURIComponent(operation.id!)}`, {
           headers: { accept: "application/json" },
         })
         operation = { ...next.operation, id: operation.id }
@@ -827,9 +827,9 @@ function App() {
     setRestartPending(true)
     setRestartError("")
     try {
-      await requestJson("/capability-center/api/host/restart", {
+      await requestJson("/dsh-cc/api/host/restart", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-capability-center": "1" },
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
         body: JSON.stringify({ confirm: true }),
       })
       await new Promise(resolve => window.setTimeout(resolve, 12_000))
@@ -865,10 +865,10 @@ function App() {
       [item.id]: { status: "pending", message: "正在创建会话草稿。" },
     }))
     try {
-      const payload = await requestJson<{ prompt: string }>("/capability-center/api/trials/prepare", {
+      const payload = await requestJson<{ prompt: string }>("/dsh-cc/api/trials/prepare", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-capability-center": "1" },
-        body: JSON.stringify({ serverUrl: activeServerUrl, itemId: item.id, requestId, source: "capability-center-frame" }),
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+        body: JSON.stringify({ serverUrl: activeServerUrl, itemId: item.id, requestId, source: "dsh-cc-frame" }),
       })
       window.parent.postMessage({
         type: OPEN_DRAFT,
@@ -892,7 +892,7 @@ function App() {
     setCoreBusy("check")
     setCoreError(null)
     try {
-      setCoreCheck(await requestJson<CoreCheck>(`/capability-center/api/core/check?server=${encodeURIComponent(activeServerUrl)}`, {
+      setCoreCheck(await requestJson<CoreCheck>(`/dsh-cc/api/core/check?server=${encodeURIComponent(activeServerUrl)}`, {
         headers: { accept: "application/json" },
       }))
     } catch (cause) {
@@ -907,9 +907,9 @@ function App() {
     setCoreBusy("stage")
     setCoreError(null)
     try {
-      const payload = await requestJson<{ version: string; refreshRequired?: boolean }>("/capability-center/api/core/stage", {
+      const payload = await requestJson<{ version: string; refreshRequired?: boolean }>("/dsh-cc/api/core/stage", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-capability-center": "1" },
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
         body: JSON.stringify({ serverUrl: activeServerUrl }),
       })
       setCore(previous => ({ ...previous, pending: { version: payload.version } }))
@@ -928,9 +928,9 @@ function App() {
     setCoreBusy("activate")
     setCoreError(null)
     try {
-      const payload = await requestJson<{ activated: boolean; activeVersion: string; version: string }>("/capability-center/api/core/activate", {
+      const payload = await requestJson<{ activated: boolean; activeVersion: string; version: string }>("/dsh-cc/api/core/activate", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-capability-center": "1" },
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
         body: JSON.stringify({ version: pending.version }),
       })
       if (!payload.activated || payload.activeVersion !== payload.version) throw new Error("宿主未确认候选核心已接管。")
@@ -939,7 +939,7 @@ function App() {
         window.parent.postMessage({
           type: RELOAD_DSH,
           target: "core",
-          itemId: "capability-center-core",
+          itemId: "dsh-cc-core",
           version: payload.activeVersion.slice(0, 80),
           action: "activate",
           origin: window.location.origin,

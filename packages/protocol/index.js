@@ -4,6 +4,8 @@ export const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,100}\/)?[a-z0-9][a-z0-9.
 export const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u
 export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/u
 export const SHA256 = /^[a-f0-9]{64}$/u
+// 官方能力统一使用该前缀；能力 ID 本身不得携带前缀。
+export const OFFICIAL_PREFIX = 'dsh-cc-'
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 export function canonical(value) {
@@ -33,6 +35,10 @@ export function pluginDescriptor(manifest, overlay = {}) {
   const name = meta.title ?? meta.name ?? manifest.name
   const description = meta.description ?? manifest.description
   if (!ID.test(id) || typeof name !== 'string' || !name.trim() || typeof description !== 'string' || !description.trim()) throw new Error('缺少能力元数据')
+  if (id.startsWith(OFFICIAL_PREFIX)) throw new Error(`能力 ID 不能使用保留前缀 ${OFFICIAL_PREFIX}`)
+  if (manifest.name.startsWith(OFFICIAL_PREFIX) && manifest.name !== OFFICIAL_PREFIX + id) {
+    throw new Error(`官方插件包名必须是 ${OFFICIAL_PREFIX}${id}`)
+  }
   if (meta.version !== undefined && meta.version !== manifest.version) throw new Error('声明版本与 npm 包不一致')
   // Native Bundle metadata; all third-party dependencies must be bundled.
   if (meta.components?.length || meta.dependencies?.length) throw new Error('该能力需要尚未支持的跨能力组合声明')

@@ -16,6 +16,7 @@ Desktop.ini
 !.env.example
 
 /dist-independent/
+/dist-deploy/
 /.build-independent/
 /.admin-data/
 .env.local

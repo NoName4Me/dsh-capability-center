@@ -622,7 +622,7 @@ export function createDiagramXml({
       + `edge="1" parent="1" source="${xmlEscape(source)}" target="${xmlEscape(target)}">`
       + '<mxGeometry relative="1" as="geometry"/></mxCell>'
   })
-  return `<mxfile host="capability-center" modified="${xmlEscape(now)}" agent="capability-center">`
+  return `<mxfile host="dsh-cc-drawio" modified="${xmlEscape(now)}" agent="dsh-cc-drawio">`
     + `<diagram id="${xmlEscape(pageId)}" name="${xmlEscape(pageName)}">`
     + '<mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" '
     + 'connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1600" pageHeight="1200" '
@@ -1168,7 +1168,7 @@ export class DrawioCanvasService {
       },
       {
         name: 'drawio_get_selection',
-        description: '读取当前会话绑定画板的实时选区。返回稳定的 cellIds、类型、标签和当前 revision。capability-center-drawio 的 pre-step context 会提供发送前选区；先核对 boardId、revision 和 ID，再更新图元。',
+        description: '读取当前会话绑定画板的实时选区。返回稳定的 cellIds、类型、标签和当前 revision。dsh-cc-drawio 的 pre-step context 会提供发送前选区；先核对 boardId、revision 和 ID，再更新图元。',
         parameters: outputSchema(boardInput),
         output: {
           schema: outputSchema({
@@ -1217,7 +1217,7 @@ export class DrawioCanvasService {
         name: 'drawio_edit',
         description: '按稳定 cellIds 或结构变更原子修改同一张原图。sets 更新标签和 draw.io 样式；operations 可新增步骤、新增或删除连线、删除节点。'
           + '新增节点时沿用画板视觉语言，优先传 role 和 visualTheme，不要回退到 draw.io 默认粉彩色。用户明确要求具体颜色时才覆盖样式。'
-          + '优先使用 capability-center-drawio pre-step context，并调用 drawio_get_selection 核对；必须传该画板的 expectedRevision。过期修订、跨会话画板或未知图元会失败且不写盘。',
+          + '优先使用 dsh-cc-drawio pre-step context，并调用 drawio_get_selection 核对；必须传该画板的 expectedRevision。过期修订、跨会话画板或未知图元会失败且不写盘。',
         parameters: outputSchema({
           ...boardInput,
           expectedRevision: { type: 'integer' },

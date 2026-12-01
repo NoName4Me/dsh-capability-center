@@ -13,7 +13,13 @@
     "dev:admin": "npm run build:admin && node --env-file-if-exists=.env --watch apps/admin/server.js",
     "start:admin": "npm run build:admin && node --env-file-if-exists=.env apps/admin/server.js",
     "capability:validate": "node packages/capability-sdk/cli.js validate",
+    "pack:core": "node --env-file-if-exists=.env build.mjs --target center",
+    "pack:one": "node --env-file-if-exists=.env build.mjs --target",
+    "pack:all": "node --env-file-if-exists=.env build.mjs --target all",
     "pack:target": "node --env-file-if-exists=.env build.mjs --target",
+    "pack:deploy": "node tools/pack-deploy.mjs",
+    "pack:deploy:win": "node tools/pack-deploy.mjs --platform win32",
+    "pack:deploy:linux": "node tools/pack-deploy.mjs --platform linux",
     "test:packages": "node --test packages/protocol/test.js apps/admin/test.js tests/catalog-sync.test.js tests/runtime.test.js",
     "pack:capability": "node packages/capability-sdk/cli.js pack",
     "inspect:capability": "node packages/capability-sdk/cli.js inspect"
