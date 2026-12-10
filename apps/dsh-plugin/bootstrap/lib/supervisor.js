@@ -18,7 +18,7 @@ import {
   removeQuietly,
   sha256,
 } from './fs-safe.js'
-import { readBoundedUrl } from './http-transport.js'
+import { readBoundedUrl, requestBounded } from './http-transport.js'
 import { assertTrustedSource, trustedPayload } from './signature.js'
 import { compareVersions, parseVersion, satisfies } from './semver.js'
 
@@ -38,6 +38,23 @@ function dshHome() {
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+function safeReadCtx(ctx, key) {
+  if (!ctx || typeof ctx !== 'object') return undefined
+  try {
+    if (typeof ctx.get === 'function') return ctx.get(key)
+    return ctx[key]
+  } catch {
+    return undefined
+  }
+}
+
+function detectHostVersion(ctx) {
+  return process.env.DSH_HOST_VERSION
+    || safeReadCtx(ctx, 'app')?.version
+    || safeReadCtx(ctx, 'dshVersion')
+    || undefined
 }
 
 export function normalizeServerUrl(raw) {
@@ -192,7 +209,7 @@ async function safeExtractCore(bytes, target) {
 export class EngineSupervisor {
   constructor(ctx, {
     packageRoot,
-    http = { readBoundedUrl },
+    http = { readBoundedUrl, requestBounded },
     now = () => new Date().toISOString(),
     devSeed = process.env[DEV_SEED_ENV] === '1',
     devDistributionUrl = normalizeDevDistributionUrl(process.env[DEV_DISTRIBUTION_META_ENV]),
@@ -213,6 +230,7 @@ export class EngineSupervisor {
     this.lifecycleQueue = Promise.resolve()
     this.inFlightHandles = new Set()
     this.seed = undefined
+    this.lastLaunchError = null
     this.feedbackEmail = typeof feedbackEmail === 'string' && feedbackEmail.trim() !== ''
       ? feedbackEmail.trim()
       : undefined
@@ -437,6 +455,7 @@ export class EngineSupervisor {
         version: manifest.version,
         dataRoot: this.root,
         http: this.http,
+        hostVersion: detectHostVersion(this.ctx),
         devDistributionUrl: this.devDistributionUrl,
         defaultCatalogUrl: this.defaultCatalogUrl,
         setEngine: engine => { candidateEngine = engine },
@@ -467,11 +486,17 @@ export class EngineSupervisor {
       }
       this.fiber = fiber
       this.engine = candidateEngine
+      this.lastLaunchError = null
       return { ok: true }
     } catch (error) {
       if (this.engine !== undefined) this.engine = undefined
       if (this.fiber !== undefined) this.fiber = undefined
       await disposeCandidate()
+      this.lastLaunchError = {
+        version: entry.version,
+        message: messageOf(error),
+        at: this.now(),
+      }
       if (this.ctx.logger?.warn) this.ctx.logger.warn(`能力中心核心 ${entry.version} 启动失败`, error)
       return { ok: false, error: messageOf(error) }
     }
@@ -746,6 +771,7 @@ export class EngineSupervisor {
     const state = await this.state()
     return {
       ...state,
+      lastFailure: state.lastFailure ?? this.lastLaunchError ?? null,
       activeVersion: this.engine?.version ?? null,
       ready: this.engine !== undefined,
       protocolVersion: CORE_PROTOCOL_VERSION,

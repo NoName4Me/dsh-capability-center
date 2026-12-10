@@ -36,6 +36,7 @@ const store: WorkspaceStore = {
   splitPercent: 70
 }
 let layoutService: LayoutService | undefined
+let workspaceMounted = false
 
 export function configureUniverWorkspace(layout: LayoutService): void {
   layoutService = layout
@@ -46,6 +47,13 @@ export function openUniverWorkspace(target: WorkspaceTarget): void {
   persistWorkspace(target)
   notify()
   layoutService?.selectPanel(PANEL_ID)
+}
+
+export function syncUniverWorkspaceTarget(target: WorkspaceTarget): void {
+  if (!workspaceMounted) return
+  store.target = target
+  persistWorkspace(target)
+  notify()
 }
 
 export function setUniverWorkspaceSplitPercent(value: number): void {
@@ -177,6 +185,13 @@ export function UniverWorkspacePanel(
   const collapsedSidebarRef = React.useRef(false)
   const rootRef = React.useRef<HTMLDivElement>(null)
   const dragRef = React.useRef<number>()
+
+  React.useEffect(() => {
+    workspaceMounted = true
+    return () => {
+      workspaceMounted = false
+    }
+  }, [])
 
   React.useEffect(() => {
     const frame = document.querySelector('[data-shell-bottom]')?.parentElement

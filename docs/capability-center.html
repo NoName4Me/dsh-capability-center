@@ -1451,6 +1451,8 @@
                 <button class="tree-row depth-2" data-storage="core-path"><span class="tree-icon">├</span>&lt;能力 ID&gt;/&lt;版本&gt;/core.zip</button>
                 <button class="tree-row depth-2" data-storage="assets"><span class="tree-icon">└</span>&lt;能力 ID&gt;/&lt;版本&gt;/assets/</button>
                 <button class="tree-row depth-3" data-storage="wheelhouse"><span class="tree-icon">└</span>wheelhouse.zip</button>
+                <button class="tree-row depth-1" data-storage="bootstrap"><span class="tree-icon">◇</span>bootstrap/dsh-cc-bootstrap-*.tgz</button>
+                <button class="tree-row depth-1" data-storage="backups"><span class="tree-icon">◇</span>backups/backup-*/</button>
               </div>
             </article>
             <aside class="card storage-detail" aria-live="polite">
@@ -1555,7 +1557,7 @@
                   <table>
                     <thead><tr><th>当前状态</th><th>允许动作</th><th>结果</th></tr></thead>
                     <tbody>
-                      <tr><td>草稿</td><td>发布</td><td>进入已发布</td></tr>
+                      <tr><td>草稿</td><td>发布 / 删除草稿</td><td>进入已发布或清理</td></tr>
                       <tr><td>已发布</td><td>下架 / 撤回</td><td>停止或阻止分发</td></tr>
                       <tr><td>已下架</td><td>重新发布 / 撤回</td><td>恢复或止损</td></tr>
                       <tr><td>已打回</td><td>修正后重新上传</td><td>生成新草稿</td></tr>
@@ -1710,15 +1712,20 @@
           </div>
           <div class="env-grid">
             <article class="card">
-              <div class="card-head"><strong>常用命令</strong><span class="tag blue">本地</span></div>
+              <div class="card-head"><strong>常用命令（打包 / 零依赖部署 / 运维）</strong><span class="tag blue">Node ≥ 22</span></div>
               <div class="card-body" style="display:grid;gap:12px">
-                <div class="command-block"><button class="copy-button" data-copy="#devCommand">复制</button><pre id="devCommand">cp .env.example .env
+                <div class="command-block"><button class="copy-button" data-copy="#devCommand">复制</button><pre id="devCommand"># 本地开发联调（自动导入官方能力并打开 DSH Web）
+cp .env.example .env
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev</pre></div>
-                <div class="command-block"><button class="copy-button" data-copy="#buildCommand">复制</button><pre id="buildCommand">CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
+                <div class="command-block"><button class="copy-button" data-copy="#buildCommand">复制</button><pre id="buildCommand"># 生成离线签名密钥与构建免依赖服务器部署包
+pnpm capability:keygen ./keys
+CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
+  CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE="$PWD/keys/catalog-public.pem" \
   pnpm pack:target center
-
-pnpm pack:target office-enhancement</pre></div>
+pnpm pack:all
+pnpm pack:deploy:win   # 或 pnpm pack:deploy:linux
+pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
               </div>
             </article>
             <article class="card">
@@ -1728,11 +1735,12 @@ pnpm pack:target office-enhancement</pre></div>
                   <thead><tr><th>变量</th><th>用途</th></tr></thead>
                   <tbody>
                     <tr><td><code>CAPABILITY_CENTER_ADMIN_TOKEN</code></td><td>管理台登录令牌，生产至少 24 字符</td></tr>
-                    <tr><td><code>CAPABILITY_CENTER_ADMIN_DATA</code></td><td>SQLite、上传原件与制品目录</td></tr>
-                    <tr><td><code>CAPABILITY_CENTER_CATALOG_URL</code></td><td>打包进终端的分发地址</td></tr>
-                    <tr><td><code>CAPABILITY_CENTER_ADMIN_HOST</code></td><td>服务监听地址</td></tr>
-                    <tr><td><code>CAPABILITY_CENTER_ADMIN_PORT</code></td><td>服务端口，默认 8780</td></tr>
-                    <tr><td><code>CAPABILITY_CENTER_DEV_HOST</code></td><td>开发服务局域网绑定，默认 0.0.0.0</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_ADMIN_DATA</code></td><td>SQLite、上传原件、制品、引导包与备份目录</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_CATALOG_URL</code></td><td>打包进终端引导包的分发地址</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE</code></td><td>服务端 Ed25519 私钥路径（生产签名必配）</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE</code></td><td>终端 Ed25519 公钥路径（验签必配）</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_ADMIN_HOST</code> / <code>PORT</code></td><td>服务监听地址与端口，默认 127.0.0.1:8780</td></tr>
+                    <tr><td><code>CAPABILITY_CENTER_DEV_HOST</code></td><td>开发服务局域网绑定偏好，默认 0.0.0.0</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -1753,9 +1761,9 @@ pnpm pack:target office-enhancement</pre></div>
               </div>
             </details>
             <details class="accordion">
-              <summary>目录暂时不可用时还能做什么</summary>
+              <summary>目录暂时不可用、或服务器迁移/恢复备份后如何处理</summary>
               <div class="accordion-body">
-                终端保留最近一次可信目录快照。已安装能力仍可检查、诊断和卸载；远端目录恢复后继续按 revision 与签名同步。不会为了“看起来有新版本”而伪造更新。
+                终端保留最近一次可信目录快照；已安装能力仍可检查、诊断、切换/回退和卸载。服务端默认按 Unix 秒级时间戳推进单调 revision，并在管理台提供「提升修订号」（POST /api/admin/bump-revision），避免恢复历史备份或跨机重装后旧终端被锁死；终端设置与异常提示条也提供需二次确认的「重置目录缓存」自救入口。
               </div>
             </details>
             <details class="accordion">
@@ -1797,13 +1805,11 @@ pnpm pack:target office-enhancement</pre></div>
             <p>静态页负责全局理解，以下文件保留协议细节和调研证据。</p>
           </div>
           <div class="source-list">
-            <a class="source-link" href="../README.md"><span>开发、构建与快速启动</span><span>README.md</span></a>
-            <a class="source-link" href="../PRODUCT.md"><span>产品定位与页面行为</span><span>PRODUCT.md</span></a>
-            <a class="source-link" href="../DESIGN.md"><span>宿主兼容与实现基线</span><span>DESIGN.md</span></a>
-            <a class="source-link" href="architecture/target-design.md"><span>上传协议与离线包格式</span><span>target-design.md</span></a>
-            <a class="source-link" href="development/offline-deployment.md"><span>部署、环境变量和联调</span><span>offline-deployment.md</span></a>
-            <a class="source-link" href="research/dsh-builtin-capabilities.md"><span>DSH 内置能力清单</span><span>dsh-builtin-capabilities.md</span></a>
-            <a class="source-link" href="research/dsh-builtin-office-rc2.md"><span>DSH 0.2.1-rc.2 Office 核查</span><span>dsh-builtin-office-rc2.md</span></a>
+            <a class="source-link" href="../README.md"><span>开发、构建与命令速查</span><span>README.md</span></a>
+            <a class="source-link" href="development/offline-deployment.md"><span>部署、打包、备份与联调手册</span><span>offline-deployment.md</span></a>
+            <a class="source-link" href="architecture/target-design.md"><span>上传协议与离线包规范</span><span>target-design.md</span></a>
+            <a class="source-link" href="../DESIGN.md"><span>架构设计、生命周期与宿主兼容</span><span>DESIGN.md</span></a>
+            <a class="source-link" href="README.md"><span>文档总索引</span><span>docs/README.md</span></a>
             <a class="source-link" href="../capabilities/office-enhancement/SKILL.md"><span>Office 增强技能</span><span>SKILL.md</span></a>
           </div>
           <footer>
@@ -1938,10 +1944,10 @@ pnpm pack:target office-enhancement</pre></div>
       $("#printButton").addEventListener("click", () => print());
 
       const archData = {
-        admin: { role: "发布入口", title: "管理台", text: "管理员在这里上传构建产物、检查草稿、维护版本并执行发布、下架或撤回。", points: ["管理令牌只保护管理与发布 API。", "上传代码不会在服务端执行。", "能力详情展示完整版本历史和文件路径。"] },
-        center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装和检查本机能力，也可提交反馈与配置分发地址。", points: ["普通搜索在本地即时执行。", "AI 筛选只在显式发送时调用默认模型。", "设置入口内置默认分发地址，用户无需理解服务细节。"] },
-        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理接口、公开目录、核心索引和制品下载。部署边界只有反向代理、持久目录和备份策略。", points: ["管理与终端访问共用服务，但权限分离。", "终端只读取已发布目录，不需要管理令牌。", "制品下载与目录校验保持同源。"] },
-        store: { role: "持久数据", title: "SQLite 与本地文件", text: "SQLite 保存版本状态、上传回执、目录 revision 和审计；文件系统保存原始 ZIP、主制品与运行资源。", points: ["上传原件与发布制品分开保存。", "同一能力同一版本不可覆盖。", "备份时数据库与文件目录必须保持一致快照。"] },
+        admin: { role: "发布入口", title: "管理台", text: "管理员在这里上传构建产物或引导包、检查草稿（支持安全删除未发布草稿）、提升修订号与触发一致性备份。", points: ["管理令牌只保护管理与发布 API。", "上传包由 worker_threads 异步校验，不阻塞目录分发。", "能力详情展示版本历史、下载计数和文件路径。"] },
+        center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装、回退和检查本机能力，支持安全清理过期缓存、导出脱敏诊断与重置目录缓存。", points: ["普通搜索在本地即时执行。", "AI 筛选只在显式发送时调用默认模型。", "设置入口支持空间 GC、诊断报告与缓存重置。"] },
+        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理接口、公开目录、核心索引、引导包分发和制品 Range/ETag/Gzip 下载，零外部运行时依赖。", points: ["通过 pack:deploy 一键打出免 pnpm 服务端部署包。", "支持零隐私累计下载统计（download_stats）。", "提供 HTTP，生产由外部反向代理提供 HTTPS 与访问控制。"] },
+        store: { role: "持久数据", title: "SQLite 与本地文件", text: "SQLite 保存版本状态、上传回执、下载统计、时间戳下限单调 revision 和审计；文件系统保存原件、制品、引导包与快照备份。", points: ["上传原件与发布制品分开保存。", "未发布草稿可安全删除，已发布版本不可覆盖。", "管理台支持 SQLite VACUUM INTO 在线一致性备份。"] },
         catalog: { role: "分发事实", title: "目录与签名", text: "发布后生成普通能力目录与独立核心索引，并记录制品大小、SHA-256 和 revision。", points: ["生产环境启用 Ed25519 签名。", "终端保留最近一次可信目录快照。", "旧引导包仍可继续读取相同协议。"] },
         core: { role: "终端编排", title: "DSH 终端核心", text: "同步目录、校验制品、调用宿主安装，并把真实结果写回账本。不是另起包管理器。", points: ["下载后校验站内来源、字节数与摘要。", "磁盘变更前写操作日志和回滚意图。", "运行态结果以 DSH 返回为准。"] },
         host: { role: "宿主运行时", title: "DSH 宿主与运行时", text: "插件交给 pluginManager，Skill 注册到技能表，Python 依赖进入独立 venv。", points: ["文件安装与运行态生效分开判断。", "普通插件优先提示刷新。", "只有 DSH 明确返回 restart-required 才提示重启。"] },
@@ -2001,7 +2007,9 @@ pnpm pack:target office-enhancement</pre></div>
         "skill-path": { badge: "Skill", path: "packages/<能力 ID>/<版本>/skill.zip", title: "技能文件包", text: "根目录是能力 ID，至少包含 SKILL.md。技能注册成功并可从 DSH 技能表读回才算检查通过。", rules: ["技能单文件和总解压大小有限制。", "拒绝链接与路径越界。", "可附带运行资源与 wheelhouse。"] },
         "core-path": { badge: "核心", path: "packages/<能力 ID>/<版本>/core.zip", title: "核心更新包", text: "核心包从独立索引发布，终端先下载到隔离目录检查，再切换 activeVersion。", rules: ["候选失败不能覆盖当前核心。", "启动和服务可用性参与检查。", "失败时保留旧核心与诊断现场。"] },
         assets: { badge: "运行资源", path: "packages/<能力 ID>/<版本>/assets/", title: "随包资源和依赖闭包", text: "资源必须在上传声明中列出。常见内容包括 Python wheelhouse 和固定模型、WASM 或其他离线文件。", rules: ["未声明资源会被拒绝。", "全部资源计算哈希。", "运行时只读取已校验的本机文件。"] },
-        wheelhouse: { badge: "Python", path: "packages/<能力 ID>/<版本>/assets/wheelhouse.zip", title: "一个能力只带一个依赖闭包", text: "一个能力版本需要的全部 Python wheel 放在同一个 ZIP 根目录，包括间接依赖和目标平台 wheel。", rules: ["requirements 固定 name、version 与 hashes。", "禁止 sdist 和在线补齐。", "终端执行 pip check 验证环境。"] }
+        wheelhouse: { badge: "Python", path: "packages/<能力 ID>/<版本>/assets/wheelhouse.zip", title: "一个能力只带一个依赖闭包", text: "一个能力版本需要的全部 Python wheel 放在同一个 ZIP 根目录，包括间接依赖和目标平台 wheel。", rules: ["requirements 固定 name、version 与 hashes。", "禁止 sdist 和在线补齐。", "终端执行 pip check 验证环境。"] },
+        bootstrap: { badge: "引导包", path: "bootstrap/dsh-cc-bootstrap-<版本>.tgz", title: "终端首次接入通道", text: "新终端首次通过 /bootstrap/<文件名> 离线安装一次即可，后续可通过管理台 Web 上传新引导包，无需手动拷服务器目录。", rules: ["校验文件名、版本号与 DSH Bundle 协议。", "不进入能力目录，单独通过 /bootstrap-index.json 暴露。", "终端接入不需要管理员令牌。"] },
+        backups: { badge: "快照备份", path: "backups/backup-<时间戳>/", title: "在线一致性全量备份", text: "由管理台「立即备份」或 pnpm admin:backup 生成，内含 SQLite VACUUM INTO 热快照与全部制品、引导包，可直接用于整机迁移。", rules: ["备份期间不阻塞终端下载。", "包含 backup-manifest.json 核验 dbSha256 与总字节。", "从历史备份恢复后可用「提升修订号」让全量终端重同步。"] }
       };
       function selectStorage(key) {
         const item = storageData[key];
@@ -2016,10 +2024,10 @@ pnpm pack:target office-enhancement</pre></div>
       $$("[data-storage]").forEach((button) => button.addEventListener("click", () => selectStorage(button.dataset.storage)));
 
       const publishData = [
-        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm pack:target <目标>；第三方通过 SDK 生成 capability.json 和 payload/ 目录。构建工具计算真实字节大小与 SHA-256。", points: ["版本一经发布不可覆盖。", "npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。", "组合只引用已发布能力，不重复打包子能力。"] },
-        { tag: "服务端", title: "解析并拒绝不可信输入", text: "服务检查 ZIP 根文件、声明字段、路径、文件数量、解压大小、制品摘要和依赖关系，全程不执行上传代码。", points: ["拒绝路径穿越、链接、重复文件和未声明 payload。", "校验 platform、DSH 版本与 Python 兼容条件。", "组合引用的版本必须已经发布。"] },
-        { tag: "持久化", title: "保存原始 ZIP 和不可变制品", text: "原始上传包写入 uploads，主制品和运行资源写入 packages。版本元数据与上传回执写入 SQLite。", points: ["同 ID/version 只登记一次。", "声明或摘要变化会被拒绝。", "草稿不会进入终端普通目录。"] },
-        { tag: "发布", title: "生成新目录 revision", text: "管理员确认草稿后点击发布，服务更新版本状态、生成新目录或核心索引，并让终端可发现该版本。", points: ["发布后终端同步目录。", "制品路径和校验信息保持同源。", "后续版本升级通过新 ID/version 完成。"] }
+        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm pack:target <目标>；第三方可通过 pnpm capability:init 生成模板并用 pack:capability 打包。构建工具计算真实字节大小与 SHA-256。", points: ["版本一经发布不可覆盖。", "npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。", "可用 pnpm capability:keygen 免 OpenSSL 生成 Ed25519 密钥对。"] },
+        { tag: "服务端", title: "工作线程异步校验", text: "管理台将上传包交给 worker_threads 解析 ZIP、声明字段、路径、文件数量、摘要与依赖闭包，期间完全不阻塞终端目录读取。", points: ["拒绝路径穿越、链接、重复文件和未声明 payload。", "校验 platform、DSH 版本与 Python 兼容条件。", "组合引用的版本必须已经发布。"] },
+        { tag: "持久化", title: "保存原始 ZIP 和不可变制品", text: "原始上传包写入 uploads，主制品和运行资源写入 packages。版本元数据与上传回执写入 SQLite。", points: ["同 ID/version 只登记一次。", "从未发布的草稿支持安全删除并回收磁盘。", "草稿不会进入终端普通目录。"] },
+        { tag: "发布", title: "推进单调目录 revision", text: "管理员确认草稿后点击发布，服务更新版本状态并将 revision 推进到不低于当前秒级时间戳的单调值，确保跨机迁移不倒退。", points: ["发布后终端同步目录。", "制品下载支持 Range/ETag 并累计零隐私分发计数。", "恢复旧备份时可点「提升修订号」刷新全网。"] }
       ];
       let publishIndex = 0;
       function renderPublish(index) {
@@ -2044,11 +2052,11 @@ pnpm pack:target office-enhancement</pre></div>
       renderPublish(0);
 
       const installData = [
-        { phase: "目录", title: "读取最近一次可信目录", text: "核心比较 revision，按配置验证目录签名。网络失败时保留上一个可信快照，已安装能力仍可诊断、卸载和管理。", events: [["目录 revision 已同步", "当前", "blue"], ["等待选择能力版本", "待执行", ""], ["等待安装结果", "待执行", ""]] },
-        { phase: "下载", title: "下载后先校验", text: "按目录路径取得主制品和运行资源；站内来源、字节数和 SHA-256 必须全部匹配，否则不进入安装。", events: [["目录 revision 已同步", "完成", "green"], ["制品字节数与 SHA-256 匹配", "当前", "blue"], ["等待写入本机", "待执行", ""]] },
+        { phase: "目录", title: "读取最近一次可信目录", text: "核心自动探测宿主 DSH 版本并比较 revision，按配置验证 Ed25519 签名；极端迁移场景下支持在设置页经二次确认重置目录缓存。", events: [["目录 revision 已同步", "当前", "blue"], ["等待选择能力版本", "待执行", ""], ["等待安装结果", "待执行", ""]] },
+        { phase: "下载", title: "流式落盘与 Range 断点续传", text: "通过 .part 临时文件流式下载并支持 Range 206 断点续传，同时通过 SSE（/api/operations/:id/stream）实时推送下载百分比与阶段日志。", events: [["目录 revision 已同步", "完成", "green"], ["SSE 推送实时下载进度（字节数与 SHA-256 校验）", "当前", "blue"], ["等待写入本机", "待执行", ""]] },
         { phase: "日志", title: "先记录意图，再改磁盘", text: "操作日志和账本先记录 before/after、目标路径和回滚信息，随后才修改 Skill 文件、插件或 Python 环境。", events: [["制品校验完成", "完成", "green"], ["操作日志已落盘", "当前", "blue"], ["等待宿主安装", "待执行", ""]] },
-        { phase: "宿主", title: "把真实安装交给 DSH", text: "插件调用 pluginManager，Skill 注册到技能表，Python 依赖进入独立 venv。能力中心不伪造宿主加载结果。", events: [["回滚意图已记录", "完成", "green"], ["宿主返回 installed / applied / restart-required", "当前", "blue"], ["等待运行态检查", "待执行", ""]] },
-        { phase: "验收", title: "检查结果、呈现真实状态", text: "读取 BundleInfo、Loader、技能发现或 Python import 结果。页面区分“文件已安装”“运行态已生效”和“需要重启”。", events: [["宿主安装调用完成", "完成", "green"], ["自动检查通过", "完成", "green"], ["呈现刷新或重启边界", "当前", "blue"]] }
+        { phase: "宿主", title: "安装、热更新或显式版本回退", text: "插件调用 pluginManager，Skill 注册到技能表，Python 进入独立 venv。普通更新严格防降级，详情页支持二次确认显式切换历史已发布版本。", events: [["回滚意图已记录", "完成", "green"], ["宿主返回 installed / applied / restart-required", "当前", "blue"], ["等待运行态检查", "待执行", ""]] },
+        { phase: "运维", title: "验收呈现、空间 GC 与脱敏诊断", text: "读取真实运行态展示刷新或重启边界；设置页提供安全磁盘 GC（保留在用与可回滚核心）及一键复制/导出脱敏诊断 JSON。", events: [["宿主安装调用完成", "完成", "green"], ["自动检查通过", "完成", "green"], ["呈现刷新边界与运维工具", "当前", "blue"]] }
       ];
       let installIndex = 0;
       function renderInstall(index) {
@@ -2087,9 +2095,11 @@ pnpm pack:target office-enhancement</pre></div>
 
       const capabilities = [
         { id: "office-enhancement", name: "Office 增强", type: "Skill", description: "合并、拆分和提取 PDF，填充 Word/PPT 模板，并在 Windows 按需使用本机 Office 或 WPS 保持原生效果。", tags: ["办公", "本地文件", "PDF", "Word", "Excel", "PPT", "WPS"] },
+        { id: "ofd-tools", name: "OFD 工具箱", type: "Skill", description: "离线解析、预览与转换国产 OFD 版式文档，内置锁定纯 Python wheel 依赖。", tags: ["OFD", "公文", "版式", "转换"] },
+        { id: "doc-search", name: "文档深度检索", type: "Skill", description: "对本地 Word、PDF、表格与演示文稿做离线全文检索与结构化摘要定位。", tags: ["检索", "文档", "离线", "Office"] },
         { id: "drawio", name: "Draw.io 画布", type: "插件", description: "在 DSH 中打开本地 draw.io 画布，并通过原生会话继续编辑和讨论图表。", tags: ["绘图", "画布", "流程图", "diagram"] },
         { id: "offline-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] },
-        { id: "auto-continue", name: "自动续跑", type: "插件", description: "在模型因上下文或请求限制中断时按策略继续当前任务，并保留真实停止原因。", tags: ["会话", "自动化", "续跑"] }
+        { id: "auto-continue", name: "对话守护", type: "插件", description: "在对话发生可恢复中断、承诺继续却提前结束、工具连续报错或模型陷入复读死循环时，按次数上限自动续跑或纠偏。", tags: ["会话", "自动化", "续跑"] }
       ];
       const capabilityGrid = $("#capabilityGrid");
       function capabilityCard(item) {

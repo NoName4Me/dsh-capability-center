@@ -11,29 +11,30 @@ import {
 import { univerTurnsFromChat } from '../univer-chat.ts'
 import type { UniverPreferences } from '../settings/univer-preferences.ts'
 
-interface UniverDockShared extends PropsLocale<'univer'> {
-  readonly preferences: UniverPreferences
-  readonly openWorkspace: (target: {
-    readonly file: string
-    readonly worktreeId: string | null
-    readonly preferredUnitId: string | null
-  }) => void
-}
-
-export type UniverDockProps = PropsRuntime<'conversation.input.dock'> & UniverDockShared
-
-interface WorkspaceTarget {
-  readonly callId: string
+interface WorkspaceTargetInput {
   readonly file: string
   readonly worktreeId: string | null
   readonly preferredUnitId: string | null
 }
 
+interface UniverDockShared extends PropsLocale<'univer'> {
+  readonly preferences: UniverPreferences
+  readonly openWorkspace: (target: WorkspaceTargetInput) => void
+  readonly syncWorkspaceTarget?: (target: WorkspaceTargetInput) => void
+}
+
+export type UniverDockProps = PropsRuntime<'conversation.input.dock'> & UniverDockShared
+
+interface WorkspaceTarget extends WorkspaceTargetInput {
+  readonly callId: string
+}
+
 /**
  * Headless auto-open entry. The first successful write-like Univer operation
- * switches to the left split, including when the Turn settles before the
- * browser observes it. A per-Session seen set prevents a Chat replay from
- * reopening a split the user already closed.
+ * for each `(turn, file)` switches to the left split, including when the Turn
+ * settles before the browser observes it. Subsequent operations on the same
+ * `(turn, file)` only sync the active split target without forcibly reopening
+ * a split the user already closed.
  */
 export function UniverDock(props: UniverDockProps): React.ReactElement | null {
   const chat = props.useChat((snapshot: ChatSnapshot) => snapshot)
@@ -60,7 +61,8 @@ function UniverSessionAutoOpen(
     () => props.preferences.getSnapshot().livePreview,
     () => props.preferences.getSnapshot().livePreview
   )
-  const seen = React.useRef(new Set<string>())
+  const seenCalls = React.useRef(new Set<string>())
+  const openedTurnFiles = React.useRef(new Set<string>())
 
   React.useEffect(() => {
     if (!livePreviewEnabled) return
@@ -70,19 +72,28 @@ function UniverSessionAutoOpen(
     const files = turns.get(latestTurn)?.files
     if (files === undefined) return
     for (const file of resolveTurnFiles(files, props.cwd)) {
+      let latestOperation: UniverTurnOperation | undefined
       for (const operation of file.operations) {
         if (
           operation.phase !== 'succeeded' ||
           !opensFloatingWindow(operation) ||
-          seen.current.has(operation.callId)
+          seenCalls.current.has(operation.callId)
         )
           continue
-        seen.current.add(operation.callId)
-        props.openWorkspace(targetOf(operation, file.file))
+        seenCalls.current.add(operation.callId)
+        latestOperation = operation
+      }
+      if (latestOperation === undefined) continue
+      const target = targetOf(latestOperation, file.file)
+      const turnFileKey = `${latestTurn}\0${file.file}`
+      if (!openedTurnFiles.current.has(turnFileKey)) {
+        openedTurnFiles.current.add(turnFileKey)
+        props.openWorkspace(target)
         return
       }
+      props.syncWorkspaceTarget?.(target)
     }
-  }, [props.chat, props.cwd, livePreviewEnabled, props.openWorkspace])
+  }, [props.chat, props.cwd, livePreviewEnabled, props.openWorkspace, props.syncWorkspaceTarget])
 
   return null
 }

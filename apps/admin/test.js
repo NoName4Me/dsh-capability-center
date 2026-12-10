@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { gzipSync } from 'node:zlib'
 import { Store } from './store.js'
 import { createAdmin } from './server.js'
 import { pluginDescriptor, sha256 } from '../../packages/protocol/index.js'
@@ -154,5 +156,224 @@ test('引导包走独立只读通道，不进入能力目录',async()=>{
   await new Promise(r=>server.close(r))
   store.close()
   rmSync(root,{recursive:true,force:true})
+ }
+})
+
+test('健康检查、流式字节范围下载、ETag、HEAD、nosniff 与认证限流',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'dsh-admin-ops-')),store=new Store(root),server=createAdmin({store,token})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ const base='http://127.0.0.1:'+server.address().port
+ try{
+  const healthz=await fetch(base+'/healthz')
+  assert.equal(healthz.status,200)
+  const healthzBody=await healthz.json()
+  assert.equal(healthzBody.ok,true)
+  assert.equal(healthzBody.revision,0)
+
+  assert.equal((await fetch(base+'/api/admin/health')).status,401)
+  const a=fixture('ops-skill','1.0.0')
+  const uploadRes=await fetch(base+'/api/admin/upload',{
+   method:'POST',
+   headers:{'content-type':'application/zip; charset=binary',authorization:'Bearer '+token},
+   body:a.upload,
+  })
+  assert.equal(uploadRes.status,201)
+  assert.equal((await fetch(base+'/api/admin/change',{
+   method:'POST',
+   headers:{'content-type':'application/json',authorization:'Bearer '+token},
+   body:JSON.stringify({id:'ops-skill',version:'1.0.0',action:'publish'}),
+  })).status,200)
+
+  const pkgUrl=base+'/packages/ops-skill/1.0.0/skill.zip'
+  const headRes=await fetch(pkgUrl,{method:'HEAD'})
+  assert.equal(headRes.status,200)
+  assert.equal(headRes.headers.get('x-content-type-options'),'nosniff')
+  assert.equal(headRes.headers.get('accept-ranges'),'bytes')
+  assert.equal(Number(headRes.headers.get('content-length')),a.body.length)
+  const etag=headRes.headers.get('etag')
+  assert.ok(etag)
+  assert.equal((await fetch(pkgUrl,{headers:{'if-none-match':etag}})).status,304)
+
+  const rangeRes=await fetch(pkgUrl,{headers:{range:'bytes=0-3'}})
+  assert.equal(rangeRes.status,206)
+  assert.equal(rangeRes.headers.get('content-range'),`bytes 0-3/${a.body.length}`)
+  assert.deepEqual(Buffer.from(await rangeRes.arrayBuffer()),a.body.subarray(0,4))
+  assert.equal((await fetch(pkgUrl,{headers:{range:'bytes=9999999-'}})).status,416)
+
+  const adminHealth=await (await fetch(base+'/api/admin/health',{headers:{authorization:'Bearer '+token}})).json()
+  assert.equal(adminHealth.ok,true)
+  assert.equal(adminHealth.checkedFiles,1)
+  assert.ok(adminHealth.storage.packagesBytes>=a.body.length)
+
+  // Tamper artifact on disk and confirm integrity check reports corruption.
+  writeFileSync(join(root,'packages','ops-skill','1.0.0','skill.zip'),Buffer.from('corrupted'))
+  const brokenHealth=await (await fetch(base+'/api/admin/health',{headers:{authorization:'Bearer '+token}})).json()
+  assert.equal(brokenHealth.ok,false)
+  assert.equal(brokenHealth.corruptedFiles.length,1)
+
+  for(let i=0;i<20;i+=1){
+   const r=await fetch(base+'/api/admin/versions',{headers:{authorization:'Bearer wrong-token'}})
+   assert.equal(r.status,401)
+  }
+  const throttled=await fetch(base+'/api/admin/versions',{headers:{authorization:'Bearer wrong-token'}})
+  assert.equal(throttled.status,429)
+ }finally{
+  await new Promise(r=>server.close(r))
+  store.close()
+  rmSync(root,{recursive:true,force:true})
+ }
+})
+
+function makeBootstrapTgz(manifest){
+ const body=Buffer.from(JSON.stringify(manifest))
+ const header=Buffer.alloc(512,0)
+ header.write('package/package.json',0,'utf8')
+ header.write('0000644\0',100,'utf8')
+ header.write('0000000\0',108,'utf8')
+ header.write('0000000\0',116,'utf8')
+ header.write(body.length.toString(8).padStart(11,'0')+'\0',124,'utf8')
+ header.write('00000000000\0',136,'utf8')
+ header.write('        ',148,'utf8')
+ header.write('0',156,'utf8')
+ header.write('ustar\0',257,'utf8')
+ header.write('00',263,'utf8')
+ let sum=0
+ for(const byte of header)sum+=byte
+ header.write(sum.toString(8).padStart(6,'0')+'\0 ',148,'utf8')
+ const pad=Buffer.alloc((512-(body.length%512))%512,0)
+ return gzipSync(Buffer.concat([header,body,pad,Buffer.alloc(1024,0)]))
+}
+
+test('管理端生产运维闭环：草稿删除、引导包上传、在线快照备份与零隐私下载计数',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'dsh-admin-prod-'))
+ const backupRoot=mkdtempSync(join(tmpdir(),'dsh-admin-bkp-'))
+ const store=new Store(root),server=createAdmin({store,token})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ const base='http://127.0.0.1:'+server.address().port
+ const auth={authorization:'Bearer '+token}
+ try{
+  // 1. Worker-thread upload + concurrent /catalog.json read
+  const draft=fixture('draft-skill','0.1.0')
+  const pub=fixture('pub-skill','1.0.0')
+  const [u1,catRes]=await Promise.all([
+   fetch(base+'/api/admin/upload',{method:'POST',headers:{...auth,'content-type':'application/zip'},body:draft.upload}),
+   fetch(base+'/catalog.json'),
+  ])
+  assert.equal(u1.status,201)
+  assert.equal(catRes.status,200)
+  const u2=await fetch(base+'/api/admin/upload',{method:'POST',headers:{...auth,'content-type':'application/zip'},body:pub.upload})
+  assert.equal(u2.status,201)
+
+  // 2. Publish pub-skill, then delete unpublished draft-skill
+  assert.equal((await fetch(base+'/api/admin/change',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/json'},
+   body:JSON.stringify({id:'pub-skill',version:'1.0.0',action:'publish'}),
+  })).status,200)
+
+  const delPublished=await fetch(base+'/api/admin/delete-draft',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/json'},
+   body:JSON.stringify({id:'pub-skill',version:'1.0.0'}),
+  })
+  assert.equal(delPublished.status,400)
+
+  const delDraft=await fetch(base+'/api/admin/delete-draft',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/json'},
+   body:JSON.stringify({id:'draft-skill',version:'0.1.0'}),
+  })
+  assert.equal(delDraft.status,200)
+  assert.equal(existsSync(join(root,'packages','draft-skill','0.1.0')),false)
+  assert.equal(existsSync(join(root,'uploads','draft-skill','0.1.0')),false)
+  assert.equal(store.list().some(v=>v.id==='draft-skill'),false)
+
+  // 3. Upload valid Bootstrap .tgz via API and reject mismatched filename/manifest
+  const tgz=makeBootstrapTgz({name:'dsh-cc-bootstrap',version:'0.3.5',type:'module',dsh:{bundle:{patch:'./cordis.patch.yml'}}})
+  const badBoot=await fetch(base+'/api/admin/bootstrap?filename=dsh-cc-bootstrap-0.9.9.tgz',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/octet-stream'},
+   body:tgz,
+  })
+  assert.equal(badBoot.status,400)
+
+  const okBoot=await fetch(base+'/api/admin/bootstrap?filename=dsh-cc-bootstrap-0.3.5.tgz',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/octet-stream'},
+   body:tgz,
+  })
+  assert.equal(okBoot.status,201)
+  const bootIndex=await (await fetch(base+'/bootstrap-index.json')).json()
+  assert.deepEqual(bootIndex.packages.map(p=>p.name),['dsh-cc-bootstrap-0.3.5.tgz'])
+
+  // 4. Download stats increment on GET, NOT on HEAD
+  const pkgUrl=base+'/packages/pub-skill/1.0.0/skill.zip'
+  assert.equal((await fetch(pkgUrl,{method:'HEAD'})).status,200)
+  let stats=await (await fetch(base+'/api/admin/stats',{headers:auth})).json()
+  assert.equal(stats.totalDownloads,0)
+
+  assert.equal((await fetch(pkgUrl)).status,200)
+  assert.equal((await fetch(pkgUrl)).status,200)
+  assert.equal((await fetch(base+'/bootstrap/dsh-cc-bootstrap-0.3.5.tgz')).status,200)
+  stats=await (await fetch(base+'/api/admin/stats',{headers:auth})).json()
+  assert.equal(stats.totalDownloads,3)
+  assert.equal(stats.byCapability['pub-skill'],2)
+  assert.equal(stats.byCapability['dsh-cc-bootstrap'],1)
+
+  // 5. Consistent online backup (VACUUM INTO) produces verifiable SQLite snapshot + manifest
+  const bkpRes=await fetch(base+'/api/admin/backup',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/json'},
+   body:JSON.stringify({outDir:backupRoot}),
+  })
+  assert.equal(bkpRes.status,201)
+  const bkp=await bkpRes.json()
+  assert.equal(existsSync(join(bkp.path,'backup-manifest.json')),true)
+  assert.equal(existsSync(join(bkp.path,'catalog.sqlite')),true)
+  assert.equal(existsSync(join(bkp.path,'packages','pub-skill','1.0.0','skill.zip')),true)
+  assert.equal(existsSync(join(bkp.path,'bootstrap','dsh-cc-bootstrap-0.3.5.tgz')),true)
+  const snapDb=new DatabaseSync(join(bkp.path,'catalog.sqlite'),{readOnly:true})
+  try{
+   const count=snapDb.prepare('SELECT COUNT(*) AS n FROM versions').get().n
+   assert.equal(count,1)
+   const dlCount=snapDb.prepare('SELECT SUM(count) AS n FROM download_stats').get().n
+   assert.equal(dlCount,3)
+  }finally{
+   snapDb.close()
+  }
+
+  // 6. Monotonic timestamp-floored revision & POST /api/admin/bump-revision for server migration
+  const currentCatalog=await (await fetch(base+'/catalog.json')).json()
+  assert.ok(currentCatalog.revision>=Math.floor(Date.now()/1000)-60)
+  const badBump=await fetch(base+'/api/admin/bump-revision',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/json'},
+   body:JSON.stringify({minRevision:-5}),
+  })
+  assert.equal(badBump.status,400)
+  const bumpDefault=await fetch(base+'/api/admin/bump-revision',{method:'POST',headers:auth})
+  assert.equal(bumpDefault.status,200)
+  const bumped1=await bumpDefault.json()
+  assert.equal(bumped1.previousRevision,currentCatalog.revision)
+  assert.ok(bumped1.revision>currentCatalog.revision)
+
+  const targetRev=bumped1.revision+1000
+  const bumpExplicit=await fetch(base+'/api/admin/bump-revision',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/json'},
+   body:JSON.stringify({minRevision:targetRev}),
+  })
+  assert.equal(bumpExplicit.status,200)
+  const bumped2=await bumpExplicit.json()
+  assert.equal(bumped2.revision,targetRev)
+  const updatedCatalog=await (await fetch(base+'/catalog.json')).json()
+  assert.equal(updatedCatalog.revision,targetRev)
+  const versionsAfter=await (await fetch(base+'/api/admin/versions',{headers:auth})).json()
+  assert.ok(versionsAfter.audit.some(entry=>entry.action==='bump-revision'&&entry.version===`rev-${targetRev}`))
+ }finally{
+  await new Promise(r=>server.close(r))
+  store.close()
+  rmSync(root,{recursive:true,force:true})
+  rmSync(backupRoot,{recursive:true,force:true})
  }
 })

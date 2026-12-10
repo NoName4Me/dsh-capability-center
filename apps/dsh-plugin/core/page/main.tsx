@@ -1,25 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createRoot } from "react-dom/client"
 import {
   Blocks,
-  Check,
-  ChevronRight,
   CircleAlert,
   CircleHelp,
-  Download,
-  ExternalLink,
-  FileCode2,
-  Mail,
   MessageSquare,
-  PackageCheck,
   RefreshCw,
   Search,
   Send,
-  Server,
   Settings,
   Sparkles,
   Square,
   Unplug,
-  Wrench,
   X,
 } from "lucide-react"
 import { Toaster, toast } from "sonner"
@@ -34,22 +26,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../../../web/components/ui/alert-dialog"
-import { Alert, AlertDescription, AlertTitle } from "../../../web/components/ui/alert"
-import { Badge } from "../../../web/components/ui/badge"
 import { Button } from "../../../web/components/ui/button"
-import { Card, CardContent } from "../../../web/components/ui/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../../../web/components/ui/dialog"
 import { Input } from "../../../web/components/ui/input"
 import { Label } from "../../../web/components/ui/label"
-import { Progress } from "../../../web/components/ui/progress"
-import { Separator } from "../../../web/components/ui/separator"
 import { Switch } from "../../../web/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
 import {
@@ -58,315 +37,61 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "../../../web/components/ui/tooltip"
+import { copyText } from "../../../web/lib/copy"
+import { compareVersions } from "../../../web/lib/semver"
 import { cn } from "../../../web/lib/utils"
 import "../../../web/styles.css"
 
-const STORAGE_KEY = "dsh-cc.serverUrl"
-const OFFLINE_STORAGE_KEY = "dsh-cc.offline"
-const AI_FILTER_KEY = "capability-center.ai-filter"
-const PLUGIN_REFRESH_KEY = "dsh-cc.plugin-refresh-required"
-const DEV_DISTRIBUTION_META = "dsh-cc-dev-distribution-url"
-const OPEN_DRAFT = "dsh-cc/open-draft"
-const OPEN_DRAFT_ACK = "dsh-cc/open-draft-ack"
-const RELOAD_DSH = "dsh-cc/reload-dsh"
-const UPDATES_CHANGED = "dsh-cc/updates-changed"
-const DRAFT_ACK_TIMEOUT_MS = 16_000
-
-type CapabilityType = "skill" | "plugin" | "python" | "composite"
-type Filter = "all" | CapabilityType | "installed" | "new" | "updates" | "mcp"
-type Action = "install" | "update" | "diagnose" | "uninstall" | "enable" | "disable"
-type OperationState = "queued" | "running" | "ready" | "failed" | "restart-required"
-
-interface Capability {
-  id: string
-  name: string
-  version: string
-  type: CapabilityType
-  category?: "mcp"
-  description: string
-  hidden?: boolean
-  trialAvailable?: boolean
-  trial?: { prompt?: string }
-  delisted?: boolean
-  revoked?: boolean
-  artifact?: { path: string; sha256: string }
-  dependencies?: { id: string; version: string }[]
-  usage?: { steps?: string[]; inputs?: string; output?: string; example?: string }
-}
-
-interface LocalState {
-  installed?: boolean
-  enabled?: boolean
-  togglable?: boolean
-  toggleHint?: string
-  ready?: boolean
-  healthStatus?: string
-  currentVersion?: string | null
-  detail?: string
-  source?: string
-  activation?: string
-  legacy?: boolean
-  preexisting?: boolean
-}
-
-interface Operation {
-  id?: string
-  action: Action
-  status: OperationState
-  phase: string
-  progress: number
-  logs?: { message: string }[]
-  terminal: boolean
-  activation?: string
-  error?: string | null
-}
-
-interface UpdateSummary {
-  unread?: string[]
-  revoked?: { id: string; version: string }[]
-  items?: Record<string, { latestVersion: string }>
-  core?: { updateAvailable: boolean; latestVersion: string | null; activeVersion: string; pendingVersion: string | null }
-  stale?: boolean
-}
-
-interface CoreStatus {
-  activeVersion?: string | null
-  version?: string | null
-  pending?: { version: string } | null
-  refreshBridge?: RefreshBridge
-  error?: string
-}
-
-interface CoreCheck {
-  updateAvailable: boolean
-  currentVersion: string
-  latestVersion: string | null
-}
-
-interface RefreshBridge {
-  reload?: boolean
-  overlay?: boolean
-  coreActivation?: boolean
-  nativeRestart?: boolean
-}
-
-interface StatusPayload {
-  updates?: UpdateSummary
-  catalog?: { name: string; items: Capability[] }
-  localStates?: Record<string, LocalState>
-  online?: boolean
-  onlineError?: string
-  legacyManagerEnabled?: boolean
-  recoveryRequired?: boolean
-  recoveryMessages?: string[]
-  refreshBridge?: RefreshBridge
-  core?: CoreStatus
-  preview?: boolean
-}
-
-interface RuntimeConfig {
-  feedbackEmail?: string | null
-  catalogUrl?: string
-  catalogUrlLocked?: boolean
-}
-
-interface RequiredRefresh {
-  action: "install" | "update"
-  version: string
-  at: number
-}
-
-interface DraftAttempt {
-  status: "pending" | "success" | "error"
-  message: string
-}
-
-interface AiSearchState {
-  query: string
-  status: "idle" | "loading" | "ready" | "error" | "stopped"
-  ids: string[]
-  error?: string
-}
-
-const typeLabels: Record<CapabilityType, string> = {
-  skill: "技能",
-  plugin: "插件",
-  python: "Python 库",
-  composite: "能力包",
-}
-
-const filterItems: { value: Filter; label: string }[] = [
-  { value: "all", label: "全部" },
-  { value: "skill", label: "技能" },
-  { value: "plugin", label: "插件" },
-  { value: "mcp", label: "MCP" },
-  { value: "composite", label: "能力包" },
-  { value: "installed", label: "已安装" },
-  { value: "new", label: "上新" },
-  { value: "updates", label: "待处理" },
-]
-
-function readRequiredRefreshes() {
-  const result = new Map<string, RequiredRefresh>()
-  try {
-    const stored = JSON.parse(sessionStorage.getItem(PLUGIN_REFRESH_KEY) ?? "{}")
-    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return result
-    for (const [id, value] of Object.entries(stored)) {
-      if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(id) || !value || typeof value !== "object") continue
-      if (!("action" in value) || !["install", "update"].includes(String(value.action))) continue
-      if (!("version" in value) || typeof value.version !== "string" || !value.version) continue
-      result.set(id, {
-        action: value.action as RequiredRefresh["action"],
-        version: value.version,
-        at: "at" in value && typeof value.at === "number" ? value.at : 0,
-      })
-    }
-  } catch {
-    // Storage can be unavailable in a hardened host frame.
-  }
-  return result
-}
-
-function writeRequiredRefreshes(values: Map<string, RequiredRefresh>) {
-  try {
-    sessionStorage.setItem(PLUGIN_REFRESH_KEY, JSON.stringify(Object.fromEntries(values)))
-  } catch {
-    // Keep the in-memory state when persistence is unavailable.
-  }
-}
-
-function devDistributionUrl() {
-  return document.querySelector<HTMLMetaElement>(`meta[name="${DEV_DISTRIBUTION_META}"]`)?.content.trim() ?? ""
-}
-
-function parseVersion(value: string) {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/u.exec(value)
-  return match ? {
-    numbers: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4]?.split(".") ?? [],
-  } : null
-}
-
-function compareVersions(leftValue: string, rightValue: string) {
-  const left = parseVersion(leftValue)
-  const right = parseVersion(rightValue)
-  if (!left || !right) return 0
-  for (let index = 0; index < 3; index += 1) {
-    if (left.numbers[index] !== right.numbers[index]) return left.numbers[index] - right.numbers[index]
-  }
-  if (!left.prerelease.length && !right.prerelease.length) return 0
-  if (!left.prerelease.length) return 1
-  if (!right.prerelease.length) return -1
-  return left.prerelease.join(".").localeCompare(right.prerelease.join("."))
-}
-
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init)
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null)
-    throw new Error(typeof payload?.message === "string" ? payload.message : `HTTP ${response.status}`)
-  }
-  return await response.json() as T
-}
-
-function useHostTheme() {
-  useEffect(() => {
-    const hostTokens = [
-      "--dsw-alias-bg-base",
-      "--dsw-alias-bg-layer-1",
-      "--dsw-alias-bg-layer-2",
-      "--dsw-alias-interactive-bg-hover",
-      "--dsw-alias-label-primary",
-      "--dsw-alias-label-secondary",
-      "--dsw-alias-label-tertiary",
-      "--dsw-alias-border-l1",
-      "--dsw-alias-border-l2",
-    ]
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)")
-    let observer: MutationObserver | undefined
-
-    function sync() {
-      let scheme = media?.matches ? "dark" : "light"
-      let source: HTMLElement | null = null
-      let hostDocument: Document | null = null
-      try {
-        if (window.parent !== window) {
-          hostDocument = window.parent.document
-          const root = hostDocument.documentElement
-          source = hostDocument.body ?? root
-          const sourceScheme = root.dataset.dsThemeSource
-          if (hostDocument.body?.hasAttribute("data-ds-dark-theme")) scheme = "dark"
-          else if (hostDocument.body) scheme = "light"
-          else if (sourceScheme === "dark" || sourceScheme === "light") scheme = sourceScheme
-          else if (window.parent.getComputedStyle(root).colorScheme.includes("dark")) scheme = "dark"
-        }
-      } catch {
-        source = null
-      }
-      document.documentElement.dataset.theme = scheme
-      document.documentElement.style.colorScheme = scheme
-      if (source && hostDocument) {
-        const styles = window.parent.getComputedStyle(source)
-        for (const token of hostTokens) {
-          const value = styles.getPropertyValue(token).trim()
-          if (value) document.documentElement.style.setProperty(token, value)
-          else document.documentElement.style.removeProperty(token)
-        }
-      }
-    }
-
-    sync()
-    media?.addEventListener?.("change", sync)
-    if (window.parent !== window) {
-      try {
-        observer = new MutationObserver(sync)
-        observer.observe(window.parent.document.documentElement, {
-          attributes: true,
-          attributeFilter: ["class", "style", "data-ds-theme-source", "data-theme"],
-        })
-        if (window.parent.document.body) {
-          observer.observe(window.parent.document.body, {
-            attributes: true,
-            attributeFilter: ["class", "style", "data-ds-dark-theme"],
-          })
-        }
-      } catch {
-        observer = undefined
-      }
-    }
-    return () => {
-      media?.removeEventListener?.("change", sync)
-      observer?.disconnect()
-    }
-  }, [])
-}
-
-function searchScore(item: Capability, query: string) {
-  const corpus = [
-    item.name,
-    item.description,
-    item.id,
-    item.version,
-    typeLabels[item.type],
-    item.category === "mcp" ? "MCP" : "",
-    item.usage?.inputs,
-    item.usage?.output,
-    item.usage?.example,
-    ...(item.usage?.steps ?? []),
-    ...(item.dependencies ?? []).map(dependency => dependency.id),
-  ].join(" ").toLocaleLowerCase("zh-CN")
-  if (corpus.includes(query)) return 100
-  const terms = new Set((query.match(/[\p{L}\p{N}-]{2,}/gu) ?? []).map(term => term.toLowerCase()))
-  let score = 0
-  for (const term of terms) {
-    if (!corpus.includes(term)) continue
-    score += term.length + (item.name.toLocaleLowerCase("zh-CN").includes(term) ? 6 : 0)
-  }
-  return score
-}
+import { CapabilityCard } from "./components/CapabilityCard"
+import { CapabilityDetailDialog } from "./components/CapabilityDetailDialog"
+import { FeedbackDialog } from "./components/FeedbackDialog"
+import { SettingsDialog } from "./components/SettingsDialog"
+import { StatusBanners } from "./components/StatusBanners"
+import { useHostTheme } from "./hooks/useHostTheme"
+import {
+  AI_FILTER_KEY,
+  DRAFT_ACK_TIMEOUT_MS,
+  OFFLINE_STORAGE_KEY,
+  OPEN_DRAFT,
+  OPEN_DRAFT_ACK,
+  RELOAD_DSH,
+  STORAGE_KEY,
+  UPDATES_CHANGED,
+  baseTypeFilters,
+  statusFilters,
+  type Action,
+  type AiSearchState,
+  type Capability,
+  type CoreCheck,
+  type CoreStatus,
+  type DraftAttempt,
+  type LocalState,
+  type Operation,
+  type RequiredRefresh,
+  type RequiredRefreshBridge,
+  type RuntimeConfig,
+  type StatusFilter,
+  type StatusPayload,
+  type StorageUsage,
+  type TypeFilter,
+  type UpdateSummary,
+} from "./types"
+import { formatBytes } from "../../../web/lib/format"
+import {
+  buildFeedbackTemplate,
+  devDistributionUrl,
+  isUpdateAvailable,
+  itemNeedsAttention,
+  matchesStatus as matchStatusFilter,
+  matchesType,
+  readRequiredRefreshes,
+  requestJson,
+  searchScore,
+  writeRequiredRefreshes,
+} from "./utils"
 
 function App() {
-  useHostTheme()
+  const theme = useHostTheme()
   const [ready, setReady] = useState(false)
   const [catalog, setCatalog] = useState<Capability[]>([])
   const [localStates, setLocalStates] = useState<Record<string, LocalState>>({})
@@ -380,14 +105,23 @@ function App() {
   const [catalogUrlLocked, setCatalogUrlLocked] = useState(false)
   const [localOnly, setLocalOnly] = useState(localStorage.getItem(OFFLINE_STORAGE_KEY) === "true")
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState<Filter>("all")
-  const [aiFilter, setAiFilter] = useState(localStorage.getItem(AI_FILTER_KEY) === "true")
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  const [aiFilter, setAiFilter] = useState(() => {
+    try {
+      return sessionStorage.getItem(AI_FILTER_KEY) === "true"
+    } catch {
+      return false
+    }
+  })
+  const [aiHelpOpen, setAiHelpOpen] = useState(false)
   const [aiSearch, setAiSearch] = useState<AiSearchState>({ query: "", status: "idle", ids: [] })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsError, setSettingsError] = useState("")
-  const [selected, setSelected] = useState<Capability | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [uninstallTarget, setUninstallTarget] = useState<Capability | null>(null)
   const [operations, setOperations] = useState<Record<string, Operation>>({})
+  const [batchUpdating, setBatchUpdating] = useState(false)
   const [core, setCore] = useState<CoreStatus | null>(null)
   const [coreCheck, setCoreCheck] = useState<CoreCheck | null>(null)
   const [coreBusy, setCoreBusy] = useState<"check" | "stage" | "activate" | null>(null)
@@ -396,14 +130,24 @@ function App() {
   const [refreshRequired, setRefreshRequired] = useState(readRequiredRefreshes)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [feedbackEmail, setFeedbackEmail] = useState<string | null>(null)
+  const [feedbackHint, setFeedbackHint] = useState("")
   const [legacyManagerEnabled, setLegacyManagerEnabled] = useState(false)
   const [recoveryRequired, setRecoveryRequired] = useState(false)
   const [recoveryMessages, setRecoveryMessages] = useState<string[]>([])
+  const [resolvingRecovery, setResolvingRecovery] = useState(false)
   const [draftAttempts, setDraftAttempts] = useState<Record<string, DraftAttempt>>({})
   const [restartPending, setRestartPending] = useState(false)
   const [restartError, setRestartError] = useState("")
+  const [storage, setStorage] = useState<StorageUsage | null>(null)
+  const [gcBusy, setGcBusy] = useState(false)
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [catalogResetBusy, setCatalogResetBusy] = useState(false)
   const pendingDrafts = useRef(new Map<string, { itemId: string; timer: number }>())
   const aiSearchAbort = useRef<AbortController | null>(null)
+  const operationsRef = useRef(operations)
+  operationsRef.current = operations
+  const refreshRequiredRef = useRef(refreshRequired)
+  refreshRequiredRef.current = refreshRequired
 
   const activeServerUrl = localOnly ? "" : serverUrl
 
@@ -443,9 +187,14 @@ function App() {
         headers: { accept: "application/json" },
       }))
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-      setCatalog([])
-      setLocalStates({})
+      const message = cause instanceof Error ? cause.message : String(cause)
+      if (!background || catalog.length === 0) {
+        setError(message)
+        setCatalog([])
+        setLocalStates({})
+      } else {
+        toast.error(`同步状态失败：${message}`)
+      }
     } finally {
       if (!background) setLoading(false)
     }
@@ -498,7 +247,9 @@ function App() {
     if (!ready) return
     void Promise.all([loadCoreStatus(), loadStatus()])
     const timer = window.setInterval(() => {
-      if (![...Object.values(operations)].some(operation => !operation.terminal)) void loadStatus(activeServerUrl, true)
+      if (![...Object.values(operationsRef.current)].some(operation => !operation.terminal)) {
+        void loadStatus(activeServerUrl, true)
+      }
     }, 15 * 60_000)
     return () => window.clearInterval(timer)
   }, [ready, serverUrl, localOnly])
@@ -550,38 +301,44 @@ function App() {
     return () => window.removeEventListener("message", handleDraftAck)
   }, [])
 
-  function localState(item: Capability) {
-    return localStates[item.id] ?? {}
-  }
+  const publicCatalog = useMemo(
+    () => catalog.filter(item => {
+      if (item.hidden) return false
+      return true
+    }),
+    [catalog],
+  )
 
-  function updateAvailable(item: Capability) {
-    const local = localState(item)
-    const current = local.currentVersion ?? item.version
-    return online && !item.delisted && compareVersions(item.version, current) > 0
-  }
+  const catalogById = useMemo(
+    () => new Map(catalog.map(item => [item.id, item])),
+    [catalog],
+  )
 
-  function statusFor(item: Capability) {
-    const local = localState(item)
-    if (item.revoked) return { tone: "destructive" as const, label: "已撤回", detail: "请更新到安全版本或卸载。" }
-    if (!local.installed) return { tone: "secondary" as const, label: item.delisted ? "已下架" : "未安装", detail: local.detail ?? "本机未记录安装。" }
-    if (local.enabled === false) {
-      return local.activation === "restart-required"
-        ? { tone: "destructive" as const, label: "等待重启", detail: local.detail ?? "已停用，等待重启后旧运行态退出。" }
-        : { tone: "secondary" as const, label: "已停用", detail: local.detail ?? "安装文件保留，当前不可调用。" }
-    }
-    if (local.activation === "restart-required") return { tone: "destructive" as const, label: "等待重启", detail: "安装已保存，运行态尚未生效。" }
-    const current = local.currentVersion ?? item.version
-    if (updateAvailable(item)) {
-      return { tone: "default" as const, label: "可更新", detail: `本机 ${current}，目录 ${item.version}` }
-    }
-    if (local.healthStatus === "disabled") return { tone: "default" as const, label: "部分停用", detail: local.detail ?? "部分运行项已在 DSH 中停用。" }
-    if (local.ready) return { tone: "success" as const, label: "已启用", detail: local.detail ?? "自动检查通过。" }
-    if (local.enabled && (!local.healthStatus || local.healthStatus === "unknown")) {
-      return { tone: "success" as const, label: "已启用", detail: local.detail ?? "等待自动检查。" }
-    }
-    if (local.legacy) return { tone: "destructive" as const, label: "旧版", detail: local.detail ?? "保留原安装。" }
-    return { tone: "destructive" as const, label: "异常", detail: local.detail ?? "建议检查与修复。" }
-  }
+  const selected = useMemo(
+    () => selectedId ? publicCatalog.find(item => item.id === selectedId) ?? null : null,
+    [publicCatalog, selectedId],
+  )
+
+  const availableTypeFilters = useMemo(() => {
+    const hasMcp = publicCatalog.some(item => item.category === "mcp")
+    const hasPython = publicCatalog.some(item => item.type === "python")
+    return baseTypeFilters.filter(entry => {
+      if (entry.value === "mcp" && !hasMcp && typeFilter !== "mcp") return false
+      if (entry.value === "python" && !hasPython && typeFilter !== "python") return false
+      return true
+    })
+  }, [publicCatalog, typeFilter])
+
+  const statusCounts = useMemo(() => ({
+    installed: publicCatalog.filter(item => Boolean(localStates[item.id]?.installed)).length,
+    new: publicCatalog.filter(item => Boolean(updates.unread?.includes(item.id))).length,
+    updates: publicCatalog.filter(item => itemNeedsAttention(item, localStates[item.id] ?? {}, online, updates, refreshRequired)).length,
+  }), [publicCatalog, localStates, updates, refreshRequired, online])
+
+  const updatableItems = useMemo(
+    () => publicCatalog.filter(item => isUpdateAvailable(item, localStates[item.id] ?? {}, online)),
+    [publicCatalog, localStates, online],
+  )
 
   function changeQuery(next: string) {
     if (aiFilter && aiSearch.query !== "" && next.trim() !== aiSearch.query) {
@@ -655,22 +412,23 @@ function App() {
     aiSearchAbort.current = null
     setAiFilter(enabled)
     setAiSearch({ query: "", status: "idle", ids: [] })
-    localStorage.setItem(AI_FILTER_KEY, String(enabled))
+    try {
+      sessionStorage.setItem(AI_FILTER_KEY, String(enabled))
+    } catch {
+      // Ignore storage restriction.
+    }
+  }
+
+  function matchesStatus(item: Capability, currentStatus: StatusFilter) {
+    return matchStatusFilter(item, currentStatus, localStates[item.id] ?? {}, online, updates, refreshRequired)
   }
 
   const visibleItems = useMemo(() => {
     const searchQuery = query.trim()
     const normalized = searchQuery.toLocaleLowerCase("zh-CN")
-    const filtered = catalog.filter(item => {
-      if (item.hidden) return false
-      const local = localStates[item.id] ?? {}
-      if (filter === "installed" && !local.installed) return false
-      if (filter === "new" && !updates.unread?.includes(item.id)) return false
-      if (filter === "updates" && !updates.items?.[item.id] && !item.revoked) return false
-      if (filter === "mcp" && item.category !== "mcp") return false
-      if (!["all", "installed", "new", "updates", "mcp"].includes(filter) && item.type !== filter) return false
-      return true
-    })
+    const filtered = publicCatalog.filter(item => (
+      matchesType(item, typeFilter) && matchesStatus(item, statusFilter)
+    ))
     if (!normalized) return filtered
     if (aiFilter) {
       if (aiSearch.query === searchQuery && aiSearch.status === "ready") {
@@ -686,7 +444,7 @@ function App() {
         const delta = searchScore(right, normalized) - searchScore(left, normalized)
         return delta || left.name.localeCompare(right.name, "zh-CN")
       })
-  }, [aiFilter, aiSearch, catalog, filter, localStates, query, updates])
+  }, [aiFilter, aiSearch, publicCatalog, typeFilter, statusFilter, localStates, query, updates, refreshRequired, online])
 
   function notifyHost() {
     if (window.parent !== window) {
@@ -703,7 +461,7 @@ function App() {
         body: JSON.stringify({ serverUrl: activeServerUrl, ids: updates.unread ?? [] }),
       })
       setUpdates(next)
-      if (filter === "new") setFilter("all")
+      if (statusFilter === "new") setStatusFilter("all")
       notifyHost()
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause))
@@ -731,15 +489,74 @@ function App() {
     await loadStatus(normalized)
   }
 
-  function toggleOffline() {
-    const next = !localOnly
+  function setOfflineMode(next: boolean) {
     setLocalOnly(next)
     localStorage.setItem(OFFLINE_STORAGE_KEY, String(next))
-    setSettingsOpen(false)
   }
 
-  async function runAction(item: Capability, action: Action) {
-    const current = operations[item.id]
+  useEffect(() => {
+    if (!settingsOpen || preview) return
+    requestJson<StorageUsage>("/dsh-cc/api/storage", { headers: { accept: "application/json" } })
+      .then(setStorage)
+      .catch(() => undefined)
+  }, [settingsOpen, preview])
+
+  function watchOperation(operationId: string, initial: Operation, onUpdate: (next: Operation) => void): Promise<Operation> {
+    if (initial.terminal) return Promise.resolve(initial)
+    return new Promise((resolveOp, rejectOp) => {
+      let current = initial
+      let settled = false
+      const finish = (err: unknown, op?: Operation) => {
+        if (settled) return
+        settled = true
+        if (err) rejectOp(err)
+        else resolveOp(op ?? current)
+      }
+      const fallbackPoll = async () => {
+        try {
+          let op = current
+          while (!op.terminal) {
+            await new Promise(resolve => window.setTimeout(resolve, 500))
+            const next = await requestJson<{ operation: Operation }>(`/dsh-cc/api/operations/${encodeURIComponent(operationId)}`, {
+              headers: { accept: "application/json" },
+            })
+            op = { ...next.operation, id: operationId }
+            current = op
+            onUpdate(op)
+          }
+          finish(null, op)
+        } catch (cause) {
+          finish(cause)
+        }
+      }
+      if (typeof window.EventSource !== "function") {
+        void fallbackPoll()
+        return
+      }
+      const source = new EventSource(`/dsh-cc/api/operations/${encodeURIComponent(operationId)}/stream`)
+      source.onmessage = event => {
+        try {
+          const payload = JSON.parse(event.data) as { operation?: Operation }
+          if (!payload.operation) return
+          current = { ...payload.operation, id: operationId }
+          onUpdate(current)
+          if (current.terminal) {
+            source.close()
+            finish(null, current)
+          }
+        } catch {
+          // Ignore malformed frame and fall back if needed.
+        }
+      }
+      source.onerror = () => {
+        source.close()
+        if (!settled) void fallbackPoll()
+      }
+    })
+  }
+
+  const runAction = useCallback(async (item: Capability, action: Action, extraBody?: Record<string, unknown>) => {
+    const current = operationsRef.current[item.id]
     if (current && !current.terminal) return
     setOperations(previous => ({
       ...previous,
@@ -749,30 +566,25 @@ function App() {
       const payload = await requestJson<{ operation: Operation }>(`/dsh-cc/api/actions/${action}`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-dsh-cc": "1" },
-        body: JSON.stringify({ serverUrl: activeServerUrl, itemId: item.id }),
+        body: JSON.stringify({ serverUrl: activeServerUrl, itemId: item.id, ...(extraBody ?? {}) }),
       })
-      let operation = { ...payload.operation, id: payload.operation.id }
-      setOperations(previous => ({ ...previous, [item.id]: operation }))
-      while (!operation.terminal) {
-        await new Promise(resolve => window.setTimeout(resolve, 500))
-        const next = await requestJson<{ operation: Operation }>(`/dsh-cc/api/operations/${encodeURIComponent(operation.id!)}`, {
-          headers: { accept: "application/json" },
-        })
-        operation = { ...next.operation, id: operation.id }
-        setOperations(previous => ({ ...previous, [item.id]: operation }))
-      }
+      const started = { ...payload.operation, id: payload.operation.id }
+      setOperations(previous => ({ ...previous, [item.id]: started }))
+      const operation = await watchOperation(started.id!, started, next => {
+        setOperations(previous => ({ ...previous, [item.id]: next }))
+      })
       await loadStatus(activeServerUrl, true)
       if (
         refreshBridge.reload
         && operation.status === "ready"
         && operation.activation === "applied"
-        && ["install", "update"].includes(operation.action)
+        && ["install", "update", "switch-version"].includes(operation.action)
         && item.type === "plugin"
       ) {
-        const next = new Map(refreshRequired)
+        const next = new Map(refreshRequiredRef.current)
         next.set(item.id, {
-          action: operation.action as "install" | "update",
-          version: item.version,
+          action: operation.action === "install" ? "install" : "update",
+          version: typeof extraBody?.targetVersion === "string" ? extraBody.targetVersion : item.version,
           at: Date.now(),
         })
         setRefreshRequired(next)
@@ -795,19 +607,114 @@ function App() {
         },
       }))
     }
+  }, [activeServerUrl, localOnly, refreshBridge.reload])
+
+  const switchVersion = useCallback(async (item: Capability, targetVersion: string) => {
+    await runAction(item, "switch-version", { targetVersion, confirm: true })
+  }, [runAction])
+
+  async function runStorageGc() {
+    if (gcBusy || preview) return
+    setGcBusy(true)
+    try {
+      const result = await requestJson<{ reclaimedBytes: number; removedCount: number; storage: StorageUsage }>("/dsh-cc/api/storage/gc", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+        body: JSON.stringify({}),
+      })
+      setStorage(result.storage)
+      toast.success(
+        result.removedCount > 0
+          ? `已清理 ${result.removedCount} 项过期缓存，释放 ${formatBytes(result.reclaimedBytes)}`
+          : "当前没有可清理的过期缓存",
+      )
+    } catch (cause) {
+      toast.error(`清理失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setGcBusy(false)
+    }
   }
 
-  async function toggleCapability(item: Capability, enabled: boolean) {
-    const current = operations[item.id]
+  async function resetCatalogCache() {
+    if (catalogResetBusy || preview || !activeServerUrl) return
+    if (!window.confirm("重置目录缓存会清除本机记录的目录修订号基准并立即重新拉取目录（不会影响已安装能力）。仅在确认内网服务器已迁移或重建时执行，确认继续？")) return
+    setCatalogResetBusy(true)
+    try {
+      const payload = await requestJson<StatusPayload>("/dsh-cc/api/catalog/reset-cache", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+        body: JSON.stringify({ serverUrl: activeServerUrl, confirm: true }),
+      })
+      applyStatus(payload)
+      if (payload.online) toast.success("目录缓存已重置并完成同步")
+      else toast.error(payload.onlineError || "目录缓存已重置，但暂无法连接目录服务器")
+    } catch (cause) {
+      toast.error(`重置失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setCatalogResetBusy(false)
+    }
+  }
+
+  async function copyDiagnostics() {
+    if (diagBusy || preview) return
+    setDiagBusy(true)
+    try {
+      const report = await requestJson<unknown>("/dsh-cc/api/diagnostics", { headers: { accept: "application/json" } })
+      if (await copyText(JSON.stringify(report, null, 2))) toast.success("脱敏诊断报告已复制到剪贴板")
+      else toast.error("当前环境限制自动复制，请使用导出 JSON")
+    } catch (cause) {
+      toast.error(`生成诊断报告失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setDiagBusy(false)
+    }
+  }
+
+  async function downloadDiagnostics() {
+    if (diagBusy || preview) return
+    setDiagBusy(true)
+    try {
+      const report = await requestJson<unknown>("/dsh-cc/api/diagnostics", { headers: { accept: "application/json" } })
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json;charset=utf-8" })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      anchor.href = url
+      anchor.download = `dsh-cc-diagnostics-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.append(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+      toast.success("诊断报告已导出")
+    } catch (cause) {
+      toast.error(`导出诊断报告失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setDiagBusy(false)
+    }
+  }
+
+  async function updateAllCapabilities() {
+    if (batchUpdating || recoveryRequired || updatableItems.length === 0) return
+    setBatchUpdating(true)
+    try {
+      for (const item of updatableItems) {
+        await runAction(item, "update")
+      }
+      toast.success(`已完成 ${updatableItems.length} 项能力更新检查`)
+    } finally {
+      setBatchUpdating(false)
+    }
+  }
+
+  const toggleCapability = useCallback(async (item: Capability, enabled: boolean) => {
+    const current = operationsRef.current[item.id]
     if (current && !current.terminal) return
     setLocalStates(previous => ({
       ...previous,
       [item.id]: { ...(previous[item.id] ?? { installed: true }), enabled },
     }))
     await runAction(item, enabled ? "enable" : "disable")
-  }
+  }, [runAction])
 
-  function requestReload(item: Capability, refresh: RequiredRefresh) {
+  const requestReload = useCallback((item: Capability, refresh: RequiredRefresh) => {
     if (window.parent === window) {
       toast.error("请从 DSH 侧栏打开能力中心后再刷新。")
       return
@@ -820,9 +727,27 @@ function App() {
       action: refresh.action,
       origin: window.location.origin,
     }, window.location.origin)
+  }, [])
+
+  async function resolveRecoveryLock() {
+    if (resolvingRecovery || preview) return
+    setResolvingRecovery(true)
+    try {
+      await requestJson("/dsh-cc/api/recovery/resolve", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+        body: JSON.stringify({ confirm: true }),
+      })
+      await loadStatus()
+      toast.success("已归档异常记录并与本机环境重新对齐")
+    } catch (cause) {
+      toast.error(`解除恢复锁定失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setResolvingRecovery(false)
+    }
   }
 
-  async function restartHost() {
+  const restartHost = useCallback(async () => {
     if (restartPending) return
     setRestartPending(true)
     setRestartError("")
@@ -839,10 +764,9 @@ function App() {
     } finally {
       setRestartPending(false)
     }
-  }
+  }, [restartPending])
 
-  async function openTrial(item: Capability) {
-    if (draftAttempts[item.id]?.status === "pending") return
+  const openTrial = useCallback(async (item: Capability) => {
     if (window.parent === window) {
       setDraftAttempts(previous => ({
         ...previous,
@@ -877,6 +801,7 @@ function App() {
         prompt: payload.prompt,
         origin: window.location.origin,
       }, window.location.origin)
+      setSelectedId(null)
     } catch (cause) {
       window.clearTimeout(timer)
       pendingDrafts.current.delete(requestId)
@@ -885,7 +810,7 @@ function App() {
         [item.id]: { status: "error", message: cause instanceof Error ? cause.message : String(cause) },
       }))
     }
-  }
+  }, [activeServerUrl])
 
   async function checkCore() {
     if (!activeServerUrl || coreBusy) return
@@ -955,45 +880,33 @@ function App() {
 
   function openFeedback() {
     if (!feedbackEmail) return
-    const body = [
-      "反馈类型（问题 / 需求）",
-      "",
-      "",
-      "相关能力及版本",
-      "",
-      "",
-      "Windows 版本",
-      "Windows 7 / Windows 10：",
-      "",
-      "DSH 版本",
-      "",
-      "",
-      "复现步骤",
-      "",
-      "",
-      "实际结果",
-      "",
-      "",
-      "期望结果",
-      "",
-      "",
-      "截图",
-      "请在此说明并作为附件添加。",
-      "",
-      "能力中心核心",
-      core?.activeVersion ? `v${core.activeVersion}` : "未知",
-    ].join("\r\n").slice(0, 8_000)
+    const body = buildFeedbackTemplate(core?.activeVersion)
     const anchor = document.createElement("a")
     anchor.href = `mailto:${feedbackEmail}?subject=${encodeURIComponent("[能力中心反馈] 问题或需求")}&body=${encodeURIComponent(body)}`
     anchor.style.display = "none"
     document.body.append(anchor)
     anchor.click()
     anchor.remove()
-    setFeedbackOpen(false)
+    setFeedbackHint("已尝试拉起系统默认邮件应用；若内网终端未弹出邮件窗口，请点击“复制邮箱与模板”通过内网邮箱发送。")
+  }
+
+  async function copyFeedbackTemplate() {
+    const content = [
+      feedbackEmail ? `收件邮箱：${feedbackEmail}` : "",
+      "邮件主题：[能力中心反馈] 问题或需求",
+      "",
+      buildFeedbackTemplate(core?.activeVersion),
+    ].filter(Boolean).join("\r\n")
+    if (await copyText(content)) {
+      setFeedbackHint("反馈邮箱与模板已复制到剪贴板。")
+      toast.success("反馈模板已复制")
+    } else {
+      setFeedbackHint("当前环境限制自动复制，请手动记录上方邮箱地址。")
+    }
   }
 
   const unread = updates.unread?.length ?? 0
-  const updateCount = Object.keys(updates.items ?? {}).length
+  const updateCount = updatableItems.length || Object.keys(updates.items ?? {}).length
   const revokedCount = updates.revoked?.length ?? 0
   const activeCoreVersion = core?.activeVersion ?? core?.version
   const corePending = core?.pending?.version
@@ -1006,7 +919,7 @@ function App() {
   const aiSearchReady = aiSearchCurrent && aiSearch.status === "ready"
   const aiSearchFailed = aiSearchCurrent && aiSearch.status === "error"
   const aiSearchStopped = aiSearchCurrent && aiSearch.status === "stopped"
-  const aiCanClear = aiSearchReady
+  const aiCanClear = normalizedQuery !== "" && !aiSearchLoading && (aiSearchReady || aiSearchFailed || aiSearchStopped)
   const aiStatusText = aiSearchLoading
     ? "AI 正在读取能力清单并筛选…"
     : aiSearchReady
@@ -1014,28 +927,30 @@ function App() {
       : aiSearchFailed
         ? `AI 筛选失败：${aiSearch.error || "请重试。"}`
         : aiSearchStopped
-          ? "已停止 AI 筛选，可重新发送"
+          ? "已停止 AI 筛选，可重新发送或清空"
           : normalizedQuery
             ? "按回车或点击发送，让 DSH 默认模型筛选"
             : "输入任务后按回车或点击发送"
 
+  const coreCheckSummary = coreCheck
+    ? coreCheck.updateAvailable && coreCheck.latestVersion
+      ? `发现核心 ${coreCheck.latestVersion}`
+      : coreCheck.latestVersion === null
+        ? "目录没有兼容的核心版本"
+        : compareVersions(coreCheck.currentVersion, coreCheck.latestVersion) > 0
+          ? `当前核心 ${coreCheck.currentVersion} 高于目录版本`
+          : `核心 ${coreCheck.currentVersion} 已是最新版本`
+    : ""
+
+  const showCoreBanner = !preview && Boolean(corePending || coreError || coreCheck?.updateAvailable)
   const noticeTitle = corePending
     ? `核心 ${corePending} 已暂存`
-    : coreError?.title
-      ?? (coreCheck?.updateAvailable
-        ? `发现核心 ${coreCheck.latestVersion}`
-        : coreCheck
-          ? coreCheck.latestVersion === null
-            ? "目录没有兼容的核心版本"
-            : compareVersions(coreCheck.currentVersion, coreCheck.latestVersion) > 0
-              ? `当前核心 ${coreCheck.currentVersion} 高于目录版本`
-              : `核心 ${coreCheck.currentVersion} 已是最新版本`
-          : "")
+    : coreError?.title ?? (coreCheck?.updateAvailable ? `发现核心 ${coreCheck.latestVersion}` : "")
 
   return (
     <>
       <main className="mx-auto min-h-screen w-full max-w-6xl px-4 py-5 md:px-6 md:py-7">
-        <header className="flex flex-wrap items-start justify-between gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="grid size-10 place-items-center rounded-xl border border-border bg-card text-foreground">
               <Blocks className="size-5" />
@@ -1043,140 +958,142 @@ function App() {
             <div>
               <h1 className="text-xl font-semibold tracking-[-0.025em]">能力中心</h1>
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span className={cn("size-1.5 rounded-full", online ? "bg-emerald-500" : "bg-muted-foreground")} />
-                {preview ? "本地预览" : loading ? "正在同步" : localOnly ? "仅本机" : online ? "目录已连接" : "目录不可用"}
+                <span className={cn("size-1.5 rounded-full", online ? "bg-[var(--success)]" : localOnly ? "bg-[var(--warning)]" : "bg-muted-foreground")} />
+                {preview ? "本地预览" : loading ? "正在同步" : localOnly ? "仅本机离线模式" : online ? "目录已连接" : "目录不可用"}
                 {activeCoreVersion && <span>· 核心 v{activeCoreVersion}</span>}
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void checkCore()} disabled={!activeServerUrl || coreBusy !== null}>
-              <RefreshCw className={cn(coreBusy === "check" && "animate-spin")} />
-              检查核心
-            </Button>
-            {coreCheck?.updateAvailable && !corePending && (
-              <Button size="sm" onClick={() => void stageCore()} disabled={coreBusy !== null}>
-                <Download />
-                下载
-              </Button>
-            )}
             <Button
               variant="outline"
               size="icon"
-              onClick={() => setFeedbackOpen(true)}
-              aria-label="反馈问题或需求"
+              onClick={() => void loadStatus()}
+              disabled={loading}
+              aria-label="刷新能力列表"
+              title="刷新能力列表"
             >
-              <MessageSquare />
+              <RefreshCw className={cn("size-4", loading && "animate-spin")} />
             </Button>
-            <Button variant="outline" size="icon" onClick={() => setSettingsOpen(true)} aria-label="打开设置">
-              <Settings />
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => {
+                setFeedbackHint("")
+                setFeedbackOpen(true)
+              }}
+              aria-label="反馈问题或需求"
+              title="反馈问题或需求"
+            >
+              <MessageSquare className="size-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="打开设置"
+              title="打开设置"
+            >
+              <Settings className="size-4" />
             </Button>
           </div>
         </header>
 
-        <div className="mt-4 space-y-3">
-          {preview && (
-            <Alert variant="info">
-              <AlertTitle>本地预览</AlertTitle>
-              <AlertDescription>可以查看界面；安装、更新和宿主刷新需要在 DSH 中执行。</AlertDescription>
-            </Alert>
-          )}
-          {legacyManagerEnabled && (
-            <Alert variant="warning">
-              <AlertTitle>检测到旧版管理器</AlertTitle>
-              <AlertDescription>请在 DSH 插件页停用并移除 capability-center-demo 一次。</AlertDescription>
-            </Alert>
-          )}
-          {recoveryRequired && (
-            <Alert variant="destructive">
-              <AlertTitle>需要恢复确认</AlertTitle>
-              <AlertDescription>{recoveryMessages.join("；") || "检测到未完成操作，已停止自动修改。"}</AlertDescription>
-            </Alert>
-          )}
-          {(unread > 0 || updateCount > 0 || revokedCount > 0 || updates.stale) && (
-            <Alert>
-              <AlertTitle>目录动态</AlertTitle>
-              <AlertDescription className="flex flex-wrap items-center gap-2">
-                <span>
-                  {[
-                    unread ? `${unread} 项新能力` : "",
-                    updateCount ? `${updateCount} 项可更新` : "",
-                    revokedCount ? `${revokedCount} 项被撤回` : "",
-                    updates.stale ? "正在使用上次确认的数据" : "",
-                  ].filter(Boolean).join(" · ")}
-                </span>
-                {unread > 0 && (
-                  <>
-                    <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setFilter("new")}>查看上新</Button>
-                    <Button variant="link" size="sm" className="h-auto p-0" onClick={() => void markNewRead()}>全部已读</Button>
-                  </>
-                )}
-              </AlertDescription>
-            </Alert>
-          )}
-          {noticeTitle && !preview && (
-            <Alert variant={coreError ? "destructive" : corePending ? "info" : "default"}>
-              <AlertTitle>{noticeTitle}</AlertTitle>
-              <AlertDescription className="flex flex-wrap items-center gap-2">
-                <span>{coreError?.detail ?? (corePending ? "下载已完成，需要激活后生效。" : "")}</span>
-                {corePending && refreshBridge.coreActivation && (
-                  <Button size="sm" onClick={() => void activateCore()} disabled={coreBusy !== null}>
-                    {coreBusy === "activate" ? "正在切换" : "刷新生效"}
-                  </Button>
-                )}
-                {corePending && !refreshBridge.coreActivation && canRestart && (
-                  <Button size="sm" onClick={() => void restartHost()} disabled={restartPending}>
-                    {restartPending ? "正在重启" : "重启 DSH"}
-                  </Button>
-                )}
-                {restartError && <span className="text-xs">{restartError}</span>}
-              </AlertDescription>
-            </Alert>
-          )}
-          {onlineError && (
-            <Alert>
-              <AlertTitle>目录暂时不可用</AlertTitle>
-              <AlertDescription>{onlineError}。已安装能力仍可在本机管理。</AlertDescription>
-            </Alert>
-          )}
-        </div>
+        <StatusBanners
+          preview={preview}
+          localOnly={localOnly}
+          serverUrl={serverUrl}
+          legacyManagerEnabled={legacyManagerEnabled}
+          recoveryRequired={recoveryRequired}
+          recoveryMessages={recoveryMessages}
+          resolvingRecovery={resolvingRecovery}
+          updates={updates}
+          unread={unread}
+          updateCount={updateCount}
+          revokedCount={revokedCount}
+          statusFilter={statusFilter}
+          updatableCount={updatableItems.length}
+          batchUpdating={batchUpdating}
+          showCoreBanner={showCoreBanner}
+          noticeTitle={noticeTitle}
+          coreError={coreError}
+          corePending={corePending}
+          coreCheck={coreCheck}
+          activeCoreVersion={activeCoreVersion}
+          coreBusy={coreBusy}
+          refreshBridge={refreshBridge}
+          canRestart={canRestart}
+          restartPending={restartPending}
+          restartError={restartError}
+          onlineError={onlineError}
+          catalogResetBusy={catalogResetBusy}
+          onSetOfflineMode={setOfflineMode}
+          onResolveRecovery={() => void resolveRecoveryLock()}
+          onSetStatusFilter={setStatusFilter}
+          onMarkNewRead={() => void markNewRead()}
+          onUpdateAll={() => void updateAllCapabilities()}
+          onStageCore={() => void stageCore()}
+          onActivateCore={() => void activateCore()}
+          onRestartHost={() => void restartHost()}
+          onRetryStatus={() => void loadStatus()}
+          onResetCatalogCache={() => void resetCatalogCache()}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
 
         <section className="mt-6">
-          <div className="mb-3 flex items-end justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold">能力</h2>
-              <p className="text-sm text-muted-foreground">
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="text-base font-semibold tracking-[-0.01em]">能力</h2>
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {loading
-                  ? "正在读取"
+                  ? "正在读取…"
                   : error
                     ? "读取失败"
-                    : `${visibleItems.length} 项`}
-              </p>
+                    : `显示 ${visibleItems.length} / ${publicCatalog.length} 项`}
+              </span>
             </div>
+            {(typeFilter !== "all" || statusFilter !== "all" || normalizedQuery !== "") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-muted-foreground"
+                onClick={() => {
+                  setTypeFilter("all")
+                  setStatusFilter("all")
+                  clearAiSearch()
+                }}
+              >
+                重置筛选
+              </Button>
+            )}
           </div>
 
           <div className="grid gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
             <div>
               <form
-                className={cn("capability-search", aiFilter && "capability-search--ai")}
+                className={cn(
+                  "capability-search",
+                  aiFilter && "capability-search--ai",
+                  aiSearchLoading && "capability-search--ai-loading",
+                )}
                 onSubmit={event => void runAiSearch(event)}
               >
                 <label htmlFor="capability-search" className="sr-only">搜索能力</label>
                 <Search className="pointer-events-none absolute left-3 top-1/2 z-[2] size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   id="capability-search"
-                  className={cn("capability-search__input h-10 pl-9", aiFilter && "pr-12")}
+                  className={cn("capability-search__input h-10 pl-9", (aiFilter || normalizedQuery !== "") && "pr-12")}
                   type="search"
                   value={query}
                   onChange={event => changeQuery(event.target.value)}
                   maxLength={1000}
                   onKeyDown={event => {
-                    if (event.key === "Escape") changeQuery("")
+                    if (event.key === "Escape") clearAiSearch()
                   }}
                   aria-describedby={aiFilter ? "ai-search-status" : undefined}
-                  placeholder={aiFilter ? "描述任务，按回车让 AI 筛选" : "搜索能力"}
+                  placeholder={aiFilter ? "描述任务，按回车让 AI 筛选" : "按名称、能力 ID 或用途搜索（快捷键 /）"}
                 />
-                {aiFilter && (
+                {aiFilter ? (
                   <Button
                     type={aiSearchLoading || aiCanClear ? "button" : "submit"}
                     variant="ghost"
@@ -1201,14 +1118,26 @@ function App() {
                   >
                     {aiSearchLoading ? <Square className="fill-current" /> : aiCanClear ? <X /> : <Send />}
                   </Button>
-                )}
+                ) : normalizedQuery !== "" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-1 top-1/2 z-[3] size-8 -translate-y-1/2 rounded-md"
+                    onClick={() => changeQuery("")}
+                    aria-label="清空搜索"
+                    title="清空搜索"
+                  >
+                    <X />
+                  </Button>
+                ) : null}
               </form>
               {aiFilter && (
                 <p
                   id="ai-search-status"
                   className={cn(
                     "mt-1.5 text-xs leading-5",
-                    aiSearchReady ? "text-emerald-600" : aiSearchFailed ? "text-destructive" : "text-muted-foreground",
+                    aiSearchReady ? "text-[var(--success)]" : aiSearchFailed ? "text-destructive" : "text-muted-foreground",
                   )}
                   aria-live="polite"
                   title={aiSearchFailed ? aiSearch.error : undefined}
@@ -1217,22 +1146,23 @@ function App() {
                 </p>
               )}
             </div>
-            <div className="flex min-h-10 items-center justify-between gap-3 px-1 md:justify-start">
+            <div className="flex min-h-10 items-center justify-between gap-2.5 px-1 md:justify-start">
               <div className="flex items-center gap-1.5">
                 <Sparkles className={cn(
                   "size-4",
                   aiFilter ? "text-primary" : "text-muted-foreground",
                   aiSearchLoading && "animate-pulse",
                 )} />
-                <Label htmlFor="ai-filter">AI 筛选</Label>
-                <Tooltip>
+                <Label htmlFor="ai-filter" className="cursor-pointer">AI 筛选</Label>
+                <Tooltip open={aiHelpOpen} onOpenChange={setAiHelpOpen}>
                   <TooltipTrigger asChild>
                     <button
                       type="button"
                       aria-label="AI 筛选说明"
-                      className="grid size-5 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+                      onClick={() => setAiHelpOpen(previous => !previous)}
+                      className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
-                      <CircleHelp className="size-3.5" />
+                      <CircleHelp className="size-4" />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" align="end">
@@ -1242,288 +1172,169 @@ function App() {
               </div>
               <Switch
                 id="ai-filter"
+                aria-label="启用 AI 筛选"
                 checked={aiFilter}
                 onCheckedChange={changeAiFilter}
               />
             </div>
           </div>
 
-          <div className="mt-3 overflow-x-auto pb-1">
-            <Tabs value={filter} onValueChange={value => setFilter(value as Filter)}>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <Tabs value={typeFilter} onValueChange={value => setTypeFilter(value as TypeFilter)}>
               <TabsList className="h-auto flex-wrap justify-start">
-                {filterItems.map(item => (
-                  <TabsTrigger key={item.value} value={item.value}>{item.label}</TabsTrigger>
+                {availableTypeFilters.map(entry => (
+                  <TabsTrigger key={entry.value} value={entry.value} className="h-8 px-3">
+                    {entry.label}
+                  </TabsTrigger>
                 ))}
               </TabsList>
             </Tabs>
+
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按本机状态筛选">
+              {statusFilters.map(entry => {
+                const count = statusCounts[entry.value]
+                const active = statusFilter === entry.value
+                return (
+                  <button
+                    key={entry.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStatusFilter(current => current === entry.value ? "all" : entry.value)}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "border-[var(--info-border)] bg-[var(--info-bg)] font-semibold text-primary"
+                        : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    <span>{entry.label}</span>
+                    <span className={cn(
+                      "rounded px-1.5 py-0.5 text-[11px] leading-none tabular-nums",
+                      active ? "bg-primary/15 text-primary" : "bg-muted text-foreground",
+                    )}>
+                      {count}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           {error ? (
-            <div className="mt-3 rounded-xl border border-destructive/25 bg-card p-8 text-center">
+            <div className="mt-3 rounded-xl border border-[var(--destructive-border)] bg-card p-8 text-center">
               <CircleAlert className="mx-auto mb-3 size-7 text-destructive" />
               <div className="font-medium">读取失败</div>
               <p className="mt-1 text-sm text-muted-foreground">{error}</p>
-              <Button className="mt-4" variant="outline" onClick={() => void loadStatus()}>重试</Button>
+              <div className="mt-4 flex justify-center gap-2">
+                <Button variant="outline" onClick={() => void loadStatus()}>重试</Button>
+                <Button variant="ghost" onClick={() => setSettingsOpen(true)}>检查设置</Button>
+              </div>
             </div>
-          ) : loading && catalog.length === 0 ? (
+          ) : loading && publicCatalog.length === 0 ? (
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               {[0, 1, 2, 3].map(value => <div key={value} className="h-44 animate-pulse rounded-xl border bg-card" />)}
             </div>
           ) : visibleItems.length === 0 ? (
             <div className="mt-3 rounded-xl border bg-card p-10 text-center">
               <Unplug className="mx-auto mb-3 size-8 text-muted-foreground/60" />
-              <div className="font-medium">{catalog.length === 0 ? "当前没有可用能力" : "没有匹配的能力"}</div>
+              <div className="font-medium">
+                {publicCatalog.length === 0
+                  ? (onlineError ? "当前无法连接能力目录" : "当前没有可用能力")
+                  : "没有匹配的能力"}
+              </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {catalog.length === 0 ? "目录发布能力后会显示在这里。" : "清除搜索或切换筛选条件。"}
+                {publicCatalog.length === 0
+                  ? (onlineError ? "请检查内网连接，或打开右上角设置核对分发服务器地址。" : "目录发布能力后会显示在这里。")
+                  : "可清空搜索词或切换上方类型与状态筛选。"}
               </p>
+              {publicCatalog.length === 0 && onlineError && (
+                <div className="mt-4 flex justify-center gap-2">
+                  <Button variant="outline" size="sm" onClick={() => void loadStatus()}>重试</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>打开设置</Button>
+                </div>
+              )}
             </div>
           ) : (
             <ol className="mt-3 grid gap-3 md:grid-cols-2">
-              {visibleItems.map(item => {
-                const local = localState(item)
-                const status = statusFor(item)
-                const operation = operations[item.id]
-                const draft = draftAttempts[item.id]
-                const refresh = refreshRequired.get(item.id)
-                const updating = operation && !operation.terminal
-                const switchable = local.installed && local.togglable !== false && !item.revoked
-                return (
-                  <li key={item.id}>
-                    <Card className="h-full border-border bg-card transition-colors duration-150 hover:border-border-strong">
-                      <CardContent className="flex h-full flex-col p-5">
-                        <button
-                          className="text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={() => setSelected(item)}
-                          aria-label={`查看 ${item.name} 详情`}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex min-w-0 gap-3">
-                              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground">
-                                <FileCode2 className="size-4" />
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="truncate font-semibold">{item.name}</span>
-                                  {updates.unread?.includes(item.id) && <Badge>上新</Badge>}
-                                </div>
-                                <div className="mt-1 text-xs text-muted-foreground">
-                                  {item.category === "mcp" ? "MCP" : typeLabels[item.type]} · v{local.currentVersion ?? item.version}
-                                </div>
-                              </div>
-                            </div>
-                            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                          </div>
-                          <p className="mt-3 line-clamp-3 text-sm leading-6 text-muted-foreground">{item.description}</p>
-                        </button>
-
-                        <div className="mt-4 flex items-center justify-between gap-3">
-                          <Badge variant={status.tone} title={status.detail}>{status.label}</Badge>
-                          {switchable && (
-                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                              <span>{local.enabled === false ? "已停用" : "已启用"}</span>
-                              <Switch
-                                checked={local.enabled !== false}
-                                disabled={Boolean(updating)}
-                                aria-label={`${local.enabled === false ? "启用" : "停用"} ${item.name}`}
-                                onCheckedChange={enabled => void toggleCapability(item, enabled)}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        {updating && (
-                          <div className="mt-4 space-y-2">
-                            <div className="flex justify-between gap-2 text-xs">
-                              <span>{operation.phase}</span>
-                              <span>{Math.round(operation.progress * 100)}%</span>
-                            </div>
-                            <Progress value={operation.progress * 100} />
-                          </div>
-                        )}
-                        {operation?.status === "failed" && (
-                          <p className="mt-3 text-xs text-destructive">{operation.error ?? operation.phase}</p>
-                        )}
-                        {draft && <p className={cn("mt-3 text-xs", draft.status === "error" ? "text-destructive" : "text-muted-foreground")}>{draft.message}</p>}
-
-                        <div className="mt-auto flex flex-wrap justify-end gap-2 pt-4">
-                          {refresh && local.ready && (
-                            refreshBridge.reload
-                              ? <Button size="sm" onClick={() => requestReload(item, refresh)}>刷新页面生效</Button>
-                              : <span className="text-xs text-muted-foreground">已生效，请手动刷新页面</span>
-                          )}
-                          {!refresh && !local.installed && (
-                            <Button size="sm" disabled={!online || Boolean(updating)} onClick={() => void runAction(item, "install")}>
-                              {operation?.action === "install" && updating ? "安装中" : "安装"}
-                            </Button>
-                          )}
-                          {!refresh && local.installed && updateAvailable(item) && (
-                            <Button size="sm" disabled={Boolean(updating)} onClick={() => void runAction(item, "update")}>
-                              {operation?.action === "update" && updating ? "更新中" : "更新"}
-                            </Button>
-                          )}
-                          {!refresh && local.installed && local.ready && !item.revoked && item.trialAvailable !== false && (
-                            <Button size="sm" variant="outline" onClick={() => void openTrial(item)} disabled={draft?.status === "pending"}>
-                              <ExternalLink />
-                              去使用
-                            </Button>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </li>
-                )
-              })}
+              {visibleItems.map(item => (
+                <CapabilityCard
+                  key={item.id}
+                  item={item}
+                  local={localStates[item.id] ?? {}}
+                  online={online}
+                  isUnread={Boolean(updates.unread?.includes(item.id))}
+                  operation={operations[item.id]}
+                  draft={draftAttempts[item.id]}
+                  refresh={refreshRequired.get(item.id)}
+                  refreshBridge={refreshBridge}
+                  recoveryRequired={recoveryRequired}
+                  canRestart={canRestart}
+                  restartPending={restartPending}
+                  catalogById={catalogById}
+                  refreshRequired={refreshRequired}
+                  onSelect={setSelectedId}
+                  onToggle={(item, enabled) => void toggleCapability(item, enabled)}
+                  onRunAction={(target, action) => void runAction(target, action)}
+                  onUninstall={setUninstallTarget}
+                  onRequestReload={requestReload}
+                  onRestartHost={() => void restartHost()}
+                  onOpenTrial={target => void openTrial(target)}
+                />
+              ))}
             </ol>
           )}
         </section>
-
       </main>
 
-      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>设置</DialogTitle>
-            <DialogDescription>目录连接和离线管理</DialogDescription>
-          </DialogHeader>
-          <form className="space-y-4" onSubmit={saveServer}>
-            <div className="space-y-2">
-              <Label htmlFor="server-url">分发服务器地址</Label>
-              <Input
-                id="server-url"
-                type="url"
-                value={serverUrl}
-                disabled={catalogUrlLocked || preview}
-                onChange={event => setServerUrl(event.target.value)}
-                spellCheck={false}
-              />
-              <p className={cn("text-xs leading-5", settingsError ? "text-destructive" : "text-muted-foreground")}>
-                {settingsError || (catalogUrlLocked
-                  ? "该地址由部署配置。"
-                  : "通常使用包内默认地址，无需修改。")}
-              </p>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={preview || !serverUrl} onClick={toggleOffline}>
-                {localOnly ? "返回目录" : "离线管理"}
-              </Button>
-              <Button disabled={catalogUrlLocked || preview}>
-                <Server />
-                保存并刷新
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        serverUrl={serverUrl}
+        onServerUrlChange={setServerUrl}
+        catalogUrlLocked={catalogUrlLocked}
+        preview={preview}
+        settingsError={settingsError}
+        localOnly={localOnly}
+        onOfflineModeChange={setOfflineMode}
+        activeCoreVersion={activeCoreVersion}
+        coreError={coreError}
+        coreCheckSummary={coreCheckSummary}
+        activeServerUrl={activeServerUrl}
+        coreBusy={coreBusy}
+        storage={storage}
+        gcBusy={gcBusy}
+        diagBusy={diagBusy}
+        catalogResetBusy={catalogResetBusy}
+        onCheckCore={() => void checkCore()}
+        onRunGc={() => void runStorageGc()}
+        onResetCatalogCache={() => void resetCatalogCache()}
+        onCopyDiagnostics={() => void copyDiagnostics()}
+        onDownloadDiagnostics={() => void downloadDiagnostics()}
+        onSaveServer={event => void saveServer(event)}
+      />
 
-      <Dialog open={selected !== null} onOpenChange={open => !open && setSelected(null)}>
-        <DialogContent className="max-w-2xl">
-          {selected && (() => {
-            const local = localState(selected)
-            const status = statusFor(selected)
-            const operation = operations[selected.id]
-            return (
-              <>
-                <DialogHeader>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <DialogTitle>{selected.name}</DialogTitle>
-                    <Badge variant={status.tone}>{status.label}</Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <DialogDescription>
-                      {selected.category === "mcp" ? "MCP" : typeLabels[selected.type]} · v{local.currentVersion ?? selected.version}
-                    </DialogDescription>
-                    {local.installed && local.togglable !== false && !selected.revoked && (
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <Label htmlFor={`capability-enabled-${selected.id}`}>
-                          {local.enabled === false ? "已停用" : "已启用"}
-                        </Label>
-                        <Switch
-                          id={`capability-enabled-${selected.id}`}
-                          checked={local.enabled !== false}
-                          disabled={Boolean(operation && !operation.terminal)}
-                          onCheckedChange={enabled => void toggleCapability(selected, enabled)}
-                        />
-                      </div>
-                    )}
-                    {local.installed && local.togglable === false && (
-                      <span className="text-xs text-muted-foreground">
-                        {local.toggleHint ?? "该能力不可单独启停"}
-                      </span>
-                    )}
-                  </div>
-                </DialogHeader>
-                <div className="min-h-0 space-y-5 overflow-auto">
-                  <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
-                  {operation && (
-                    <div className="rounded-lg border p-4">
-                      <div className="mb-2 flex justify-between gap-2 text-sm">
-                        <span>{operation.status === "failed" ? "操作失败" : operation.phase}</span>
-                        <span>{Math.round(operation.progress * 100)}%</span>
-                      </div>
-                      <Progress value={operation.progress * 100} />
-                      {operation.error && <p className="mt-2 text-xs text-destructive">{operation.error}</p>}
-                      {operation.logs?.length ? (
-                        <details className="mt-3 text-xs text-muted-foreground">
-                          <summary className="cursor-pointer">日志</summary>
-                          <ol className="mt-2 space-y-1">
-                            {operation.logs.map((entry, index) => <li key={index}>{entry.message}</li>)}
-                          </ol>
-                        </details>
-                      ) : null}
-                    </div>
-                  )}
-                  {selected.usage && (
-                    <section>
-                      <h3 className="mb-2 text-sm font-semibold">使用说明</h3>
-                      {selected.usage.steps?.length ? (
-                        <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-muted-foreground">
-                          {selected.usage.steps.map(step => <li key={step}>{step}</li>)}
-                        </ol>
-                      ) : null}
-                      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-[90px_minmax(0,1fr)]">
-                        {selected.usage.inputs && <><dt className="text-muted-foreground">输入</dt><dd>{selected.usage.inputs}</dd></>}
-                        {selected.usage.output && <><dt className="text-muted-foreground">输出</dt><dd>{selected.usage.output}</dd></>}
-                        {selected.usage.example && <><dt className="text-muted-foreground">示例</dt><dd>{selected.usage.example}</dd></>}
-                      </dl>
-                    </section>
-                  )}
-                  <details className="rounded-lg border p-4 text-sm">
-                    <summary className="cursor-pointer font-medium">制品与依赖</summary>
-                    <dl className="mt-3 grid gap-3 sm:grid-cols-[90px_minmax(0,1fr)]">
-                      <dt className="text-muted-foreground">能力 ID</dt><dd className="break-all font-mono text-xs">{selected.id}</dd>
-                      <dt className="text-muted-foreground">来源</dt><dd>{local.source || (selected.delisted ? "本机缓存" : "目录")}</dd>
-                      <dt className="text-muted-foreground">制品</dt><dd className="break-all font-mono text-xs">{selected.artifact?.path ?? "无独立制品"}</dd>
-                      <dt className="text-muted-foreground">依赖</dt><dd>{selected.dependencies?.map(value => `${value.id}@${value.version}`).join("、") || "无"}</dd>
-                    </dl>
-                  </details>
-                </div>
-                <DialogFooter className="flex-wrap">
-                  {local.activation === "restart-required" && canRestart && (
-                    <Button variant="outline" onClick={() => void restartHost()} disabled={restartPending}>
-                      {restartPending ? "正在重启" : "重启 DSH"}
-                    </Button>
-                  )}
-                  {local.activation === "restart-required" && !canRestart && (
-                    <span className="mr-auto self-center text-xs text-muted-foreground">请退出并重新打开 DSH</span>
-                  )}
-                  {local.installed && (
-                    <Button variant="outline" disabled={Boolean(operation && !operation.terminal)} onClick={() => void runAction(selected, "diagnose")}>
-                      <Wrench />
-                      检查与修复
-                    </Button>
-                  )}
-                  {local.installed && !local.preexisting && (
-                    <Button variant="destructive" onClick={() => setUninstallTarget(selected)}>
-                      卸载
-                    </Button>
-                  )}
-                  {local.preexisting && <span className="self-center text-xs text-muted-foreground">卸载需到 DSH 插件页管理</span>}
-                </DialogFooter>
-              </>
-            )
-          })()}
-        </DialogContent>
-      </Dialog>
+      <CapabilityDetailDialog
+        selected={selected}
+        localStates={localStates}
+        online={online}
+        updates={updates}
+        operations={operations}
+        draftAttempts={draftAttempts}
+        refreshRequired={refreshRequired}
+        refreshBridge={refreshBridge}
+        recoveryRequired={recoveryRequired}
+        canRestart={canRestart}
+        restartPending={restartPending}
+        catalogById={catalogById}
+        onClose={() => setSelectedId(null)}
+        onToggle={(item, enabled) => void toggleCapability(item, enabled)}
+        onRunAction={(target, action) => void runAction(target, action)}
+        onSwitchVersion={(target, ver) => void switchVersion(target, ver)}
+        onUninstall={setUninstallTarget}
+        onRequestReload={requestReload}
+        onRestartHost={() => void restartHost()}
+        onOpenTrial={target => void openTrial(target)}
+      />
 
       <AlertDialog open={uninstallTarget !== null} onOpenChange={open => !open && setUninstallTarget(null)}>
         <AlertDialogContent>
@@ -1547,36 +1358,24 @@ function App() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>反馈问题或需求</DialogTitle>
-            <DialogDescription>将打开系统默认邮件应用，并附上预填正文。</DialogDescription>
-          </DialogHeader>
-          <p className="text-sm leading-6 text-muted-foreground">
-            请补充问题及需求、能力版本、Windows/DSH 版本、步骤与结果，并附能说明问题的截图。
-          </p>
-          {!feedbackEmail && <Alert><AlertDescription>反馈邮箱尚未配置。</AlertDescription></Alert>}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setFeedbackOpen(false)}>取消</Button>
-            <Button disabled={!feedbackEmail} onClick={openFeedback}>
-              <Mail />
-              打开邮件
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Toaster richColors position="top-center" closeButton />
+      <FeedbackDialog
+        open={feedbackOpen}
+        onOpenChange={setFeedbackOpen}
+        feedbackEmail={feedbackEmail}
+        feedbackHint={feedbackHint}
+        onCopyTemplate={() => void copyFeedbackTemplate()}
+        onOpenMail={openFeedback}
+      />
+
+      <Toaster theme={theme} richColors position="top-center" closeButton />
     </>
   )
 }
 
-type RequiredRefreshBridge = Pick<RefreshBridge, "reload" | "coreActivation" | "nativeRestart">
-
-import { createRoot } from "react-dom/client"
-
 window.addEventListener("keydown", event => {
-  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return
+  const isSearchShortcut = (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey)
+    || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")
+  if (!isSearchShortcut) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
   const input = document.querySelector<HTMLInputElement>('input[type="search"]')
   if (input) {

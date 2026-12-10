@@ -1,4 +1,4 @@
-import { inflateRawSync } from 'node:zlib'
+import { crc32 as nativeCrc32, inflateRawSync } from 'node:zlib'
 
 const MAX_FILES = 512
 const MAX_UNPACKED_BYTES = 48 * 1024 * 1024
@@ -23,12 +23,18 @@ export function safeRelativePath(value) {
     && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
 }
 
+const CRC32_TABLE = typeof nativeCrc32 === 'function'
+  ? null
+  : Array.from({ length: 256 }, (_, index) => {
+      let crc = index
+      for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0)
+      return crc >>> 0
+    })
+
 function crc32(buffer) {
+  if (typeof nativeCrc32 === 'function') return nativeCrc32(buffer) >>> 0
   let crc = 0xffffffff
-  for (const byte of buffer) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
-  }
+  for (const byte of buffer) crc = (crc >>> 8) ^ CRC32_TABLE[(crc ^ byte) & 0xff]
   return (crc ^ 0xffffffff) >>> 0
 }
 

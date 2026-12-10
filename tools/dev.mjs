@@ -11,11 +11,13 @@ import {
 } from 'node:fs'
 import {
   access,
+  copyFile,
   mkdir,
   readFile,
   readdir,
   realpath,
   rename,
+  rm,
   writeFile,
 } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
@@ -253,7 +255,7 @@ async function responseJson(response, action) {
   return payload
 }
 
-async function seedDevelopmentCatalog({ adminUrl, token, runChild }) {
+async function seedDevelopmentCatalog({ adminUrl, token, runChild, home }) {
   const headers = { authorization: `Bearer ${token}` }
   const initial = await responseJson(await fetch(new URL('api/admin/versions', adminUrl), {
     headers,
@@ -261,8 +263,19 @@ async function seedDevelopmentCatalog({ adminUrl, token, runChild }) {
   }), '读取开发目录')
   if (Array.isArray(initial.versions) && initial.versions.length > 0) return
 
+  // Clearing dev client catalog cache prevents anti-rollback checks from rejecting a freshly seeded lower revision.
+  if (home) await rm(join(home, 'dsh-cc', 'catalog-cache'), { recursive: true, force: true })
+
   console.log('开发目录为空，正在构建并导入官方能力。')
-  const targets = ['auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement']
+  const targets = [
+    'auto-continue',
+    'offline-ocr',
+    'drawio',
+    'genui',
+    'office-enhancement',
+    'ofd-tools',
+    'doc-search',
+  ]
   for (const target of targets) {
     await runChild(process.execPath, [join(root, 'build.mjs'), '--target', target])
     const outputRoot = join(root, 'dist-independent', target)
@@ -448,6 +461,8 @@ async function main() {
     const bootstrapVersion = JSON.parse(
       await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'package.json'), 'utf8'),
     ).version
+    const bootstrapFilename = `dsh-cc-bootstrap-${bootstrapVersion}.tgz`
+    const bootstrapSourcePath = join(root, 'dist-independent', 'center', 'packages', bootstrapFilename)
     const bootstrapPath = await contentAddressedBootstrap(bootstrapVersion)
     if (shuttingDown) return
 
@@ -458,6 +473,11 @@ async function main() {
     const adminToken=configuredAdminToken||randomBytes(32).toString('hex')
     delete baseEnv.CAPABILITY_CENTER_ADMIN_TOKEN
     const configured=process.env.CAPABILITY_CENTER_CATALOG_URL
+    if (!configured) {
+      const adminBootstrapDir = join(adminDataRoot, 'bootstrap')
+      await mkdir(adminBootstrapDir, { recursive: true })
+      await copyFile(bootstrapSourcePath, join(adminBootstrapDir, bootstrapFilename))
+    }
     const distribution = configured ? null : spawnTracked(process.execPath, [join(root,'apps','admin','server.js')], {
       env:{...baseEnv,CAPABILITY_CENTER_ADMIN_TOKEN:adminToken,CAPABILITY_CENTER_ADMIN_HOST:options.host,CAPABILITY_CENTER_ADMIN_PORT:String(options.distributionPort),CAPABILITY_CENTER_ADMIN_DATA:adminDataRoot,CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG:'1'},
       stdio:['ignore','pipe','pipe'],
@@ -516,18 +536,24 @@ async function main() {
     const distributionUrl = await distributionReady
     if (shuttingDown) return
     if (distribution) {
-      await seedDevelopmentCatalog({ adminUrl: distributionUrl, token: adminToken, runChild })
+      await seedDevelopmentCatalog({ adminUrl: distributionUrl, token: adminToken, runChild, home })
       if (shuttingDown) return
     }
+    const bootstrapDownloadUrl = distribution ? `${distributionUrl}bootstrap/${bootstrapFilename}` : null
     await writeFile(runtimeInfoPath,JSON.stringify({
       adminUrl:distributionUrl,
       catalogUrl:distributionUrl,
+      bootstrapUrl:bootstrapDownloadUrl,
+      bootstrapFile:bootstrapSourcePath,
       dshUrl:publicWebUrl,
       dataDir:adminDataRoot,
       tokenFile:configuredAdminToken?'.env:CAPABILITY_CENTER_ADMIN_TOKEN':(distribution?'.dev/admin-token':null),
       updatedAt:new Date().toISOString(),
     },null,2)+'\n',{mode:0o600})
     console.log('开发运行配置：'+runtimeInfoPath)
+    if (!distribution) {
+      console.log('能力中心插件包文件：'+bootstrapSourcePath)
+    }
     const distributionFailure = distribution ? distribution.exit.then(result => {
       if (!shuttingDown) {
         return Promise.reject(new Error(

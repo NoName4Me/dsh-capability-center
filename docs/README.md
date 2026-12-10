@@ -1,19 +1,10 @@
-# 项目文档
+# 文档索引
 
-- [能力中心完整交互文档](capability-center.html)
-- [项目说明](../README.md)
-- [离线能力包协议与架构](architecture/target-design.md)
-- [管理台部署与联调](development/offline-deployment.md)
-- [产品定位](../PRODUCT.md)
-- [宿主兼容与历史实现](../DESIGN.md)
-- [Office 增强技能](../capabilities/office-enhancement/SKILL.md)
+按日常角色只需关注以下 4 份核心文档：
 
-## 技术调研
-
-- [DSH 内置能力清单](research/dsh-builtin-capabilities.md)
-- [DSH rc.2 源码核查](research/dsh-rc2-capability-center.md)
-- [DSH 插件市场方案对比](research/dsh-market-alternatives.md)
-- [DSH 办公能力核查](research/dsh-builtin-office-rc2.md)
-- [WPS 集成评估](research/wps-local-office-integration.md)
-- [离线 OCR](research/dsh-offline-ocr.md)
-- [Draw.io 画布与原生会话](research/dsh-drawio-canvas.md)
+- **[交互式全览指南（推荐浏览器直接打开）](capability-center.html)** — 系统架构、存储模型、生命周期、能力搜索与交付前检查单
+- **[项目说明与命令速查](../README.md)** — 本地开发 `pnpm dev` 与全仓库命令速查
+- **[部署与运维手册](development/offline-deployment.md)** — 离线部署包构建、管理台上线加固、备份迁移、修订号恢复与目标机验收
+- **[离线能力包协议与命名](architecture/target-design.md)** — 上传 ZIP 规范、Bundle/wheelhouse 约束与稳定 ID 规则
+- **[架构设计、生命周期与宿主兼容](../DESIGN.md)** — 核心监督器、操作日志回滚、启停语义与[内网终端环境](../DESIGN.md#内网终端环境)
+- **[Office 增强技能说明](../capabilities/office-enhancement/SKILL.md)** — Office/WPS 本地能力边界与操作说明

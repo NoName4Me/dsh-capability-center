@@ -1415,3 +1415,165 @@ test('管理台上传发布 Skill 和组合后，终端真实下载、安装、�
   assert.equal(service.ledger.get(id),undefined)
  }finally{await service.dispose();await new Promise(r=>server.close(r));store.close();await rm(home,{recursive:true,force:true})}
 })
+
+test('external uninstall in DSH plugin manager reconciles to uninstalled without triggering recovery lock', async () => {
+  const home = await tempRoot('capability-center-external-uninstall-')
+  const v1Bytes = Buffer.from('external-plugin-v1')
+  const v2Bytes = Buffer.from('external-plugin-v2')
+  const makePlugin = (version, bytes) => ({
+    id: 'univer-office',
+    type: 'plugin',
+    name: 'Univer Office',
+    version,
+    description: 'fixture',
+    compatibility: { dsh: '0.2.1-rc.2', os: [process.platform], arch: [process.arch] },
+    artifact: {
+      path: `packages/dsh-cc-univer-office-${version}.tgz`,
+      sha256: sha256(bytes),
+      bytes: bytes.length,
+    },
+    dependencies: [],
+    install: { packageName: 'dsh-cc-univer-office' },
+    checks: [{ type: 'plugin-bundle' }],
+    usage: { steps: ['安装。', '打开文档。'], inputs: '无。', output: '结果。', example: '试用。' },
+    trial: { prompt: '测试插件。' },
+  })
+  const server = await startFileServer(new Map([
+    ['/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.1', v1Bytes)])))],
+    ['/packages/dsh-cc-univer-office-1.0.1.tgz', v1Bytes],
+    ['/packages/dsh-cc-univer-office-1.0.2.tgz', v2Bytes],
+  ]))
+  const context = fakeContext({
+    installBundle: async (spec, installOptions, bundles) => {
+      const version = spec.match(/\d+\.\d+\.\d+/u)?.[0]
+      bundles.set('dsh-cc-univer-office', {
+        name: 'dsh-cc-univer-office',
+        installed: true,
+        enabled: installOptions?.enabled !== false,
+        version,
+        rows: [{ entryId: 'entry-univer' }],
+      })
+      return { application: 'applied', changed: true, stage: 'install', target: 'dsh-cc-univer-office' }
+    },
+    listPlugins: async bundles => {
+      const bundle = bundles.get('dsh-cc-univer-office')
+      return bundle
+        ? [{ entryId: 'entry-univer', enabled: bundle.enabled !== false, fiberPhase: 'active' }]
+        : []
+    },
+    removeBundle: async (name, bundles) => {
+      if (!bundles.has(name)) {
+        return { application: 'failed', error: { code: 'not-found', diagnostic: 'bundle already removed' } }
+      }
+      return { application: 'applied', changed: true, stage: 'remove', target: name }
+    },
+    setBundleEnabled: async (name, enabled, bundles) => {
+      if (!bundles.has(name)) {
+        return { application: 'failed', error: { code: 'not-found', diagnostic: 'bundle already removed' } }
+      }
+      return { application: 'applied', changed: true, stage: 'enable', target: name, enabled }
+    },
+  })
+  const service = serviceFor(home, context)
+  try {
+    await service.initialize()
+    const installed = await installFull(service, server.base, 'univer-office')
+    assert.equal(installed.status, 'ready', installed.error)
+
+    // Catalog moves to 1.0.2 while user manually uninstalls in DSH native Plugin Manager
+    server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.2', v2Bytes)]))))
+    context.bundles.delete('dsh-cc-univer-office')
+
+    // Case 1: User clicks disable BEFORE status refreshes -> clean error, NO recoveryRequired lock
+    const failedDisable = await wait(service, service.startAction('', 'univer-office', 'disable'))
+    assert.equal(failedDisable.status, 'failed')
+    assert.equal(service.recoveryRequired, false)
+
+    // Case 2: User clicks update BEFORE status refreshes -> skips missing removeBundle and installs 1.0.2 cleanly
+    const updated = await wait(service, service.startAction(server.base, 'univer-office', 'update'))
+    assert.equal(updated.status, 'ready', updated.error)
+    assert.equal(service.recoveryRequired, false)
+    assert.equal(service.ledger.get('univer-office').version, '1.0.2')
+
+    // Case 3: User externally uninstalls again and clicks uninstall BEFORE status refreshes -> succeeds cleanly
+    context.bundles.delete('dsh-cc-univer-office')
+    const uninstalled = await wait(service, service.startAction(server.base, 'univer-office', 'uninstall'))
+    assert.equal(uninstalled.status, 'ready', uninstalled.error)
+    assert.equal(service.recoveryRequired, false)
+    assert.equal(service.ledger.get('univer-office'), undefined)
+
+    // Case 4: Reinstall 1.0.1, then simulate external uninstall + status refresh (inspect)
+    server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.1', v1Bytes)]))))
+    assert.equal((await installFull(service, server.base, 'univer-office')).status, 'ready')
+    server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.2', v2Bytes)]))))
+    context.bundles.delete('dsh-cc-univer-office')
+
+    const status = await service.inspect(server.base)
+    assert.equal(status.recoveryRequired, false)
+    assert.equal(status.localStates['univer-office'].installed, false)
+    assert.equal(status.updates.items['univer-office'], undefined)
+    assert.equal(service.ledger.get('univer-office'), undefined)
+  } finally {
+    await service.dispose()
+    await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('POST /api/recovery/resolve archives stuck recovery journals and unlocks capability actions', async () => {
+  const { zipFiles } = await import('../packages/capability-sdk/pack.js')
+  const home = await tempRoot('capability-center-recovery-resolve-')
+  const bytes = zipFiles(new Map([['recover-skill/SKILL.md', Buffer.from('---\nname: recover-skill\ndescription: fixture\n---\n测试正文')]]))
+  const item = skillItem('recover-skill', '1.0.0', 'packages/recover-skill-1.0.0.zip', bytes)
+  const server = await startFileServer(new Map([
+    ['/catalog.json', Buffer.from(JSON.stringify(catalog([item])))],
+    ['/packages/recover-skill-1.0.0.zip', bytes],
+  ]))
+  const opsRoot = join(home, 'dsh-cc', 'operations')
+  await mkdir(opsRoot, { recursive: true })
+  await writeJson(join(opsRoot, 'aeb0a02d-6e23-40de-8c4b-659682b35149.json'), {
+    schemaVersion: 1,
+    operationId: 'aeb0a02d-6e23-40de-8c4b-659682b35149',
+    action: 'uninstall',
+    targetId: 'univer-office',
+    phase: 'recovery-required',
+    recoveryRequired: true,
+    intents: [],
+  })
+  const service = serviceFor(home, fakeContext({ skills: runtimeSkills() }))
+  try {
+    await service.initialize()
+    assert.equal(service.recoveryRequired, true)
+    assert.throws(
+      () => service.startAction(server.base, item.id, 'install'),
+      error => error.code === 'recovery-required',
+    )
+
+    const rejected = await handleRequest(service, '/api/recovery/resolve', {
+      method: 'POST',
+      body: { confirm: false },
+    })
+    assert.equal(rejected.status, 400)
+    assert.equal(service.recoveryRequired, true)
+
+    const resolved = await handleRequest(service, '/api/recovery/resolve', {
+      method: 'POST',
+      body: { confirm: true },
+    })
+    assert.equal(resolved.status, 200)
+    assert.equal(resolved.payload.resolved, true)
+    assert.equal(resolved.payload.recoveryRequired, false)
+    assert.equal(service.recoveryRequired, false)
+    assert.deepEqual(await readdir(opsRoot), [])
+    const archived = await readdir(join(home, 'dsh-cc', 'operations-archived'))
+    assert.equal(archived.length, 1)
+    assert.match(archived[0], /aeb0a02d-6e23-40de-8c4b-659682b35149\.json$/u)
+
+    const installed = await installFull(service, server.base, item.id)
+    assert.equal(installed.status, 'ready', installed.error)
+  } finally {
+    await service.dispose()
+    await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

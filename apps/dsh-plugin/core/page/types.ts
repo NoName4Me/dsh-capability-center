@@ -1,0 +1,160 @@
+export type CapabilityType = "skill" | "plugin" | "python" | "composite"
+export type TypeFilter = "all" | CapabilityType | "mcp"
+export type StatusFilter = "all" | "installed" | "new" | "updates"
+export type Action = "install" | "update" | "diagnose" | "uninstall" | "enable" | "disable" | "switch-version"
+export type OperationState = "queued" | "running" | "ready" | "failed" | "restart-required"
+
+export interface Capability {
+  id: string
+  name: string
+  version: string
+  type: CapabilityType
+  category?: "mcp"
+  description: string
+  hidden?: boolean
+  trialAvailable?: boolean
+  trial?: { prompt?: string }
+  delisted?: boolean
+  revoked?: boolean
+  availableVersions?: string[]
+  artifact?: { path: string; sha256: string; bytes?: number }
+  dependencies?: { id: string; version: string }[]
+  usage?: { steps?: string[]; inputs?: string; output?: string; example?: string }
+}
+
+export interface LocalState {
+  installed?: boolean
+  enabled?: boolean
+  togglable?: boolean
+  toggleHint?: string
+  ready?: boolean
+  healthStatus?: string
+  currentVersion?: string | null
+  detail?: string
+  source?: string
+  activation?: string
+  legacy?: boolean
+  preexisting?: boolean
+  dependencyOwners?: string[]
+}
+
+export interface Operation {
+  id?: string
+  action: Action
+  status: OperationState
+  phase: string
+  progress: number
+  logs?: { message: string }[]
+  terminal: boolean
+  activation?: string
+  error?: string | null
+}
+
+export interface UpdateSummary {
+  unread?: string[]
+  revoked?: { id: string; version: string }[]
+  items?: Record<string, { latestVersion: string }>
+  core?: { updateAvailable: boolean; latestVersion: string | null; activeVersion: string; pendingVersion: string | null }
+  stale?: boolean
+}
+
+export interface CoreStatus {
+  activeVersion?: string | null
+  version?: string | null
+  pending?: { version: string } | null
+  refreshBridge?: RefreshBridge
+  error?: string
+}
+
+export interface CoreCheck {
+  updateAvailable: boolean
+  currentVersion: string
+  latestVersion: string | null
+}
+
+export interface RefreshBridge {
+  reload?: boolean
+  overlay?: boolean
+  coreActivation?: boolean
+  nativeRestart?: boolean
+}
+
+export type RequiredRefreshBridge = Pick<RefreshBridge, "reload" | "coreActivation" | "nativeRestart">
+
+export interface StatusPayload {
+  updates?: UpdateSummary
+  catalog?: { name: string; items: Capability[] }
+  localStates?: Record<string, LocalState>
+  online?: boolean
+  onlineError?: string
+  legacyManagerEnabled?: boolean
+  recoveryRequired?: boolean
+  recoveryMessages?: string[]
+  refreshBridge?: RefreshBridge
+  core?: CoreStatus
+  preview?: boolean
+}
+
+export interface RuntimeConfig {
+  feedbackEmail?: string | null
+  catalogUrl?: string
+  catalogUrlLocked?: boolean
+}
+
+export interface RequiredRefresh {
+  action: "install" | "update"
+  version: string
+  at: number
+}
+
+export interface DraftAttempt {
+  status: "pending" | "success" | "error"
+  message: string
+}
+
+export interface AiSearchState {
+  query: string
+  status: "idle" | "loading" | "ready" | "error" | "stopped"
+  ids: string[]
+  error?: string
+}
+
+export interface StorageUsage {
+  totalBytes: number
+  totalFiles: number
+  breakdown: Record<string, { bytes: number; files: number }>
+  measuredAt: string
+}
+
+export const STORAGE_KEY = "dsh-cc.serverUrl"
+export const OFFLINE_STORAGE_KEY = "dsh-cc.offline"
+export const AI_FILTER_KEY = "capability-center.ai-filter"
+export const PLUGIN_REFRESH_KEY = "dsh-cc.plugin-refresh-required"
+export const DEV_DISTRIBUTION_META = "dsh-cc-dev-distribution-url"
+export const OPEN_DRAFT = "dsh-cc/open-draft"
+export const OPEN_DRAFT_ACK = "dsh-cc/open-draft-ack"
+export const RELOAD_DSH = "dsh-cc/reload-dsh"
+export const UPDATES_CHANGED = "dsh-cc/updates-changed"
+export const DRAFT_ACK_TIMEOUT_MS = 16_000
+
+export const typeLabels: Record<CapabilityType, string> = {
+  skill: "技能",
+  plugin: "插件",
+  python: "Python 库",
+  composite: "能力包",
+}
+
+export const baseTypeFilters: { value: TypeFilter; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "skill", label: "技能" },
+  { value: "plugin", label: "插件" },
+  { value: "mcp", label: "MCP" },
+  { value: "python", label: typeLabels.python },
+  { value: "composite", label: "能力包" },
+]
+
+export const statusFilters: { value: Exclude<StatusFilter, "all">; label: string }[] = [
+  { value: "installed", label: "已安装" },
+  { value: "new", label: "上新" },
+  { value: "updates", label: "待处理" },
+]

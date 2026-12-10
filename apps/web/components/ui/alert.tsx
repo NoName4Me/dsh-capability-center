@@ -4,14 +4,14 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../../lib/utils"
 
 const alertVariants = cva(
-  "relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-lg border px-4 py-3 text-sm",
+  "relative grid w-full grid-cols-[0_1fr] items-start gap-y-1 rounded-lg border px-4 py-3 text-sm",
   {
     variants: {
       variant: {
-        default: "bg-background text-foreground",
-        warning: "border-amber-500/30 bg-amber-500/10 text-amber-950",
-        destructive: "border-destructive/30 bg-destructive/5 text-destructive",
-        info: "border-sky-500/25 bg-sky-500/8 text-foreground",
+        default: "bg-card text-foreground",
+        warning: "border-[var(--warning-border)] bg-[var(--warning-bg)] text-foreground [&>[data-slot=alert-title]]:text-[var(--warning)]",
+        destructive: "border-[var(--destructive-border)] bg-[var(--destructive-bg)] text-destructive",
+        info: "border-[var(--info-border)] bg-[var(--info-bg)] text-foreground",
       },
     },
     defaultVariants: { variant: "default" },
@@ -27,7 +27,7 @@ function Alert({
 }
 
 function AlertTitle({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("col-start-2 min-h-4 font-medium", className)} {...props} />
+  return <div data-slot="alert-title" className={cn("col-start-2 min-h-4 font-medium", className)} {...props} />
 }
 
 function AlertDescription({ className, ...props }: React.ComponentProps<"div">) {

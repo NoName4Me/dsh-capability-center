@@ -9,6 +9,8 @@ import json
 import tempfile
 from pathlib import Path
 
+from office_excel import excel_audit, excel_reconcile, excel_split_by_column
+from office_pdf import pdf_extract_tables, pdf_paginate, pdf_watermark
 from office_tools import (
     OfficeToolError,
     docx_fill,
@@ -24,6 +26,8 @@ from office_tools import (
     pdf_split,
     pptx_fill,
 )
+from office_compare import docx_compare
+from office_word import docx_qa
 
 
 EXPECTED = {
@@ -73,9 +77,14 @@ def verify_all_operations(root: Path) -> dict[str, int]:
     with pdf_b.open("wb") as handle:
         writer.write(handle)
     merged = output_dir / "merged.pdf"
-    pdf_merge([str(pdf_a), str(pdf_b)], str(merged))
-    if len(PdfReader(str(merged)).pages) != 2:
-        raise RuntimeError("PDF merge did not produce two pages")
+    merge_res = pdf_merge([str(pdf_a), str(pdf_b)], str(merged), bookmarks=True)
+    if len(PdfReader(str(merged)).pages) != 2 or len(merge_res.get("bookmarks", [])) != 2:
+        raise RuntimeError("PDF merge did not produce two pages with bookmarks")
+    watermarked = output_dir / "watermarked.pdf"
+    pdf_watermark(str(merged), str(watermarked), "INTERNAL", tile=True)
+    paginated = output_dir / "paginated.pdf"
+    pdf_paginate(str(watermarked), str(paginated), fmt="Page {page} / {total}")
+    pdf_extract_tables(str(paginated), str(output_dir / "pdf-tables.json"), fmt="json")
     extracted = output_dir / "extracted.pdf"
     pdf_extract_pages(str(merged), str(extracted), "2")
     rotated = output_dir / "rotated.pdf"
@@ -122,6 +131,13 @@ def verify_all_operations(root: Path) -> dict[str, int]:
     )
     if replacement["replacements"] != 4 or "DSH Office DSH Office" not in replaced_body:
         raise RuntimeError("DOCX replacement did not handle repeated expanded matches")
+    redline_docx = output_dir / "redline.docx"
+    redline = docx_compare(str(filled_docx), str(replaced_docx), str(redline_docx), engine="python")
+    if not redline["hasChanges"]:
+        raise RuntimeError("DOCX compare did not detect expected changes")
+    qa_result = docx_qa(str(replaced_docx))
+    if qa_result["paragraphsScanned"] < 1:
+        raise RuntimeError("DOCX QA did not scan paragraphs")
 
     left = input_dir / "left.xlsx"
     workbook = Workbook()
@@ -171,6 +187,22 @@ def verify_all_operations(root: Path) -> dict[str, int]:
         "Data",
         "formulas",
     )
+    audit_res = excel_audit(str(left))
+    if audit_res["sheetsAudited"] != 1:
+        raise RuntimeError("XLSX audit did not inspect sheet")
+    split_col_res = excel_split_by_column(str(left), "key", str(output_dir / "by-key"))
+    if split_col_res["groupCount"] != 2:
+        raise RuntimeError("XLSX split-by-column did not produce two groups")
+    reconcile_res = excel_reconcile(
+        str(deduped),
+        str(right),
+        str(output_dir / "reconcile.xlsx"),
+        "key",
+        left_sheet="Deduplicated",
+        right_sheet="Data",
+    )
+    if reconcile_res["changedRows"] != 1:
+        raise RuntimeError("XLSX reconcile did not report changed row")
     combined_book = load_workbook(output_dir / "combined.xlsx", read_only=True)
     try:
         combined_rows = combined_book.active.max_row

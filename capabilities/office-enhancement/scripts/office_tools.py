@@ -119,30 +119,21 @@ def require_unencrypted_pdf(reader: Any, source: Path) -> None:
         raise OfficeToolError(f"encrypted PDF is not supported: {source}")
 
 
-def pdf_merge(inputs: list[str], output: str) -> dict[str, Any]:
-    from pypdf import PdfReader, PdfWriter
+def pdf_merge(
+    inputs: list[str],
+    output: str,
+    *,
+    bookmarks: bool = False,
+    bookmark_names: list[str] | None = None,
+) -> dict[str, Any]:
+    from office_pdf import pdf_merge_bookmarked
 
-    sources = [require_file(path, "PDF input") for path in inputs]
-    if len(sources) < 2:
-        raise OfficeToolError("merge requires at least two PDF inputs")
-    target = require_output(output, sources)
-    writer = PdfWriter()
-    page_count = 0
-    for source in sources:
-        reader = PdfReader(str(source))
-        require_unencrypted_pdf(reader, source)
-        for page in reader.pages:
-            writer.add_page(page)
-            page_count += 1
-    if page_count < 1:
-        raise OfficeToolError("merged PDF contains no pages")
-
-    def write(path: Path) -> None:
-        with path.open("wb") as handle:
-            writer.write(handle)
-
-    atomic_target(target, write, ".pdf")
-    return {"operation": "pdf-merge", "pages": page_count, "output": str(target)}
+    return pdf_merge_bookmarked(
+        inputs,
+        output,
+        bookmarks=bookmarks,
+        bookmark_names=bookmark_names,
+    )
 
 
 def pdf_split(input_path: str, output_dir: str) -> dict[str, Any]:
@@ -338,47 +329,9 @@ def docx_replace(input_path: str, output: str, old: str, new: str) -> dict[str, 
 
 
 def docx_fill(template: str, output: str, data_path: str) -> dict[str, Any]:
-    from docx import Document
+    from office_word import docx_fill_enhanced
 
-    source = require_file(template, "DOCX template")
-    data_file = require_file(data_path, "data JSON")
-    target = require_output(output, [source, data_file])
-    values = json.loads(data_file.read_text(encoding="utf-8"))
-    if not isinstance(values, dict):
-        raise OfficeToolError("data JSON must be an object")
-    plain_values = {str(key): "" if value is None else str(value) for key, value in values.items()}
-    document = Document(str(source))
-    replaced: dict[str, int] = {}
-    for paragraph in iter_docx_paragraphs(document):
-        for key, value in plain_values.items():
-            token = "{{" + key + "}}"
-            count = replace_in_paragraph(paragraph, token, value)
-            if count:
-                replaced[key] = replaced.get(key, 0) + count
-    replacements = sum(replaced.values())
-    if replacements == 0:
-        raise OfficeToolError(
-            "DOCX template has no placeholder matching the supplied data"
-        )
-    unresolved = sorted({
-        match.group(1).strip()
-        for paragraph in iter_docx_paragraphs(document)
-        for match in PLACEHOLDER.finditer(paragraph.text)
-    })
-    unused = sorted(set(plain_values) - set(replaced))
-
-    def write(path: Path) -> None:
-        document.save(str(path))
-
-    atomic_target(target, write, ".docx")
-    return {
-        "operation": "docx-fill",
-        "replacements": replaced,
-        "unresolvedPlaceholders": unresolved,
-        "unusedKeys": unused,
-        "status": "complete" if not unresolved else "partial",
-        "output": str(target),
-    }
+    return docx_fill_enhanced(template, output, data_path)
 
 
 def _load_workbook(path: Path, mode: str, read_only: bool = True) -> Any:
@@ -819,6 +772,8 @@ def build_parser() -> argparse.ArgumentParser:
     pdf_commands = pdf.add_subparsers(dest="command", required=True)
     merge = pdf_commands.add_parser("merge")
     merge.add_argument("--output", required=True)
+    merge.add_argument("--bookmarks", action="store_true")
+    merge.add_argument("--bookmark-names", nargs="+")
     merge.add_argument("inputs", nargs="+")
     split = pdf_commands.add_parser("split")
     split.add_argument("--input", required=True)
@@ -835,6 +790,32 @@ def build_parser() -> argparse.ArgumentParser:
     text = pdf_commands.add_parser("extract-text")
     text.add_argument("--input", required=True)
     text.add_argument("--output", required=True)
+    watermark = pdf_commands.add_parser("watermark")
+    watermark.add_argument("--input", required=True)
+    watermark.add_argument("--output", required=True)
+    watermark.add_argument("--text", required=True)
+    watermark.add_argument("--opacity", type=float, default=0.18)
+    watermark.add_argument("--angle", type=int, default=35)
+    watermark.add_argument("--font-size", type=int, default=36)
+    watermark.add_argument("--tile", action="store_true")
+    watermark.add_argument("--pages", default="all")
+    paginate = pdf_commands.add_parser("paginate")
+    paginate.add_argument("--input", required=True)
+    paginate.add_argument("--output", required=True)
+    paginate.add_argument("--format", dest="fmt", default="第 {page} 页 / 共 {total} 页")
+    paginate.add_argument(
+        "--position",
+        choices=["bottom-center", "bottom-right", "bottom-left", "top-right", "top-center"],
+        default="bottom-center",
+    )
+    paginate.add_argument("--start-number", type=int, default=1)
+    paginate.add_argument("--font-size", type=int, default=10)
+    paginate.add_argument("--pages", default="all")
+    extract_tables = pdf_commands.add_parser("extract-tables")
+    extract_tables.add_argument("--input", required=True)
+    extract_tables.add_argument("--output", required=True)
+    extract_tables.add_argument("--pages", default="all")
+    extract_tables.add_argument("--format", dest="fmt", choices=["xlsx", "json"], default="xlsx")
 
     docx = groups.add_parser("docx")
     docx_commands = docx.add_subparsers(dest="command", required=True)
@@ -847,6 +828,17 @@ def build_parser() -> argparse.ArgumentParser:
     replace.add_argument("--output", required=True)
     replace.add_argument("--find", required=True)
     replace.add_argument("--replacement", required=True)
+    docx_cmp = docx_commands.add_parser("compare")
+    docx_cmp.add_argument("--left", required=True)
+    docx_cmp.add_argument("--right", required=True)
+    docx_cmp.add_argument("--output", required=True)
+    docx_cmp.add_argument("--author", default="Compare")
+    docx_cmp.add_argument("--engine", choices=["auto", "word", "wps", "python"], default="auto")
+    docx_cmp.add_argument("--timeout", type=int, default=180)
+    docx_qa_cmd = docx_commands.add_parser("qa")
+    docx_qa_cmd.add_argument("--input", required=True)
+    docx_qa_cmd.add_argument("--output")
+    docx_qa_cmd.add_argument("--checks", help="Comma-separated: amounts,ids,headings,placeholders")
 
     excel = groups.add_parser("excel")
     excel_commands = excel.add_subparsers(dest="command", required=True)
@@ -876,6 +868,28 @@ def build_parser() -> argparse.ArgumentParser:
     split.add_argument("--output-dir", required=True)
     split.add_argument("--sheets")
     split.add_argument("--mode", choices=["values", "formulas"], required=True)
+    audit = excel_commands.add_parser("audit")
+    audit.add_argument("--input", required=True)
+    audit.add_argument("--sheet")
+    audit.add_argument("--output")
+    split_col = excel_commands.add_parser("split-by-column")
+    split_col.add_argument("--input", required=True)
+    split_col.add_argument("--column", required=True)
+    split_col.add_argument("--output-dir", required=True)
+    split_col.add_argument("--sheet")
+    split_col.add_argument("--header-row", type=int, default=1)
+    split_col.add_argument("--mode", choices=["values", "formulas"], required=True)
+    split_col.add_argument("--allow-formula-shift", action="store_true")
+    reconcile = excel_commands.add_parser("reconcile")
+    reconcile.add_argument("--left", required=True)
+    reconcile.add_argument("--right", required=True)
+    reconcile.add_argument("--output", required=True)
+    reconcile.add_argument("--keys", required=True)
+    reconcile.add_argument("--mode", choices=["values", "formulas"], required=True)
+    reconcile.add_argument("--left-sheet")
+    reconcile.add_argument("--right-sheet")
+    reconcile.add_argument("--numeric-columns")
+    reconcile.add_argument("--tolerance", type=float, default=0.005)
 
     pptx = groups.add_parser("pptx")
     pptx_commands = pptx.add_subparsers(dest="command", required=True)
@@ -892,21 +906,79 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.group == "pdf":
             if args.command == "merge":
-                result = pdf_merge(args.inputs, args.output)
+                result = pdf_merge(
+                    args.inputs,
+                    args.output,
+                    bookmarks=args.bookmarks,
+                    bookmark_names=args.bookmark_names,
+                )
             elif args.command == "split":
                 result = pdf_split(args.input, args.output_dir)
             elif args.command == "extract-pages":
                 result = pdf_extract_pages(args.input, args.output, args.pages)
             elif args.command == "rotate":
                 result = pdf_rotate(args.input, args.output, args.pages, args.degrees)
+            elif args.command == "watermark":
+                from office_pdf import pdf_watermark
+
+                result = pdf_watermark(
+                    args.input,
+                    args.output,
+                    args.text,
+                    opacity=args.opacity,
+                    angle=args.angle,
+                    font_size=args.font_size,
+                    tile=args.tile,
+                    pages=args.pages,
+                )
+            elif args.command == "paginate":
+                from office_pdf import pdf_paginate
+
+                result = pdf_paginate(
+                    args.input,
+                    args.output,
+                    fmt=args.fmt,
+                    position=args.position,
+                    start_number=args.start_number,
+                    font_size=args.font_size,
+                    pages=args.pages,
+                )
+            elif args.command == "extract-tables":
+                from office_pdf import pdf_extract_tables
+
+                result = pdf_extract_tables(
+                    args.input,
+                    args.output,
+                    pages=args.pages,
+                    fmt=args.fmt,
+                )
             else:
                 result = pdf_extract_text(args.input, args.output)
         elif args.group == "docx":
-            result = (
-                docx_fill(args.template, args.output, args.data)
-                if args.command == "fill"
-                else docx_replace(args.input, args.output, args.find, args.replacement)
-            )
+            if args.command == "fill":
+                result = docx_fill(args.template, args.output, args.data)
+            elif args.command == "compare":
+                from office_compare import docx_compare
+
+                result = docx_compare(
+                    args.left,
+                    args.right,
+                    args.output,
+                    author=args.author,
+                    engine=args.engine,
+                    timeout=args.timeout,
+                )
+            elif args.command == "qa":
+                from office_word import docx_qa
+
+                selected_checks = (
+                    [item.strip() for item in args.checks.split(",") if item.strip()]
+                    if args.checks
+                    else None
+                )
+                result = docx_qa(args.input, output=args.output, checks=selected_checks)
+            else:
+                result = docx_replace(args.input, args.output, args.find, args.replacement)
         elif args.group == "excel":
             if args.command == "combine":
                 result = excel_combine(
@@ -935,6 +1007,36 @@ def main(argv: list[str] | None = None) -> int:
                     args.sheet,
                     args.allow_formula_shift,
                 )
+            elif args.command == "audit":
+                from office_excel import excel_audit
+
+                result = excel_audit(args.input, sheet=args.sheet, output=args.output)
+            elif args.command == "split-by-column":
+                from office_excel import excel_split_by_column
+
+                result = excel_split_by_column(
+                    args.input,
+                    args.column,
+                    args.output_dir,
+                    sheet=args.sheet,
+                    header_row=args.header_row,
+                    mode=args.mode,
+                    allow_formula_shift=args.allow_formula_shift,
+                )
+            elif args.command == "reconcile":
+                from office_excel import excel_reconcile
+
+                result = excel_reconcile(
+                    args.left,
+                    args.right,
+                    args.output,
+                    args.keys,
+                    mode=args.mode,
+                    left_sheet=args.left_sheet,
+                    right_sheet=args.right_sheet,
+                    numeric_columns=args.numeric_columns,
+                    tolerance=args.tolerance,
+                )
             else:
                 result = excel_split_sheets(
                     args.input,
@@ -952,4 +1054,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Run main() from the importable module, not from __main__: the helper
+    # modules (office_word, office_excel, office_pdf) import office_tools, and a
+    # second copy would define a different OfficeToolError that main() cannot catch.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import office_tools
+
+    raise SystemExit(office_tools.main())

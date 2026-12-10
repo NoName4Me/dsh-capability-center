@@ -26,7 +26,8 @@ import {
   UniverPreviewPanel,
   UniverWorkspacePanel,
   configureUniverWorkspace,
-  openUniverWorkspace
+  openUniverWorkspace,
+  syncUniverWorkspaceTarget
 } from './components/univer-workspace.tsx'
 
 export const inject = ['slots', 'locale', 'conversation', 'layout']
@@ -87,7 +88,8 @@ export function apply(ctx: ClientContext): void {
             locale: UNIVER_LOCALE_NAMESPACE,
             inject: () => ({
               preferences,
-              openWorkspace: openUniverWorkspace
+              openWorkspace: openUniverWorkspace,
+              syncWorkspaceTarget: syncUniverWorkspaceTarget
             })
           },
           UniverDock

@@ -14,7 +14,9 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": [
+    "apps/admin/page/**/*.ts",
     "apps/admin/page/**/*.tsx",
+    "apps/dsh-plugin/core/page/**/*.ts",
     "apps/dsh-plugin/core/page/**/*.tsx",
     "apps/web/**/*.ts",
     "apps/web/**/*.tsx",

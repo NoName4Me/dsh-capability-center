@@ -1,8 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { canonical, sha256, signedCatalog, ID, VERSION } from '../../packages/protocol/index.js'
+import { readNpmManifest } from '../../packages/publisher/index.js'
 import { validateCatalog } from '../../apps/dsh-plugin/core/lib/manifest.js'
 import { validateGraph } from '../../apps/dsh-plugin/core/lib/graph.js'
 import { compareVersions } from '../../apps/dsh-plugin/core/lib/semver.js'
@@ -10,6 +11,7 @@ import { compareVersions } from '../../apps/dsh-plugin/core/lib/semver.js'
 const primaryFilename = { plugin: 'plugin.tgz', skill: 'skill.zip', core: 'core.zip' }
 // 平台包：终端首次安装用的原生 npm TGZ，不进入能力目录，单独走只读路由。
 const PLATFORM_PACKAGE = /^dsh-cc-bootstrap-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/u
+const MAX_BOOTSTRAP_BYTES = 64 * 1024 * 1024
 const artifactRefs = item => [item.artifact, ...(item.runtime?.assets ?? [])].filter(Boolean)
 const releaseArtifactPath = /^packages\/([a-z0-9][a-z0-9-]{0,63})\/([^/]+)\//
 
@@ -37,9 +39,55 @@ export class Store {
     mkdirSync(join(root,'uploads'),{recursive:true})
     mkdirSync(join(root,'bootstrap'),{recursive:true})
     this.db=new DatabaseSync(join(root,'catalog.sqlite'))
-    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version));")
+    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE INDEX IF NOT EXISTS idx_versions_state ON versions(state); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS download_stats(id TEXT NOT NULL, version TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, PRIMARY KEY(id,version));")
+    this._cache = {
+      revision: -1,
+      catalog: null,
+      catalogBytes: null,
+      catalogEtag: null,
+      coreIndex: null,
+      coreIndexBytes: null,
+      coreIndexEtag: null,
+    }
   }
-  close(){this.db.close()}
+  close(){
+    try { this.db.exec('PRAGMA wal_checkpoint(PASSIVE)') } catch { /* Best-effort WAL checkpoint on shutdown. */ }
+    this.db.close()
+  }
+  currentRevision(){
+    return this.db.prepare("SELECT value FROM meta WHERE key='revision'").get()?.value ?? 0
+  }
+  nextRevisionValue(minRevision = 0){
+    const current = this.currentRevision()
+    const nowSec = Math.floor(Date.now() / 1000)
+    return Math.max(current + 1, nowSec, minRevision)
+  }
+  bumpRevision(minRevision){
+    let min = 0
+    if (minRevision !== undefined && minRevision !== null) {
+      if (!Number.isSafeInteger(minRevision) || minRevision <= 0 || minRevision > Number.MAX_SAFE_INTEGER - 1_000_000) {
+        throw new Error('目标修订号必须是有效正整数')
+      }
+      min = minRevision
+    }
+    return this.transaction(()=>{
+      const previousRevision = this.currentRevision()
+      const next = this.nextRevisionValue(min)
+      this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(next)
+      this.audit('bump-revision', 'system', `rev-${next}`)
+      this.invalidateCache()
+      return { previousRevision, revision: next }
+    })
+  }
+  invalidateCache(){
+    this._cache.revision = -1
+    this._cache.catalog = null
+    this._cache.catalogBytes = null
+    this._cache.catalogEtag = null
+    this._cache.coreIndex = null
+    this._cache.coreIndexBytes = null
+    this._cache.coreIndexEtag = null
+  }
   transaction(fn){
     this.db.exec('BEGIN IMMEDIATE')
     try{const out=fn();this.db.exec('COMMIT');return out}catch(e){this.db.exec('ROLLBACK');throw e}
@@ -105,34 +153,168 @@ export class Store {
         for(const a of [item.artifact,...(item.runtime?.assets??[])].filter(Boolean))if(sha256(readFileSync(join(this.root,a.path)))!==a.sha256)throw new Error('制品丢失或损坏')
         this.db.prepare('UPDATE versions SET state=?,first_published=?,published=? WHERE id=? AND version=?').run(state,first??now,now,id,version)
       }else this.db.prepare('UPDATE versions SET state=? WHERE id=? AND version=?').run(state,id,version)
-      this.db.prepare("UPDATE meta SET value=value+1 WHERE key='revision'").run()
-      this.catalog() // Validate resulting public snapshot before transaction commit.
+      const nextRevision = this.nextRevisionValue()
+      this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(nextRevision)
+      try {
+        this.catalog() // Validate resulting public snapshot before transaction commit.
+      } catch (err) {
+        if (action !== 'publish' && String(err?.message ?? '').includes('依赖的')) {
+          throw new Error(`无法${action === 'revoke' ? '安全撤回' : '下架'}：仍有已发布的组合能力引用 ${id}@${version}（${err.message}），请先下架对应组合能力`)
+        }
+        throw err
+      }
       this.audit(action,id,version)
+      this.invalidateCache()
       return {id,version,state}
     })
   }
+  deleteDraft(id,version){
+    if(typeof id!=='string'||typeof version!=='string')throw new Error('缺少能力 ID 或版本号')
+    const removed = this.transaction(()=>{
+      const row=this.db.prepare('SELECT * FROM versions WHERE id=? AND version=?').get(id,version)
+      if(!row)throw new Error('未知版本')
+      if(row.state!=='draft'||row.first_published!==null)throw new Error('仅允许删除从未发布过的草稿版本')
+      this.db.prepare('DELETE FROM versions WHERE id=? AND version=?').run(id,version)
+      this.db.prepare('DELETE FROM upload_receipts WHERE id=? AND version=?').run(id,version)
+      this.audit('delete-draft',id,version)
+      return {id,version,deleted:true}
+    })
+    for(const rootName of ['packages','uploads']){
+      const releaseDir=join(this.root,rootName,id,version)
+      rmSync(releaseDir,{recursive:true,force:true})
+      const parentDir=join(this.root,rootName,id)
+      try{if(readdirSync(parentDir).length===0)rmSync(parentDir,{recursive:true,force:true})}catch{/* Ignore */}
+    }
+    return removed
+  }
+  savePlatformPackage(filename,bytes){
+    const match=PLATFORM_PACKAGE.exec(String(filename??''))
+    if(!match)throw new Error('引导包文件名必须符合 dsh-cc-bootstrap-<版本>.tgz')
+    if(!Buffer.isBuffer(bytes)||bytes.length===0||bytes.length>MAX_BOOTSTRAP_BYTES)throw new Error('引导包大小无效（上限 64 MiB）')
+    const manifest=readNpmManifest(bytes)
+    if(manifest.name!=='dsh-cc-bootstrap'||manifest.version!==match[1]||!manifest.dsh?.bundle?.patch){
+      throw new Error('引导包 package.json 身份、版本或 DSH Bundle 配置不匹配')
+    }
+    const target=join(this.root,'bootstrap',filename)
+    writeReleaseFile(target,bytes)
+    this.audit('upload-bootstrap','dsh-cc-bootstrap',manifest.version)
+    return {name:filename,version:manifest.version,bytes:bytes.length,sha256:sha256(bytes)}
+  }
+  recordDownload(id,version){
+    try{
+      const now=new Date().toISOString()
+      this.db.prepare(
+        'INSERT INTO download_stats(id,version,count,last_at) VALUES(?,?,1,?) ON CONFLICT(id,version) DO UPDATE SET count=count+1, last_at=excluded.last_at',
+      ).run(id,version,now)
+    }catch{/* Best-effort metrics must never disrupt downloads. */}
+  }
+  downloadStats(){
+    const rows=this.db.prepare('SELECT id,version,count,last_at FROM download_stats ORDER BY count DESC, id ASC, version DESC').all()
+    let totalDownloads=0
+    const byCapability={}
+    for(const row of rows){
+      totalDownloads+=row.count
+      byCapability[row.id]=(byCapability[row.id]??0)+row.count
+    }
+    return {totalDownloads,byCapability,byVersion:rows}
+  }
+  createBackup(destinationRoot=join(this.root,'backups')){
+    const stamp=new Date().toISOString().replaceAll(':','').replaceAll('-','').replace(/\..+$/u,'')
+    const name=`backup-${stamp}-${randomUUID().slice(0,6)}`
+    const targetDir=join(destinationRoot,name)
+    mkdirSync(targetDir,{recursive:true})
+    const dbTarget=join(targetDir,'catalog.sqlite')
+    const escaped=dbTarget.replaceAll("'","''")
+    this.db.exec(`VACUUM INTO '${escaped}'`)
+    for(const folder of ['packages','uploads','bootstrap']){
+      const src=join(this.root,folder)
+      if(existsSync(src))cpSync(src,join(targetDir,folder),{recursive:true})
+    }
+    const dbSha256=sha256(readFileSync(dbTarget))
+    const dirBytes=dir=>{
+      let total=0
+      try{
+        for(const entry of readdirSync(dir,{withFileTypes:true})){
+          const full=join(dir,entry.name)
+          if(entry.isDirectory())total+=dirBytes(full)
+          else if(entry.isFile())total+=statSync(full).size
+        }
+      }catch{/* Ignore */}
+      return total
+    }
+    const bytes=dirBytes(targetDir)
+    const revision=this.currentRevision()
+    const createdAt=new Date().toISOString()
+    const manifest={schemaVersion:1,name,revision,dbSha256,bytes,createdAt}
+    writeFileSync(join(targetDir,'backup-manifest.json'),JSON.stringify(manifest,null,2)+'\n')
+    this.audit('backup','system',`rev-${revision}`)
+    return {...manifest,path:targetDir}
+  }
   list(){return this.db.prepare('SELECT versions.*,upload_receipts.sha256 AS upload_sha256,upload_receipts.bytes AS upload_bytes FROM versions LEFT JOIN upload_receipts USING(id,version) ORDER BY created DESC').all().map(row=>({...row,item:JSON.parse(row.item)}))}
   auditList(){return this.db.prepare('SELECT * FROM audit ORDER BY seq DESC LIMIT 200').all()}
-  catalog(){
+  _buildCatalog(){
     const rows=this.db.prepare("SELECT * FROM versions WHERE state='published'").all()
     const all=rows.map(row=>({...JSON.parse(row.item),firstPublishedAt:row.first_published,publishedAt:row.published})).filter(item=>item.type!=='core')
     const latest=new Map()
     for(const item of all)if(!latest.has(item.id)||compareVersions(item.version,latest.get(item.id).version)>0)latest.set(item.id,item)
     const items=[...latest.values()].sort((a,b)=>a.id.localeCompare(b.id))
     validateGraph(validateCatalog({schemaVersion:2,items,versions:all},'https://catalog.invalid/'))
-    return signedCatalog({schemaVersion:2,name:'内网能力目录',generatedFor:'dsh-v0.2.1-rc.2',revision:this.db.prepare("SELECT value FROM meta WHERE key='revision'").get().value,items,versions:all.sort((a,b)=>a.id.localeCompare(b.id)||compareVersions(b.version,a.version)),revocations:this.db.prepare("SELECT id,version FROM versions WHERE state='revoked' ORDER BY id,version").all()},this.privateKey)
+    return signedCatalog({schemaVersion:2,name:'内网能力目录',generatedFor:'dsh-v0.2.1-rc.2',revision:this.currentRevision(),items,versions:all.sort((a,b)=>a.id.localeCompare(b.id)||compareVersions(b.version,a.version)),revocations:this.db.prepare("SELECT id,version FROM versions WHERE state='revoked' ORDER BY id,version").all()},this.privateKey)
   }
-  coreIndex(){
-    const releases=this.list().filter(r=>r.state==='published'&&r.item.type==='core').map(({item})=>({version:item.version,archive:'core/dsh-cc-core-'+item.version+'.zip',sha256:item.artifact.sha256,bytes:item.artifact.bytes,compatibility:item.compatibility})).sort((a,b)=>compareVersions(b.version,a.version))
+  catalogResponse(){
+    const rev = this.currentRevision()
+    if (this._cache.revision !== rev) this.invalidateCache()
+    if (!this._cache.catalogBytes) {
+      const data = this._buildCatalog()
+      const bytes = Buffer.from(JSON.stringify(data))
+      this._cache.revision = rev
+      this._cache.catalog = data
+      this._cache.catalogBytes = bytes
+      this._cache.catalogEtag = '"' + sha256(bytes) + '"'
+    }
+    return { data: this._cache.catalog, bytes: this._cache.catalogBytes, etag: this._cache.catalogEtag }
+  }
+  catalog(){
+    return structuredClone(this.catalogResponse().data)
+  }
+  _buildCoreIndex(){
+    const rows=this.db.prepare("SELECT item FROM versions WHERE state='published'").all()
+    const releases=rows
+      .map(row=>JSON.parse(row.item))
+      .filter(item=>item.type==='core')
+      .map(item=>({version:item.version,archive:'core/dsh-cc-core-'+item.version+'.zip',sha256:item.artifact.sha256,bytes:item.artifact.bytes,compatibility:item.compatibility}))
+      .sort((a,b)=>compareVersions(b.version,a.version))
     return signedCatalog({schemaVersion:1,protocolVersion:1,releases},this.privateKey)
   }
-  coreArtifact(path){
-    const release=this.coreIndex().releases.find(v=>'/'+v.archive===path)
-    if (!release) return undefined
-    const {item} = this.db.prepare('SELECT item FROM versions WHERE id=? AND version=?').get('dsh-cc-core', release.version)
-    return this.readArtifact(JSON.parse(item).artifact)
+  coreIndexResponse(){
+    const rev = this.currentRevision()
+    if (this._cache.revision !== rev) this.invalidateCache()
+    if (!this._cache.coreIndexBytes) {
+      const data = this._buildCoreIndex()
+      const bytes = Buffer.from(JSON.stringify(data))
+      this._cache.revision = rev
+      this._cache.coreIndex = data
+      this._cache.coreIndexBytes = bytes
+      this._cache.coreIndexEtag = '"' + sha256(bytes) + '"'
+    }
+    return { data: this._cache.coreIndex, bytes: this._cache.coreIndexBytes, etag: this._cache.coreIndexEtag }
   }
-  artifact(path){
+  coreIndex(){
+    return structuredClone(this.coreIndexResponse().data)
+  }
+  coreArtifactMeta(path){
+    const release=this.coreIndexResponse().data.releases.find(v=>'/'+v.archive===path)
+    if (!release) return undefined
+    const row = this.db.prepare('SELECT item FROM versions WHERE id=? AND version=?').get('dsh-cc-core', release.version)
+    if (!row) return undefined
+    const ref = JSON.parse(row.item).artifact
+    return { filePath: join(this.root, ref.path), sha256: ref.sha256, bytes: ref.bytes }
+  }
+  coreArtifact(path){
+    const meta = this.coreArtifactMeta(path)
+    return meta ? this.readArtifact(meta) : undefined
+  }
+  artifactMeta(path){
     const match = releaseArtifactPath.exec(path)
     if (!match || !VERSION.test(match[2])) return undefined
     const row = this.db.prepare(
@@ -140,12 +322,72 @@ export class Store {
     ).get(match[1], match[2])
     if (!row) return undefined
     const ref = artifactRefs(JSON.parse(row.item)).find(ref => ref.path === path)
-    return ref ? this.readArtifact(ref) : undefined
+    return ref ? { filePath: join(this.root, ref.path), sha256: ref.sha256, bytes: ref.bytes } : undefined
+  }
+  artifact(path){
+    const meta = this.artifactMeta(path)
+    return meta ? this.readArtifact(meta) : undefined
   }
   readArtifact(ref){
-    const bytes=readFileSync(join(this.root,ref.path))
+    const bytes=readFileSync(ref.filePath ?? join(this.root,ref.path))
     if(sha256(bytes)!==ref.sha256)throw new Error('制品摘要错误')
     return bytes
+  }
+  platformPackageMeta(name){
+    if(!PLATFORM_PACKAGE.test(name))return undefined
+    const filePath=join(this.root,'bootstrap',name)
+    try{
+      const stats=statSync(filePath)
+      if(!stats.isFile())return undefined
+      return { filePath, bytes: stats.size, mtimeMs: stats.mtimeMs }
+    }catch{return undefined}
+  }
+  verifyIntegrity(){
+    const rows = this.db.prepare('SELECT id, version, state, item FROM versions').all()
+    let checkedFiles = 0
+    const missingFiles = []
+    const corruptedFiles = []
+    for (const row of rows) {
+      const item = JSON.parse(row.item)
+      for (const ref of artifactRefs(item)) {
+        const filePath = join(this.root, ref.path)
+        if (!existsSync(filePath)) {
+          missingFiles.push({ id: row.id, version: row.version, state: row.state, path: ref.path })
+          continue
+        }
+        const bytes = readFileSync(filePath)
+        checkedFiles += 1
+        if (bytes.length !== ref.bytes || sha256(bytes) !== ref.sha256) {
+          corruptedFiles.push({ id: row.id, version: row.version, state: row.state, path: ref.path })
+        }
+      }
+    }
+    const dirBytes = dir => {
+      let total = 0
+      try {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name)
+          if (entry.isDirectory()) total += dirBytes(full)
+          else if (entry.isFile()) total += statSync(full).size
+        }
+      } catch { /* Directory may not exist yet. */ }
+      return total
+    }
+    const fileSize = filePath => { try { return statSync(filePath).size } catch { return 0 } }
+    return {
+      ok: missingFiles.length === 0 && corruptedFiles.length === 0,
+      revision: this.currentRevision(),
+      checkedFiles,
+      missingFiles,
+      corruptedFiles,
+      storage: {
+        packagesBytes: dirBytes(join(this.root, 'packages')),
+        uploadsBytes: dirBytes(join(this.root, 'uploads')),
+        dbBytes: fileSize(join(this.root, 'catalog.sqlite')),
+        walBytes: fileSize(join(this.root, 'catalog.sqlite-wal')),
+      },
+      checkedAt: new Date().toISOString(),
+    }
   }
   // 平台包不进入能力目录：终端首次安装引导插件时按版本直接下载。
   platformPackages(){

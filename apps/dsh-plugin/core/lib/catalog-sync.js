@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readJson, atomicWriteJson } from './atomic.js'
 import { normalizeServerUrl, validateCatalog, compatibilityError } from './manifest.js'
@@ -101,5 +102,17 @@ export class CatalogSync {
       return e.catalog
     })().finally(()=>{e.pending=null})
     await e.pending
+  }
+  async resetSource(value){
+    const base=normalizeServerUrl(value);assertTrustedSource(base)
+    if(this.entries.has(base)){
+      try{
+        const e=await this.entries.get(base)
+        if(e?.pending)await e.pending.catch(()=>{})
+      }catch{}
+      this.entries.delete(base)
+    }
+    await rm(join(this.root,key(base)+'.json'),{force:true})
+    return {reset:true,source:base}
   }
 }

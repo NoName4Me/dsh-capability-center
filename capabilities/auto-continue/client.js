@@ -16,6 +16,10 @@ window.__ModuleLoader__.load({
       SERVER: '模型服务异常',
       'max-tokens': '达到输出上限',
       'unfinished-promise': '模型承诺继续但正常结束',
+      'tool-error-loop': '检测到同一工具连续报错循环',
+      'assistant-repetition-loop': '检测到多步连续重复输出',
+      'stream-repetition-loop': '检测到模型流式复读死循环',
+      'text-repetition-loop': '检测到模型输出陷入复读循环',
       'retry-after-too-long': '服务要求等待过久',
       'unknown-failure': '结束原因不明',
       'non-retryable': '错误不符合续跑条件',
@@ -27,16 +31,19 @@ window.__ModuleLoader__.load({
       blocked: '操作受策略限制',
       interrupted: '会话已中断',
       'tool-outcome': '工具执行失败或结果不确定',
-      disabled: '自动续跑总开关已关闭',
-      'session-paused': '该会话已暂停续跑',
+      disabled: '对话守护总开关已关闭',
+      'loop-guard-disabled': '防死循环干预已关闭',
+      'session-paused': '该会话已暂停守护',
       limit: '已达到本次任务的续跑次数上限',
+      'loop-limit': '已达到本次任务的防循环干预上限',
       'session-settings-changed': '会话模型或权限设置已更改',
       'session-activity': '会话有新操作',
       'session-closed': '会话已关闭',
       'session-unavailable': '会话已忙碌、离开或有待处理消息',
-      'send-failed': 'DSH 未确认接收续跑消息',
+      'send-failed': 'DSH 未确认接收守护消息',
+      'cancel-failed': '未能中止异常输出流',
     }
-    const outcomes = { sent: '已发送', skipped: '已跳过', cancelled: '已取消' }
+    const outcomes = { sent: '已续跑', steered: '已纠偏', skipped: '已跳过', cancelled: '已取消' }
     const secondary = 'var(--dsw-alias-label-secondary, inherit)'
     const border = 'var(--dsw-alias-border-l1, currentColor)'
     const fieldStyle = {
@@ -79,12 +86,21 @@ window.__ModuleLoader__.load({
       }, [refreshCount])
 
       const config = snapshot.value
-      const enabled = draft?.enabled ?? (config?.enabled !== false)
-      const count = draft?.count ?? String(config?.maxContinuations ?? 1)
+      const currentEnabled = config?.enabled !== false
+      const currentCount = config?.maxContinuations ?? 1
+      const currentLoopGuard = config?.loopGuardEnabled !== false
+      const currentLoopCount = config?.maxLoopInterventions ?? 2
+      const enabled = draft?.enabled ?? currentEnabled
+      const count = draft?.count ?? String(currentCount)
+      const loopGuardEnabled = draft?.loopGuardEnabled ?? currentLoopGuard
+      const loopCount = draft?.loopCount ?? String(currentLoopCount)
       const paused = config?.pausedSessions ?? []
       const maximum = activity?.maxContinuations ?? 5
+      const loopMaximum = activity?.maxLoopInterventions ?? 5
       const pausedMaximum = activity?.maxPausedSessions ?? 100
       const countValid = /^\d+$/.test(count) && Number(count) >= 1 && Number(count) <= maximum
+      const loopCountValid = /^\d+$/.test(loopCount) && Number(loopCount) >= 1 && Number(loopCount) <= loopMaximum
+      const formValid = countValid && loopCountValid
       const busy = saving || snapshot.status !== 'ready' || !snapshot.writable
       const stale = draft !== null && draft.revision !== snapshot.revision
       const records = activity?.records ?? []
@@ -97,7 +113,14 @@ window.__ModuleLoader__.load({
 
       function edit(changes) {
         setFeedback('')
-        setDraft({ enabled, count, revision: draft?.revision ?? snapshot.revision, ...changes })
+        setDraft({
+          enabled,
+          count,
+          loopGuardEnabled,
+          loopCount,
+          revision: draft?.revision ?? snapshot.revision,
+          ...changes,
+        })
       }
 
       async function save(operations, revision, afterSave = () => {}) {
@@ -120,10 +143,16 @@ window.__ModuleLoader__.load({
 
       function savePolicy(event) {
         event.preventDefault()
-        if (busy || stale || !countValid || draft === null) return
+        if (busy || stale || !formValid || draft === null) return
         const operations = []
-        if (enabled !== config.enabled) operations.push({ op: 'set', path: ['enabled'], value: enabled })
-        if (Number(count) !== config.maxContinuations) operations.push({ op: 'set', path: ['maxContinuations'], value: Number(count) })
+        if (enabled !== currentEnabled) operations.push({ op: 'set', path: ['enabled'], value: enabled })
+        if (Number(count) !== currentCount) operations.push({ op: 'set', path: ['maxContinuations'], value: Number(count) })
+        if (loopGuardEnabled !== currentLoopGuard) {
+          operations.push({ op: 'set', path: ['loopGuardEnabled'], value: loopGuardEnabled })
+        }
+        if (Number(loopCount) !== currentLoopCount) {
+          operations.push({ op: 'set', path: ['maxLoopInterventions'], value: Number(loopCount) })
+        }
         if (operations.length === 0) {
           setDraft(null)
           return
@@ -139,15 +168,15 @@ window.__ModuleLoader__.load({
 
       return h('section', { 'aria-labelledby': sectionId, style: { paddingBlock: 12, display: 'grid', gap: 16 } },
         h('div', null,
-          h('h3', { id: sectionId, style: headingStyle }, '续跑设置'),
+          h('h3', { id: sectionId, style: headingStyle }, '对话守护设置'),
           snapshot.status !== 'ready' && h('p', { role: 'status', style: textStyle },
-            snapshot.status === 'loading' ? '正在读取设置…' : '当前 DSH 未提供续跑设置。'),
+            snapshot.status === 'loading' ? '正在读取设置…' : '当前 DSH 未提供对话守护设置。'),
           snapshot.status === 'ready' && !snapshot.writable && h('p', { style: textStyle }, '当前 DSH 配置为只读。'),
-          h('form', { onSubmit: savePolicy },
+          h('form', { onSubmit: savePolicy, style: { display: 'grid', gap: 10 } },
             h('div', { style: { ...rowStyle, columnGap: 22 } },
               h('label', { style: rowStyle },
                 h('input', { type: 'checkbox', checked: enabled, disabled: busy, onChange: event => edit({ enabled: event.target.checked }) }),
-                '启用自动续跑'),
+                '启用对话守护'),
               h('label', { style: rowStyle },
                 '每项任务最多续跑',
                 h('input', {
@@ -155,10 +184,27 @@ window.__ModuleLoader__.load({
                   style: { ...fieldStyle, width: '4.5em' }, disabled: busy,
                   onChange: event => edit({ count: event.target.value }),
                 }),
+                '次')),
+            h('div', { style: { ...rowStyle, columnGap: 22 } },
+              h('label', { style: rowStyle },
+                h('input', {
+                  type: 'checkbox', checked: loopGuardEnabled, disabled: busy || !enabled,
+                  onChange: event => edit({ loopGuardEnabled: event.target.checked }),
+                }),
+                '启用防死循环干预'),
+              h('label', { style: rowStyle },
+                '每项任务最多防循环干预',
+                h('input', {
+                  type: 'number', min: 1, max: loopMaximum, step: 1, required: true, value: loopCount,
+                  style: { ...fieldStyle, width: '4.5em' }, disabled: busy || !enabled || !loopGuardEnabled,
+                  onChange: event => edit({ loopCount: event.target.value }),
+                }),
                 '次'),
-              button(saving ? '保存中…' : '保存设置', { type: 'submit', disabled: busy || !countValid || !draft || stale }),
+              button(saving ? '保存中…' : '保存设置', { type: 'submit', disabled: busy || !formValid || !draft || stale }),
               draft && button('放弃更改', { disabled: saving, onClick: () => setDraft(null) })),
-            h('p', { style: textStyle }, stale ? '设置已在另一处更改。放弃当前编辑后可重新修改。' : '默认续跑 1 次。发送新消息后重新计数。'))),
+            h('p', { style: textStyle }, stale
+              ? '设置已在另一处更改。放弃当前编辑后可重新修改。'
+              : '默认续跑 1 次、防死循环干预 2 次。发送新消息后重新计数。'))),
         h('div', { style: { borderTop: '1px solid ' + border, paddingTop: 12 } },
           h('h3', { style: headingStyle }, '会话暂停'),
           h('div', { style: rowStyle },
@@ -172,15 +218,15 @@ window.__ModuleLoader__.load({
               disabled: busy || !selectedSession || Boolean(draft) || (!isPaused && paused.length >= pausedMaximum),
               onClick: togglePause,
             })),
-          h('p', { style: textStyle }, draft ? '请先保存或放弃上方设置。' : '暂停后会取消该会话正在等待的续跑。'),
+          h('p', { style: textStyle }, draft ? '请先保存或放弃上方设置。' : '暂停后会取消该会话正在等待的续跑与防循环干预。'),
           h('div', { role: 'status' }, feedback)),
         h('div', { style: { borderTop: '1px solid ' + border, paddingTop: 12 } },
           h('div', { style: { ...rowStyle, justifyContent: 'space-between' } },
-            h('h3', { style: headingStyle }, '最近续跑记录'),
+            h('h3', { style: headingStyle }, '最近守护记录'),
             button('刷新记录', { onClick: refresh })),
           h('p', { style: textStyle }, activityError ? '读取记录失败，请刷新重试。' : '最多显示 30 条，DSH 重启后清空。'),
           !activityError && !activity && h('p', { role: 'status' }, '正在读取记录…'),
-          activity && records.length === 0 && h('p', { style: textStyle }, '暂无续跑记录。'),
+          activity && records.length === 0 && h('p', { style: textStyle }, '暂无守护记录。'),
           records.length > 0 && h('ol', { style: { margin: 0, padding: 0, listStyle: 'none' } },
             ...records.map((record, index) => h('li', {
               key: record.at + ':' + index, style: { borderTop: '1px solid ' + border, paddingBlock: 7, overflowWrap: 'anywhere' },

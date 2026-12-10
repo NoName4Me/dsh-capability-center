@@ -46,14 +46,20 @@ PROG_IDS = {
 WPS_EXTENSIONS = {".wps", ".et", ".dps"}
 OOXML_EXTENSIONS = {".docx", ".xlsx", ".pptx"}
 EXPORT_EXTENSIONS = {
-    "word": {".doc", ".docx", ".wps"},
+    "word": {".doc", ".docx", ".wps", ".rtf"},
     "excel": {".xls", ".xlsx", ".et"},
     "presentation": {".ppt", ".pptx", ".dps"},
+}
+CONVERT_TARGETS = {
+    "word": ".docx",
+    "excel": ".xlsx",
+    "presentation": ".pptx",
 }
 OUTPUT_KINDS = {
     "docx-update-fields": "docx",
     "xlsx-recalculate": "xlsx",
     "export-pdf": "pdf",
+    "convert-ooxml": "ooxml",
 }
 
 
@@ -286,7 +292,13 @@ def validate_output(path: Path, kind: str) -> None:
         return
     if not zipfile.is_zipfile(path):
         raise OfficeNativeError(f"native application did not create a valid {kind}: {path}")
-    required = "word/document.xml" if kind == "docx" else "xl/workbook.xml"
+    required = {
+        "docx": "word/document.xml",
+        "xlsx": "xl/workbook.xml",
+        "pptx": "ppt/presentation.xml",
+    }.get(kind)
+    if required is None:
+        raise OfficeNativeError(f"unsupported output validation kind: {kind}")
     with zipfile.ZipFile(path) as archive:
         if required not in archive.namelist() or archive.testzip() is not None:
             raise OfficeNativeError(
@@ -305,17 +317,21 @@ def execute_native(
 ) -> dict[str, Any]:
     source = require_file(source_value, "Office input")
     target = require_output(output_value, [source])
-    output_kind = OUTPUT_KINDS[task]
-    expected_output_suffix = {
-        "docx-update-fields": ".docx",
-        "xlsx-recalculate": ".xlsx",
-        "export-pdf": ".pdf",
-    }[task]
+    capability = input_capability(source)
+    if task == "convert-ooxml":
+        expected_output_suffix = CONVERT_TARGETS[capability]
+        output_kind = expected_output_suffix.lstrip(".")
+    else:
+        output_kind = OUTPUT_KINDS[task]
+        expected_output_suffix = {
+            "docx-update-fields": ".docx",
+            "xlsx-recalculate": ".xlsx",
+            "export-pdf": ".pdf",
+        }[task]
     if target.suffix.lower() != expected_output_suffix:
         raise OfficeNativeError(
             f"{task} output must use the {expected_output_suffix} extension"
         )
-    capability = input_capability(source)
     if task == "docx-update-fields" and capability != "word":
         raise OfficeNativeError("docx update-fields requires a Word document")
     if task == "xlsx-recalculate" and capability != "excel":
@@ -389,6 +405,84 @@ def execute_native(
         "output": str(target),
         "automationVerifiedOnThisHost": False,
         "native": result,
+    }
+
+
+def compare_native(
+    left_value: str,
+    right_value: str,
+    output_value: str,
+    *,
+    backend: str = "office",
+    author: str = "Compare",
+    timeout: int = 180,
+    runner: Callable[..., dict[str, Any]] = run_powershell,
+) -> dict[str, Any]:
+    """Compare two Word documents with the application's own CompareDocuments engine.
+
+    Only an explicitly chosen backend is used. Microsoft Word documents this API;
+    WPS support for it is unverified, so WPS is never selected implicitly.
+    """
+    if backend not in {"office", "wps"}:
+        raise OfficeNativeError("native compare backend must be 'office' or 'wps'")
+    left = require_file(left_value, "left Word input")
+    right = require_file(right_value, "right Word input")
+    target = require_output(output_value, [left, right])
+    if target.suffix.lower() != ".docx":
+        raise OfficeNativeError("compare output must use the .docx extension")
+    for source in (left, right):
+        if input_capability(source) != "word":
+            raise OfficeNativeError(f"compare requires Word documents: {source}")
+        reject_active_content(source)
+    if sys.platform != "win32":
+        raise OfficeNativeError(
+            "Microsoft Office/WPS native automation is available only in a Windows user session"
+        )
+    probe_results = probe_candidates("word", [backend], timeout, runner=runner)
+    selected = choose_backend(probe_results)
+    if selected is None:
+        details = "; ".join(str(value.get("error") or "unavailable") for value in probe_results)
+        raise OfficeNativeError(f"{backend} Word automation is unavailable ({details})")
+
+    with tempfile.TemporaryDirectory(prefix="dsh-office-compare-", dir=target.parent) as temporary:
+        temporary_root = Path(temporary)
+        left_copy = temporary_root / f"original{left.suffix.lower()}"
+        right_copy = temporary_root / f"revised{right.suffix.lower()}"
+        shutil.copy2(left, left_copy)
+        shutil.copy2(right, right_copy)
+
+        def invoke(path: Path) -> None:
+            path.unlink(missing_ok=True)
+            result = runner(
+                {
+                    "action": "docx-compare",
+                    "backend": backend,
+                    "capability": "word",
+                    "progId": selected.get("progId"),
+                    "input": str(left_copy),
+                    "revised": str(right_copy),
+                    "author": author,
+                    "output": str(path),
+                },
+                timeout,
+            )
+            try:
+                validate_output(path, "docx")
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
+            invoke.native_result = result  # type: ignore[attr-defined]
+
+        invoke.native_result = {}  # type: ignore[attr-defined]
+        atomic_target(target, invoke, ".docx")
+
+    return {
+        "operation": "docx-compare",
+        "engine": f"native-{backend}",
+        "applicationVersion": selected.get("version"),
+        "output": str(target),
+        "automationVerifiedOnThisHost": False,
+        "native": invoke.native_result,  # type: ignore[attr-defined]
     }
 
 
@@ -471,6 +565,12 @@ def build_parser() -> argparse.ArgumentParser:
     pdf.add_argument("--output", required=True)
     pdf.add_argument("--backend", choices=BACKENDS, default=env_backend())
     pdf.add_argument("--timeout", type=int, default=90)
+
+    convert = commands.add_parser("convert")
+    convert.add_argument("--input", required=True)
+    convert.add_argument("--output", required=True)
+    convert.add_argument("--backend", choices=BACKENDS, default=env_backend())
+    convert.add_argument("--timeout", type=int, default=90)
     return parser
 
 
@@ -494,6 +594,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "xlsx":
             result = execute_native(
                 "xlsx-recalculate",
+                args.input,
+                args.output,
+                backend=args.backend,
+                timeout=args.timeout,
+            )
+        elif args.command == "convert":
+            result = execute_native(
+                "convert-ooxml",
                 args.input,
                 args.output,
                 backend=args.backend,

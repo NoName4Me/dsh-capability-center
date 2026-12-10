@@ -1,16 +1,29 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>能力中心</title>
-<style>
-:root{color-scheme:dark;background:#080b12;color:#edf3ff;font-family:"Segoe UI","PingFang SC",sans-serif}
-body{min-height:100vh;margin:0;display:grid;place-items:center;background:radial-gradient(circle at 25% 10%,#132650 0,transparent 34%),#080b12}
-main{width:min(560px,calc(100% - 40px));padding:30px;border:1px solid #26334d;border-radius:14px;background:#0d121d;box-shadow:0 24px 70px #0008}
-h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#b6c2d8;line-height:1.65}code{color:#8db5ff}
-</style>
-<main>
-  <h1>能力中心核心暂不可用</h1>
-  <p>稳定引导插件已加载，但当前核心没有通过启动检查。请重启 DSH，能力中心会自动使用上一健康版本。详细状态可访问 <code>/dsh-cc/api/core/status</code>。</p>
-</main>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>能力中心</title>
+  <link rel="icon" href="/dsh-cc/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/dsh-cc/fallback.css">
+  <script src="/dsh-cc/fallback.js" defer></script>
+</head>
+<body>
+  <main class="card" role="main">
+    <div class="badge">引导守护模式</div>
+    <h1>能力中心核心暂不可用</h1>
+    <p class="lead">稳定引导插件已正常运行，但当前核心版本未能完成启动检查。重启 DSH 后，系统会自动回退到上一健康版本。</p>
+    <section class="status-box" aria-live="polite">
+      <div class="status-label">诊断摘要</div>
+      <pre id="status-text" class="status-code">正在读取核心运行状态…</pre>
+    </section>
+    <div class="actions">
+      <button id="retry-btn" type="button" class="btn">重新检查</button>
+      <button id="copy-btn" type="button" class="btn">复制诊断信息</button>
+      <button id="restart-btn" type="button" class="btn btn-primary">重启 DSH</button>
+    </div>
+    <p id="hint-text" class="hint"></p>
+  </main>
+</body>
 </html>

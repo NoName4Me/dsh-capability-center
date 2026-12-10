@@ -30,8 +30,10 @@ export async function requestBounded(urlValue, {
   maxBytes,
   timeoutMs = 60_000,
   signal,
+  onResponse = () => undefined,
   onData = () => undefined,
   acceptNotModified = false,
+  acceptPartial = false,
 } = {}) {
   let url
   try {
@@ -121,7 +123,24 @@ export async function requestBounded(urlValue, {
         finish(new HttpTransportError('http-redirect', `服务器返回不允许的重定向 HTTP ${incoming.statusCode}。`))
         return
       }
-      if (incoming.statusCode < 200 || incoming.statusCode >= 300) {
+      let contentRange
+      if (incoming.statusCode === 206) {
+        if (!acceptPartial) {
+          finish(new HttpTransportError('http-status', '服务器返回未请求的 206 分段响应。', { status: 206 }))
+          return
+        }
+        const rawRange = String(incoming.headers['content-range'] ?? '')
+        const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/u.exec(rawRange.trim())
+        if (!match) {
+          finish(new HttpTransportError('invalid-range', '服务器返回的 Content-Range 格式无效。'))
+          return
+        }
+        contentRange = {
+          start: Number(match[1]),
+          end: Number(match[2]),
+          total: match[3] === '*' ? null : Number(match[3]),
+        }
+      } else if (incoming.statusCode < 200 || incoming.statusCode >= 300) {
         finish(new HttpTransportError('http-status', `服务器返回 HTTP ${incoming.statusCode}。`, {
           status: incoming.statusCode,
         }))
@@ -132,6 +151,7 @@ export async function requestBounded(urlValue, {
         finish(new HttpTransportError('response-too-large', '服务器声明的响应大小超过限制。'))
         return
       }
+      const expectedTotal = contentRange?.total ?? (Number.isFinite(declaredLength) && declaredLength > 0 ? declaredLength : null)
       incoming.on('error', finish)
       incoming.on('aborted', () => {
         finish(new HttpTransportError('response-aborted', '服务器在响应完成前中止了连接。'))
@@ -139,14 +159,20 @@ export async function requestBounded(urlValue, {
       void (async () => {
         let bytes = 0
         try {
+          await onResponse({
+            status: incoming.statusCode,
+            headers: incoming.headers,
+            contentRange,
+            expectedTotal,
+          })
           for await (const chunk of incoming) {
             if (settled) return
-            const value = Buffer.from(chunk)
+            const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
             bytes += value.byteLength
             if (bytes > maxBytes) {
               throw new HttpTransportError('response-too-large', '响应内容超过大小限制。')
             }
-            await onData(value, bytes)
+            await onData(value, bytes, expectedTotal)
           }
           if (!incoming.complete) {
             throw new HttpTransportError('response-incomplete', '服务器返回的响应不完整。')
@@ -161,6 +187,7 @@ export async function requestBounded(urlValue, {
             status: incoming.statusCode,
             headers: incoming.headers,
             bytes,
+            ...(contentRange ? { contentRange } : {}),
           })
         } catch (error) {
           finish(error)
@@ -175,7 +202,7 @@ export async function readBoundedUrl(urlValue, options = {}) {
   const chunks = []
   const result = await requestBounded(urlValue, {
     ...options,
-    onData: async chunk => { chunks.push(Buffer.from(chunk)) },
+    onData: async chunk => { chunks.push(chunk) },
   })
   return { ...result, body: Buffer.concat(chunks, result.bytes) }
 }

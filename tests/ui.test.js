@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { root } from './helpers.js'
+
+async function readTreeSources(dir) {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const parts = []
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      parts.push(await readTreeSources(full))
+    } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
+      parts.push(await readFile(full, 'utf8'))
+    }
+  }
+  return parts.join('\n')
+}
 
 test('client bridge creates a fresh DSH chat with a prefilled prompt and never sends it', async () => {
   const code = await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'client.js'), 'utf8')
@@ -258,8 +272,8 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
 test('UI uses shared shadcn components and exposes catalog management flows', async () => {
   const [html, app, admin, css, button, dialog, tooltip, client] = await Promise.all([
     readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'index.html'), 'utf8'),
-    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'main.tsx'), 'utf8'),
-    readFile(join(root, 'apps', 'admin', 'page', 'main.tsx'), 'utf8'),
+    readTreeSources(join(root, 'apps', 'dsh-plugin', 'core', 'page')),
+    readTreeSources(join(root, 'apps', 'admin', 'page')),
     readFile(join(root, 'apps', 'web', 'styles.css'), 'utf8'),
     readFile(join(root, 'apps', 'web', 'components', 'ui', 'button.tsx'), 'utf8'),
     readFile(join(root, 'apps', 'web', 'components', 'ui', 'dialog.tsx'), 'utf8'),
@@ -363,13 +377,51 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(css, /:root\[data-theme="dark"\]/u)
   assert.match(css, /@import "tailwindcss"/u)
   assert.match(css, /@keyframes neon-border-flow/u)
+  assert.match(css, /capability-search--ai-loading/u)
+  assert.match(css, /Microsoft YaHei/u)
   assert.match(css, /prefers-reduced-motion/u)
+  assert.match(app, /matchesType\(item, typeFilter\) && matchesStatus\(item, statusFilter\)/u)
+  assert.match(app, /copyText/u)
+  assert.match(app, /核对环境并解除锁定/u)
+  assert.match(app, /\/dsh-cc\/api\/recovery\/resolve/u)
+  assert.match(app, /<Badge variant="new">上新<\/Badge>/u)
+  assert.match(app, /复制执行日志/u)
+  assert.match(css, /--new-bg:/u)
   assert.match(admin, /#\/capabilities/u)
   assert.match(admin, /版本历史/u)
   assert.match(admin, /操作记录/u)
+  assert.match(admin, /安全撤回/u)
+  assert.match(admin, /版本差异对比/u)
+  assert.match(admin, /存储与制品完整性/u)
+  assert.match(admin, /导出 JSON/u)
+  assert.match(admin, /\/bootstrap-index\.json/u)
+  assert.match(admin, /\/core-release-index\.json/u)
+  assert.match(admin, /multiple/u)
   assert.match(admin, /CAPABILITY_CENTER_ADMIN_DATA/u)
   assert.match(admin, /uploads\/&lt;能力 ID&gt;\/&lt;版本&gt;\/source\.zip/u)
   assert.match(admin, /packages\/&lt;能力 ID&gt;\/&lt;版本&gt;\/&lt;制品文件名&gt;/u)
   assert.match(admin, /catalog\.sqlite/u)
+  assert.match(admin, /立即备份/u)
+  assert.match(admin, /上传新引导包/u)
+  assert.match(admin, /删除草稿/u)
+  assert.match(admin, /request<BackupResult>\("backup"/u)
+  assert.match(admin, /\/api\/admin\/bootstrap/u)
+  assert.match(admin, /request\("delete-draft"/u)
+  assert.match(admin, /"bump-revision"/u)
+  assert.match(admin, /提升修订号/u)
+  assert.match(app, /清理过期缓存/u)
+  assert.match(app, /重置目录缓存/u)
+  assert.match(app, /\/dsh-cc\/api\/catalog\/reset-cache/u)
+  assert.match(app, /脱敏诊断报告/u)
+  assert.match(app, /切换或回退已发布版本/u)
+  assert.match(app, /"switch-version"/u)
+  assert.match(app, /\/dsh-cc\/api\/storage\/gc/u)
+  assert.match(app, /\/dsh-cc\/api\/diagnostics/u)
+  assert.match(app, /EventSource/u)
+
+  const fallbackHtml = await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'page', 'fallback.html'), 'utf8')
+  assert.doesNotMatch(fallbackHtml, /<style/iu)
+  assert.match(fallbackHtml, /href="\/dsh-cc\/fallback\.css"/u)
+  assert.match(fallbackHtml, /src="\/dsh-cc\/fallback\.js"/u)
 })
 

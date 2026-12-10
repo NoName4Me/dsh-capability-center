@@ -235,6 +235,86 @@ function Invoke-ExportPdf {
   }
 }
 
+function Invoke-CompareDocuments {
+  param($Application)
+  $original = $null
+  $revised = $null
+  $result = $null
+  try {
+    $original = $Application.Documents.Open($payload.input, $false, $true, $false)
+    $revised = $Application.Documents.Open($payload.revised, $false, $true, $false)
+    # Word.Application.CompareDocuments: destination 2 = new document, granularity 1 = word level.
+    # Compare formatting, tables, headers/footers, footnotes, text boxes, fields, comments and moves.
+    $result = $Application.CompareDocuments(
+      $original, $revised, 2, 1,
+      $true, $true, $false, $true, $true, $true, $true, $true, $true, $true,
+      [string]$payload.author, $true
+    )
+    if ($null -eq $result) { throw "CompareDocuments returned no result document." }
+    try {
+      $result.SaveAs2($payload.output, 16)
+    } catch {
+      $result.SaveAs($payload.output, 16)
+    }
+  } finally {
+    foreach ($document in @($result, $revised, $original)) {
+      if ($null -ne $document) {
+        try { $document.Close(0) | Out-Null } catch {}
+      }
+    }
+  }
+}
+
+function Invoke-ConvertOoxml {
+  param($Application)
+  switch ([string]$payload.capability) {
+    "word" {
+      $document = $null
+      try {
+        $document = $Application.Documents.Open($payload.input, $false, $true, $false)
+        try {
+          $document.SaveAs2($payload.output, 16)
+        } catch {
+          $document.SaveAs($payload.output, 16)
+        }
+      } finally {
+        if ($null -ne $document) {
+          try { $document.Close(0) | Out-Null } catch {}
+        }
+      }
+      break
+    }
+    "excel" {
+      $workbook = $null
+      try {
+        $workbook = $Application.Workbooks.Open($payload.input, 0, $true)
+        $workbook.CheckCompatibility = $false
+        $workbook.SaveAs($payload.output, 51)
+      } finally {
+        if ($null -ne $workbook) {
+          try { $workbook.Close($false) | Out-Null } catch {}
+        }
+      }
+      break
+    }
+    "presentation" {
+      $presentation = $null
+      try {
+        $presentation = $Application.Presentations.Open($payload.input, $true, $false, $false)
+        $presentation.SaveAs($payload.output, 24)
+      } finally {
+        if ($null -ne $presentation) {
+          try { $presentation.Close() | Out-Null } catch {}
+        }
+      }
+      break
+    }
+    default {
+      throw "Unsupported Office capability: $($payload.capability)"
+    }
+  }
+}
+
 try {
   $script:ApplicationOwnership = @{}
   if ($payload.action -eq "probe") {
@@ -257,6 +337,8 @@ try {
       "docx-update-fields" { Invoke-UpdateFields $application; break }
       "xlsx-recalculate" { Invoke-Recalculate $application; break }
       "export-pdf" { Invoke-ExportPdf $application; break }
+      "convert-ooxml" { Invoke-ConvertOoxml $application; break }
+      "docx-compare" { Invoke-CompareDocuments $application; break }
       default { throw "Unsupported native Office action: $($payload.action)" }
     }
     $result = [ordered]@{

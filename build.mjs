@@ -4,11 +4,13 @@ import { gunzipSync } from 'node:zlib'
 import {
   cp,
   mkdir,
+  readdir,
   readFile,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build as esbuild } from 'esbuild'
 import { pluginDescriptor, sha256 as hashBytes } from './packages/protocol/index.js'
@@ -18,24 +20,61 @@ import { buildOfflineResources } from './integrations/univer-office/offline-reso
 
 const root = dirname(fileURLToPath(import.meta.url))
 const args = process.argv.slice(2)
-const fixtures = args.length === 1 && args[0] === '--fixtures'
-const targets = ['center', 'auto-continue', 'offline-ocr', 'drawio', 'genui', 'office-enhancement', 'univer-office']
+let outDirOverride
+const positional = []
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === '--out-dir') {
+    if (i + 1 >= args.length || !args[i + 1]) throw new Error('--out-dir requires a path')
+    outDirOverride = args[i + 1]
+    i += 1
+  } else {
+    positional.push(args[i])
+  }
+}
+const fixtures = positional.length === 1 && positional[0] === '--fixtures'
+const targets = [
+  'center',
+  'auto-continue',
+  'offline-ocr',
+  'drawio',
+  'genui',
+  'office-enhancement',
+  'ofd-tools',
+  'doc-search',
+  'univer-office',
+]
 // 旧目录名 univer 曾用于同一能力；构建时统一归到 univer-office，避免新旧产物并存。
 const aliases = { univer: 'univer-office' }
-const requested = args.length === 0 ? 'center' : args[1]
+const requested = positional.length === 0 ? 'center' : positional[1]
 const buildAll = !fixtures && requested === 'all'
 const target = aliases[requested] ?? requested
-if (!fixtures && !buildAll && (args.length !== 2 || args[0] !== '--target' || !targets.includes(target))) {
-  throw new Error('Usage: node build.mjs [--target ' + [...targets, 'all'].join('|') + ' | --fixtures]')
+if (!fixtures && !buildAll && positional.length > 0 && (positional.length !== 2 || positional[0] !== '--target' || !targets.includes(target))) {
+  throw new Error('Usage: node build.mjs [--target ' + [...targets, 'all'].join('|') + ' | --fixtures] [--out-dir <path>]')
 }
 // --all 顺序构建时按 target 重定向，其余构建函数继续使用这些名字。
-let dist = fixtures ? join(root, 'dist') : join(root, 'dist-independent', target)
-let packages = join(dist, 'packages')
-let coreDirectory = join(dist, 'core')
-let work = fixtures ? join(root, '.build', 'fixtures') : join(root, '.build-independent', target)
-const python = process.env.CAPABILITY_CENTER_BUILD_PYTHON || 'python3'
+const independentBase = outDirOverride ?? join(root, 'dist-independent')
+const workBase = outDirOverride ? join(outDirOverride, '.build-work') : join(root, '.build-independent')
 const { version } = JSON.parse(await readFile(join(root, 'apps', 'dsh-plugin', 'core', 'manifest.json'), 'utf8'))
 const vite = join(root, 'node_modules', 'vite', 'bin', 'vite.js')
+
+function targetPaths(name) {
+  if (name === '__fixtures__') {
+    const dist = outDirOverride ?? join(root, 'dist')
+    return {
+      dist,
+      packages: join(dist, 'packages'),
+      coreDirectory: join(dist, 'core'),
+      work: join(root, '.build', 'fixtures'),
+    }
+  }
+  const dist = join(independentBase, name)
+  return {
+    dist,
+    packages: join(dist, 'packages'),
+    coreDirectory: join(dist, 'core'),
+    work: join(workBase, name),
+  }
+}
 
 async function configuredFeedbackEmail() {
   let value = String(process.env.CAPABILITY_CENTER_FEEDBACK_EMAIL ?? '').trim()
@@ -86,20 +125,29 @@ async function artifact(path) {
   }
 }
 
+async function collectDirectoryFiles(sourceDir, base = sourceDir, out = new Map()) {
+  const entries = await readdir(sourceDir, { withFileTypes: true })
+  for (const entry of entries) {
+    const full = join(sourceDir, entry.name)
+    if (entry.isDirectory()) {
+      await collectDirectoryFiles(full, base, out)
+    } else if (entry.isFile()) {
+      const rel = relative(base, full).split('\\').join('/')
+      const [bytes, info] = await Promise.all([readFile(full), stat(full)])
+      out.set(rel, { bytes, mode: info.mode & 0o777 })
+    }
+  }
+  return out
+}
+
 async function makeZip(source, target) {
-  run(python, ['-c', [
-    'import pathlib, sys, zipfile',
-    'source = pathlib.Path(sys.argv[1])',
-    'target = pathlib.Path(sys.argv[2])',
-    'target.unlink(missing_ok=True)',
-    'with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:',
-    '  for path in sorted(source.rglob("*"), key=lambda value: value.as_posix()):',
-    '    if path.is_file():',
-    '      info = zipfile.ZipInfo(path.relative_to(source).as_posix(), (1980, 1, 1, 0, 0, 0))',
-    '      info.compress_type = zipfile.ZIP_DEFLATED',
-    '      info.external_attr = (path.stat().st_mode & 0o777) << 16',
-    '      archive.writestr(info, path.read_bytes())',
-  ].join('\n'), source, target])
+  const entries = await collectDirectoryFiles(source)
+  const files = new Map()
+  for (const [rel, item] of entries) {
+    files.set(rel, item.bytes)
+  }
+  await rm(target, { force: true })
+  await writeFile(target, zipFiles(files))
 }
 
 async function sha256(path) {
@@ -204,25 +252,33 @@ async function extractDrawio(archivePath, target) {
   return { count, provenance }
 }
 
-// 单个 target 时在这里准备目录；--all 由 buildOne 逐个重定向后再准备。
-async function prepareTarget(){
-  await rm(work, { recursive: true, force: true })
-  await mkdir(work, { recursive: true })
-  await rm(dist, { recursive: true, force: true })
-  await mkdir(packages, { recursive: true })
-  await mkdir(coreDirectory, { recursive: true })
+async function prepareTarget(ctx) {
+  await rm(ctx.work, { recursive: true, force: true })
+  await mkdir(ctx.work, { recursive: true })
+  await rm(ctx.dist, { recursive: true, force: true })
+  await mkdir(ctx.packages, { recursive: true })
+  await mkdir(ctx.coreDirectory, { recursive: true })
 }
-function selectTarget(name){
-  dist = join(root, 'dist-independent', name)
-  packages = join(dist, 'packages')
-  coreDirectory = join(dist, 'core')
-  work = join(root, '.build-independent', name)
-}
-if (!buildAll) await prepareTarget()
-buildFrontends()
 
-async function buildCenter() {
-const coreBuild = join(work, 'core-build')
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length)
+  let next = 0
+  async function runNext() {
+    while (next < items.length) {
+      const current = next++
+      results[current] = await worker(items[current], current)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runNext))
+  return results
+}
+
+if (fixtures || buildAll || target === 'center') {
+  buildFrontends()
+}
+
+async function buildCenter(ctx) {
+const coreBuild = join(ctx.work, 'core-build')
 await mkdir(join(coreBuild, 'engine', 'lib'), { recursive: true })
 await mkdir(join(coreBuild, 'page'), { recursive: true })
 await cp(join(root, 'apps', 'dsh-plugin', 'core', 'manifest.json'), join(coreBuild, 'manifest.json'))
@@ -234,10 +290,10 @@ await cp(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'index.html'), join(co
 await cp(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'icon.svg'), join(coreBuild, 'page', 'icon.svg'))
 await cp(join(root, '.build', 'core-page', 'app.js'), join(coreBuild, 'page', 'app.js'))
 await cp(join(root, '.build', 'core-page', 'style.css'), join(coreBuild, 'page', 'styles.css'))
-const coreZip = join(coreDirectory, `dsh-cc-core-${version}.zip`)
+const coreZip = join(ctx.coreDirectory, `dsh-cc-core-${version}.zip`)
 await makeZip(coreBuild, coreZip)
 
-const bootstrapPack = join(work, 'bootstrap')
+const bootstrapPack = join(ctx.work, 'bootstrap')
 await cp(join(root, 'apps', 'dsh-plugin', 'bootstrap'), bootstrapPack, { recursive: true })
 await cp(coreBuild, join(bootstrapPack, 'engine-seed'), { recursive: true })
 const feedbackEmail = await configuredFeedbackEmail()
@@ -253,7 +309,7 @@ if (configuredCatalogUrl) {
   const catalogUrl = normalizeServerUrl(configuredCatalogUrl)
   await writeFile(join(bootstrapPack, 'catalog-config.json'), JSON.stringify({ catalogUrl }) + '\n')
 }
-const packedBootstrap = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', packages], {
+const packedBootstrap = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', ctx.packages], {
   cwd: bootstrapPack,
 }))[0]
 if (typeof packedBootstrap?.filename !== 'string') throw new Error('Bootstrap npm pack returned no filename')
@@ -262,15 +318,15 @@ if (typeof packedBootstrap?.filename !== 'string') throw new Error('Bootstrap np
 return { coreZip, packedBootstrap }
 }
 
-async function buildAutoContinue() {
-const autoContinueBuild = join(work, 'auto-continue-build')
+async function buildAutoContinue(ctx) {
+const autoContinueBuild = join(ctx.work, 'auto-continue-build')
 await cp(
   join(root, 'capabilities', 'auto-continue'),
   autoContinueBuild,
   { recursive: true },
 )
 const autoContinueManifest = JSON.parse(await readFile(join(autoContinueBuild, 'package.json'), 'utf8'))
-const packedAutoContinue = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', packages], {
+const packedAutoContinue = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', ctx.packages], {
   cwd: autoContinueBuild,
 }))[0]
 if (typeof packedAutoContinue?.filename !== 'string') {
@@ -281,8 +337,8 @@ if (typeof packedAutoContinue?.filename !== 'string') {
 return { autoContinueManifest, packedAutoContinue }
 }
 
-async function buildOcr() {
-const ocrBuild = join(work, 'ocr-plugin-build')
+async function buildOcr(ctx) {
+const ocrBuild = join(ctx.work, 'ocr-plugin-build')
 await cp(join(root, 'capabilities', 'offline-ocr'), ocrBuild, { recursive: true, filter: source => basename(source) !== 'node_modules' })
 const ocrManifest = JSON.parse(await readFile(join(ocrBuild, 'package.json'), 'utf8'))
 // One identical, self-contained artifact for both local regression and admin uploads.
@@ -312,7 +368,7 @@ for (const [path, bytes] of tarFiles(ocrRuntime)) {
   } else await writeFile(destination, bytes)
 }
 await cp(ocrProvenancePath, join(ocrBuild, 'runtime-provenance.json'))
-const [packedOcr] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', packages], {
+const [packedOcr] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', ctx.packages], {
   cwd: ocrBuild,
 }))
 if (typeof packedOcr?.filename !== 'string') throw new Error('OCR npm pack returned no filename')
@@ -321,8 +377,8 @@ if (typeof packedOcr?.filename !== 'string') throw new Error('OCR npm pack retur
 return { ocrManifest, packedOcr }
 }
 
-async function buildDrawio() {
-const drawioPluginBuild = join(work, 'drawio-plugin-build')
+async function buildDrawio(ctx) {
+const drawioPluginBuild = join(ctx.work, 'drawio-plugin-build')
 await cp(
   join(root, 'capabilities', 'drawio'),
   drawioPluginBuild,
@@ -337,7 +393,7 @@ await cp(
   join(root, 'vendor', 'next-ai-drawio-mcp-0.4.15-provenance.json'),
   join(drawioPluginBuild, 'drawio-provenance.json'),
 )
-const packedDrawio = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', packages], {
+const packedDrawio = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', ctx.packages], {
   cwd: drawioPluginBuild,
 }))[0]
 if (typeof packedDrawio?.filename !== 'string') {
@@ -351,7 +407,7 @@ if (drawioAssets.count < 2_000) {
 return { drawioManifest, packedDrawio }
 }
 
-async function buildGenui() {
+async function buildGenui(ctx) {
 const genuiProvenanceFile = 'dsh-genui-0.16.0-provenance.json'
 const GENUI_PACKAGE_NAME = 'dsh-cc-genui'
 const GENUI_UPSTREAM_NAME = '@changfenhuang/dsh-genui'
@@ -366,7 +422,7 @@ const genuiUpstream = JSON.parse(genuiFiles.get('package/package.json'))
 if (genuiUpstream.name !== genuiProvenance.package || genuiUpstream.version !== genuiProvenance.version) {
   throw new Error('GenUI vendor package identity mismatch')
 }
-const genuiBuild = join(work, 'genui-build')
+const genuiBuild = join(ctx.work, 'genui-build')
 const genuiRuntimeFiles = [
   'lib/index.js', 'lib/client.js',
   'lib/assets/echarts-core.js', 'lib/assets/echarts-full.js', 'lib/assets/icons.js',
@@ -426,7 +482,7 @@ const genuiManifest = {
 }
 await writeFile(join(genuiBuild, genuiProvenanceFile), genuiProvenanceBytes)
 await writeFile(join(genuiBuild, 'package.json'), JSON.stringify(genuiManifest, null, 2) + '\n')
-const [packedGenui] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', packages], {
+const [packedGenui] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', ctx.packages], {
   cwd: genuiBuild,
 }))
 if (typeof packedGenui?.filename !== 'string') throw new Error('GenUI npm pack returned no filename')
@@ -435,8 +491,8 @@ if (typeof packedGenui?.filename !== 'string') throw new Error('GenUI npm pack r
 return { genuiManifest, packedGenui }
 }
 
-async function buildUniver() {
-  const distributionVersion = '1.0.1'
+async function buildUniver(ctx) {
+  const distributionVersion = '1.0.2'
   const dshCompatibility = '>=0.2.1-rc.2 <0.2.3'
   const dshPeerCompatibility = '^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1'
   const UNIVER_PACKAGE_NAME = 'dsh-cc-univer-office'
@@ -451,10 +507,10 @@ async function buildUniver() {
     throw new Error('Univer runtime archive hash mismatch')
   }
 
-  const sourceRoot = join(work, 'univer-source')
+  const sourceRoot = join(ctx.work, 'univer-source')
   const sourcePrefix = `dsh-univer-office-${provenance.version}/`
   await extractTarFiles(sourceArchive, sourcePrefix, sourceRoot)
-  const runtimeRoot = join(work, 'univer-runtime')
+  const runtimeRoot = join(ctx.work, 'univer-runtime')
   await extractTarFiles(runtimeArchive, 'package/', runtimeRoot)
 
   const sourceManifest = JSON.parse(await readFile(join(sourceRoot, 'package.json'), 'utf8'))
@@ -721,7 +777,7 @@ async function buildUniver() {
   await cp(provenancePath, join(runtimeRoot, 'runtime-provenance.json'))
   const [packedUniver] = JSON.parse(run(
     'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', packages],
+    ['pack', '--ignore-scripts', '--json', '--pack-destination', ctx.packages],
     { cwd: runtimeRoot },
   ))
   if (typeof packedUniver?.filename !== 'string') {
@@ -731,7 +787,7 @@ async function buildUniver() {
 }
 
 const OFFICE_ID = 'office-enhancement'
-const OFFICE_VERSION = '1.0.0'
+const OFFICE_VERSION = '1.1.0'
 const PYPDF_VERSION = '7.1.0'
 const PYPDF_WHEEL = `pypdf-${PYPDF_VERSION}-py3-none-any.whl`
 
@@ -741,7 +797,7 @@ function officeCatalogItem(artifact, asset, wheelHash) {
     type: 'skill',
     name: 'Office 增强',
     version: OFFICE_VERSION,
-    description: '常用 PDF、Word、Excel、PPT 本地批处理，并可在 Windows 按需使用本机 Microsoft Office 或 WPS 保持原生效果。',
+    description: '本地处理 PDF、Word、Excel、PowerPoint：PDF 合并加书签、水印、页码与文字提取，Word 版本比对、中文校对与模板填充，Excel 结构检查、按列拆分与对比；Windows 上可调用本机 Office/WPS 转换旧格式。',
     compatibility: {
       dsh: '0.2.1-rc.2',
       python: '>=3.11.0 <3.13.0',
@@ -770,9 +826,9 @@ function officeCatalogItem(artifact, asset, wheelHash) {
         '在对话中使用 office-enhancement 技能处理本地 PDF、Word、Excel 和 PowerPoint 文件。',
         'Windows 上需要域、公式或复杂排版保真时，安全探测并使用本机 Microsoft Office 或 WPS；不需要时继续使用 DSH 内置引擎。',
       ],
-      inputs: '本地 PDF、Word、Excel、PowerPoint、WPS 对应格式、UTF-8 JSON 占位数据和本地图片。',
+      inputs: '本地 PDF、Word、Excel、PowerPoint、WPS/老旧 Office 格式、UTF-8 JSON 占位数据和本地图片。',
       output: '新的本地文件及可复核的操作摘要。',
-      example: '合并两个 PDF，填充 Word 模板，或在 Windows 上用本机 Office/WPS 更新复杂域并导出 PDF。',
+      example: '比对两版 Word 文档生成修订稿、按某一列把 Excel 拆成多个文件、合并 PDF 并加书签和页码，或在 Windows 上把 .doc/.xls 转成新格式。',
     },
     trial: {
       prompt: '请使用 office-enhancement 技能和技能末尾注入的 DSH_PYTHON，执行 scripts/office_smoke.py。\n本次试用只使用临时夹具，并如实报告版本与文件操作结果。',
@@ -780,31 +836,30 @@ function officeCatalogItem(artifact, asset, wheelHash) {
   }
 }
 
-async function buildOffice() {
+async function buildOffice(ctx) {
   const officeSkillSource = join(root, 'capabilities', OFFICE_ID)
-  const officeSkillBuild = join(work, 'office-skill-build')
+  const officeSkillBuild = join(ctx.work, 'office-skill-build')
   const officeSkillRoot = join(officeSkillBuild, OFFICE_ID)
   await mkdir(join(officeSkillRoot, 'scripts'), { recursive: true })
   await mkdir(join(officeSkillRoot, 'licenses'), { recursive: true })
   await mkdir(join(officeSkillRoot, 'provenance'), { recursive: true })
   await cp(join(officeSkillSource, 'SKILL.md'), join(officeSkillRoot, 'SKILL.md'))
   await cp(join(officeSkillSource, 'LICENSE'), join(officeSkillRoot, 'LICENSE'))
-  await cp(
-    join(officeSkillSource, 'scripts', 'office_tools.py'),
-    join(officeSkillRoot, 'scripts', 'office_tools.py'),
-  )
-  await cp(
-    join(officeSkillSource, 'scripts', 'office_smoke.py'),
-    join(officeSkillRoot, 'scripts', 'office_smoke.py'),
-  )
-  await cp(
-    join(officeSkillSource, 'scripts', 'office_native.py'),
-    join(officeSkillRoot, 'scripts', 'office_native.py'),
-  )
-  await cp(
-    join(officeSkillSource, 'scripts', 'office_native.ps1'),
-    join(officeSkillRoot, 'scripts', 'office_native.ps1'),
-  )
+  for (const scriptFile of [
+    'office_tools.py',
+    'office_compare.py',
+    'office_word.py',
+    'office_excel.py',
+    'office_pdf.py',
+    'office_smoke.py',
+    'office_native.py',
+    'office_native.ps1',
+  ]) {
+    await cp(
+      join(officeSkillSource, 'scripts', scriptFile),
+      join(officeSkillRoot, 'scripts', scriptFile),
+    )
+  }
   await cp(
     join(root, 'vendor', 'pypdf-LICENSE'),
     join(officeSkillRoot, 'licenses', 'pypdf-LICENSE.txt'),
@@ -813,71 +868,220 @@ async function buildOffice() {
     join(root, 'vendor', 'pypdf-7.1.0-provenance.json'),
     join(officeSkillRoot, 'provenance', 'pypdf-7.1.0.json'),
   )
-  const officeSkillZip = join(packages, `${OFFICE_ID}-${OFFICE_VERSION}-skill.zip`)
+  const officeSkillZip = join(ctx.packages, `${OFFICE_ID}-${OFFICE_VERSION}-skill.zip`)
   await makeZip(officeSkillBuild, officeSkillZip)
   const wheel = await readFile(join(root, 'vendor', PYPDF_WHEEL))
-  const wheelhouse = join(packages, `${OFFICE_ID}-${OFFICE_VERSION}-wheelhouse.zip`)
+  const wheelhouse = join(ctx.packages, `${OFFICE_ID}-${OFFICE_VERSION}-wheelhouse.zip`)
   await writeFile(wheelhouse, zipFiles(new Map([[PYPDF_WHEEL, wheel]])))
   return { officeSkillZip, wheelhouse, wheel }
 }
 
-async function uploadZip(item, payloads){
+const OFD_ID = 'ofd-tools'
+const OFD_VERSION = '1.0.0'
+
+function ofdCatalogItem(artifact) {
+  return {
+    id: OFD_ID,
+    type: 'skill',
+    name: 'OFD 文档与发票',
+    version: OFD_VERSION,
+    description: '离线读取 OFD（GB/T 33190）版式文件：查看结构、提取正文与内嵌附件，识别 OFD 电子发票字段，并可把多张发票汇总为带重复发票号提示的 Excel 表。',
+    compatibility: {
+      dsh: '0.2.1-rc.2',
+      python: '>=3.11.0 <3.13.0',
+      os: ['win32', 'darwin', 'linux'],
+      arch: ['x64', 'arm64'],
+    },
+    artifact,
+    dependencies: [],
+    checks: [
+      { type: 'skill-discovery', name: OFD_ID },
+      { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
+    ],
+    usage: {
+      steps: [
+        '纯 Python 技能，使用 DSH 随包 Python 与 openpyxl，不创建额外运行环境。',
+        '在对话中使用 ofd-tools 技能读取单个 OFD 文件，或汇总一个文件夹内的多张 OFD 发票。',
+      ],
+      inputs: '本地 .ofd 文件，或包含多个 .ofd 文件的文件夹。',
+      output: '正文文本、结构化发票 JSON、解包的附件，以及带重复发票号提示的 Excel 汇总表。',
+      example: '提取一个 OFD 文件的正文，或把文件夹里的 OFD 发票汇总成 Excel。',
+    },
+    trial: {
+      prompt: '请使用 ofd-tools 技能和 DSH 随包 Python，执行 scripts/ofd_smoke.py。\n本次试用只使用临时夹具，并如实报告解析与重复发票检测结果。',
+    },
+  }
+}
+
+async function buildOfd(ctx) {
+  const sourceDir = join(root, 'capabilities', OFD_ID)
+  const buildDir = join(ctx.work, 'ofd-skill-build')
+  const skillRoot = join(buildDir, OFD_ID)
+  await mkdir(join(skillRoot, 'scripts'), { recursive: true })
+  await cp(join(sourceDir, 'SKILL.md'), join(skillRoot, 'SKILL.md'))
+  await cp(join(sourceDir, 'LICENSE'), join(skillRoot, 'LICENSE'))
+  for (const scriptFile of ['ofd_tools.py', 'ofd_smoke.py']) {
+    await cp(join(sourceDir, 'scripts', scriptFile), join(skillRoot, 'scripts', scriptFile))
+  }
+  const skillZip = join(ctx.packages, `${OFD_ID}-${OFD_VERSION}-skill.zip`)
+  await makeZip(buildDir, skillZip)
+  return { skillZip }
+}
+
+const DOC_SEARCH_ID = 'doc-search'
+const DOC_SEARCH_VERSION = '1.0.0'
+
+function docSearchCatalogItem(artifact, asset, wheelHash) {
+  return {
+    id: DOC_SEARCH_ID,
+    type: 'skill',
+    name: '本地文档检索',
+    version: DOC_SEARCH_VERSION,
+    description: '为本地文件夹建立离线全文索引，跨 Word/Excel/PPT/PDF/OFD/EML/TXT 检索关键词并给出文件与页码/工作表位置；也可生成文件清单、解包 .eml 邮件附件。',
+    compatibility: {
+      dsh: '0.2.1-rc.2',
+      python: '>=3.11.0 <3.13.0',
+      os: ['win32', 'darwin', 'linux'],
+      arch: ['x64', 'arm64'],
+    },
+    artifact,
+    runtime: {
+      python: {
+        inheritBuiltin: true,
+        requirements: [{ name: 'pypdf', version: PYPDF_VERSION, hashes: [wheelHash] }],
+      },
+      assets: [asset],
+    },
+    dependencies: [],
+    checks: [
+      { type: 'skill-discovery', name: DOC_SEARCH_ID },
+      { type: 'python-import', module: 'pypdf', version: PYPDF_VERSION },
+      { type: 'python-import', module: 'docx', version: '1.2.0' },
+      { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
+      { type: 'python-import', module: 'pptx', version: '1.0.2' },
+    ],
+    usage: {
+      steps: [
+        '安装时创建隔离 Python 环境，只额外安装固定版本 pypdf；全文检索使用 Python 标准库 sqlite3 的 FTS5。',
+        '先用 inventory 盘点文件夹，再用 index 建立索引，用 query 检索。',
+      ],
+      inputs: '本地文件夹（DOCX/XLSX/PPTX/PDF/OFD/EML/TXT/CSV）和检索关键词。',
+      output: 'Excel 文件清单（标注重复文件与疑似扫描件）、本地索引库，以及带文件位置的检索结果。',
+      example: '为一个资料文件夹建立索引，找出所有提到某个关键词的文件和页码。',
+    },
+    trial: {
+      prompt: '请使用 doc-search 技能和技能末尾注入的 DSH_PYTHON，执行 scripts/doc_search_smoke.py。\n本次试用只使用临时夹具，并如实报告建库与检索结果。',
+    },
+  }
+}
+
+async function buildDocSearch(ctx) {
+  const sourceDir = join(root, 'capabilities', DOC_SEARCH_ID)
+  const buildDir = join(ctx.work, 'doc-search-skill-build')
+  const skillRoot = join(buildDir, DOC_SEARCH_ID)
+  await mkdir(join(skillRoot, 'scripts'), { recursive: true })
+  await mkdir(join(skillRoot, 'licenses'), { recursive: true })
+  await mkdir(join(skillRoot, 'provenance'), { recursive: true })
+  await cp(join(sourceDir, 'SKILL.md'), join(skillRoot, 'SKILL.md'))
+  await cp(join(sourceDir, 'LICENSE'), join(skillRoot, 'LICENSE'))
+  for (const scriptFile of ['doc_search.py', 'doc_search_smoke.py']) {
+    await cp(join(sourceDir, 'scripts', scriptFile), join(skillRoot, 'scripts', scriptFile))
+  }
+  await cp(join(root, 'vendor', 'pypdf-LICENSE'), join(skillRoot, 'licenses', 'pypdf-LICENSE.txt'))
+  await cp(join(root, 'vendor', 'pypdf-7.1.0-provenance.json'), join(skillRoot, 'provenance', 'pypdf-7.1.0.json'))
+  const skillZip = join(ctx.packages, `${DOC_SEARCH_ID}-${DOC_SEARCH_VERSION}-skill.zip`)
+  await makeZip(buildDir, skillZip)
+  const wheel = await readFile(join(root, 'vendor', PYPDF_WHEEL))
+  const wheelhouse = join(ctx.packages, `${DOC_SEARCH_ID}-${DOC_SEARCH_VERSION}-wheelhouse.zip`)
+  await writeFile(wheelhouse, zipFiles(new Map([[PYPDF_WHEEL, wheel]])))
+  return { skillZip, wheelhouse, wheel }
+}
+
+async function uploadZip(ctx, item, payloads){
   const files=new Map()
   for(const [key,path] of payloads){
     const bytes=await readFile(path),name='payload/'+basename(path)
     key.path=name;key.bytes=bytes.length;key.sha256=hashBytes(bytes);files.set(name,bytes)
   }
-  const output=join(dist,item.id+'-'+item.version+'.upload.zip')
+  const output=join(ctx.dist,item.id+'-'+item.version+'.upload.zip')
   await writeFile(output,makeCapabilityZip(item,files))
   console.log('管理台上传包：'+output)
 }
 if (!fixtures) {
-  const builders = {'center':buildCenter,'auto-continue':buildAutoContinue,'offline-ocr':buildOcr,'drawio':buildDrawio,'genui':buildGenui,'office-enhancement':buildOffice,'univer-office':buildUniver}
-  // 每个 target 的产物目录和临时工作目录都独立，便于 --all 顺序构建。
+  const builders = {
+    'center': buildCenter,
+    'auto-continue': buildAutoContinue,
+    'offline-ocr': buildOcr,
+    'drawio': buildDrawio,
+    'genui': buildGenui,
+    'office-enhancement': buildOffice,
+    'ofd-tools': buildOfd,
+    'doc-search': buildDocSearch,
+    'univer-office': buildUniver,
+  }
   async function buildOne(name){
-    selectTarget(name)
-    await prepareTarget()
-    const result = await builders[name]()
+    const ctx = targetPaths(name)
+    await prepareTarget(ctx)
+    const result = await builders[name](ctx)
     if(name==='center'){
       const item={id:'dsh-cc-core',type:'core',version,artifact:{}}
-      await uploadZip(item,[[item.artifact,result.coreZip]])
+      await uploadZip(ctx,item,[[item.artifact,result.coreZip]])
     }else if(name==='office-enhancement'){
       const asset = { name: 'wheelhouse', format: 'zip' }
       const item = officeCatalogItem({}, asset, hashBytes(result.wheel))
-      await uploadZip(item, [[item.artifact, result.officeSkillZip], [asset, result.wheelhouse]])
+      await uploadZip(ctx,item, [[item.artifact, result.officeSkillZip], [asset, result.wheelhouse]])
+    }else if(name==='ofd-tools'){
+      const item = ofdCatalogItem({})
+      await uploadZip(ctx,item, [[item.artifact, result.skillZip]])
+    }else if(name==='doc-search'){
+      const asset = { name: 'wheelhouse', format: 'zip' }
+      const item = docSearchCatalogItem({}, asset, hashBytes(result.wheel))
+      await uploadZip(ctx,item, [[item.artifact, result.skillZip], [asset, result.wheelhouse]])
     }else{
       const [manifest,packed]=Object.values(result)
       const item={...pluginDescriptor(manifest),artifact:{}}
-      await uploadZip(item,[[item.artifact,join(packages,packed.filename)]])
+      await uploadZip(ctx,item,[[item.artifact,join(ctx.packages,packed.filename)]])
     }
-    await rm(work,{recursive:true,force:true})
+    await rm(ctx.work,{recursive:true,force:true})
   }
   if(buildAll){
-    for(const name of targets) await buildOne(name)
+    await runWithConcurrency(targets, 4, buildOne)
   }else{
     await buildOne(target)
   }
   process.exit(0)
 }
 
-await buildCenter()
-const { autoContinueManifest, packedAutoContinue } = await buildAutoContinue()
-const { ocrManifest, packedOcr } = await buildOcr()
-const { drawioManifest, packedDrawio } = await buildDrawio()
-const { genuiManifest, packedGenui } = await buildGenui()
-const { univerManifest, packedUniver } = await buildUniver()
-const office = await buildOffice()
+const fixtureCtx = targetPaths('__fixtures__')
+await prepareTarget(fixtureCtx)
+const [
+  ,
+  { autoContinueManifest, packedAutoContinue },
+  { ocrManifest, packedOcr },
+  { drawioManifest, packedDrawio },
+  { genuiManifest, packedGenui },
+  { univerManifest, packedUniver },
+  office,
+] = await Promise.all([
+  buildCenter(fixtureCtx),
+  buildAutoContinue(fixtureCtx),
+  buildOcr(fixtureCtx),
+  buildDrawio(fixtureCtx),
+  buildGenui(fixtureCtx),
+  buildUniver(fixtureCtx),
+  buildOffice(fixtureCtx),
+])
 
 const artifacts = {
-  autoContinue: await artifact(join(packages, packedAutoContinue.filename)),
-  ocr: await artifact(join(packages, packedOcr.filename)),
-  drawio: await artifact(join(packages, packedDrawio.filename)),
-  genui: await artifact(join(packages, packedGenui.filename)),
-  univer: await artifact(join(packages, packedUniver.filename)),
+  autoContinue: await artifact(join(fixtureCtx.packages, packedAutoContinue.filename)),
+  ocr: await artifact(join(fixtureCtx.packages, packedOcr.filename)),
+  drawio: await artifact(join(fixtureCtx.packages, packedDrawio.filename)),
+  genui: await artifact(join(fixtureCtx.packages, packedGenui.filename)),
+  univer: await artifact(join(fixtureCtx.packages, packedUniver.filename)),
   officeSkill: await artifact(office.officeSkillZip),
   officeWheelhouse: await artifact(office.wheelhouse),
 }
-for (const value of Object.values(artifacts)) value.path = value.path.slice(dist.length + 1).replaceAll('\\', '/')
+for (const value of Object.values(artifacts)) value.path = value.path.slice(fixtureCtx.dist.length + 1).replaceAll('\\', '/')
 
 const { fixtureCatalog } = await import('./tests/fixtures/catalog.mjs')
 const catalog = fixtureCatalog({
@@ -889,6 +1093,6 @@ const catalog = fixtureCatalog({
   univerManifest,
   officeWheelSha256: hashBytes(office.wheel),
 })
-await writeFile(join(dist, 'catalog.json'), JSON.stringify(catalog, null, 2) + '\n')
-await rm(work, { recursive: true, force: true })
-console.log('回归夹具：' + dist)
+await writeFile(join(fixtureCtx.dist, 'catalog.json'), JSON.stringify(catalog, null, 2) + '\n')
+await rm(fixtureCtx.work, { recursive: true, force: true })
+console.log('回归夹具：' + fixtureCtx.dist)

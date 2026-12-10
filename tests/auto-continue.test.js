@@ -9,9 +9,14 @@ import { CoreService } from '../apps/dsh-plugin/core/service.js'
 import {
   apply,
   AutoContinueController,
+  buildToolLoopPrompt,
   CONTINUE_PROMPT,
   DEFAULT_TIMING,
+  detectTextRepetition,
   inject,
+  LOOP_CANCEL_REASON,
+  LOOP_STREAM_RECOVERY_PROMPT,
+  LOOP_TEXT_STEER_PROMPT,
   SOURCE_KIND,
 } from '../capabilities/auto-continue/index.js'
 import {
@@ -24,7 +29,7 @@ import {
 
 const AUTO_ID = 'auto-continue'
 const AUTO_NAME = 'dsh-cc-auto-continue'
-const AUTO_VERSION = '1.0.1'
+const AUTO_VERSION = '1.1.0'
 const AUTO_ENTRY_ID = 'include:dsh-cc-auto-continue'
 
 function bundleInfo(overrides = {}) {
@@ -102,8 +107,16 @@ function makeHost({ timing, sessionId = 'session-1', header = {}, live = true } 
     status: 'idle',
     inbox: { nextTurn: [], nextStep: [] },
     followups: [],
+    steers: [],
+    cancels: [],
     followup(message) {
       this.followups.push(message)
+    },
+    steer(message) {
+      this.steers.push(message)
+    },
+    cancel(cause, options) {
+      this.cancels.push({ cause, options })
     },
   }
   if (live) {
@@ -985,7 +998,7 @@ test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', as
   for (const language of ['en', 'zh']) {
     const { meta } = JSON.parse(entries.get(`package/locale/${language}.json`).toString('utf8'))
     assert.ok(meta.title && meta.description, language)
-    if (language === 'zh') assert.equal(meta.title, '自动续跑')
+    if (language === 'zh') assert.equal(meta.title, '对话守护')
   }
   assert.equal(manifest.dependencies, undefined)
   assert.equal(manifest.peerDependencies, undefined)
@@ -994,12 +1007,266 @@ test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', as
   assert.match(patch, /name: dsh-cc-auto-continue/u)
 
   const bootstrap = readTarGz(await readFile(
-    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.0.tgz'),
+    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.2.tgz'),
   ))
   const bootstrapManifest = JSON.parse(bootstrap.get('package/package.json').toString('utf8'))
-  assert.equal(bootstrapManifest.version, '1.0.0')
+  assert.equal(bootstrapManifest.version, '1.0.2')
   assert.equal(bootstrapManifest.engines.dsh, '>=0.2.1-rc.2 <0.2.3')
   for (const version of ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2']) {
     assert.equal(satisfies(version, bootstrapManifest.engines.dsh), true, version)
+  }
+})
+
+test('repeated identical failed tool calls trigger bounded steering and reset on progress or new input', () => {
+  const host = makeHost()
+  const controller = host.controller()
+  const emitToolAttempt = (turn, step, callId, args, errorText, isError = true) => {
+    host.emitSession('step/start', { turn, step })
+    host.emitSession('tool/call', {
+      turn,
+      step,
+      callId,
+      name: 'univer_unit',
+      arguments: args,
+    })
+    host.emitSession('tool/result', {
+      turn,
+      step,
+      message: {
+        id: `res-${callId}`,
+        role: 'tool',
+        toolCallId: callId,
+        source: { kind: 'tool', callId },
+        content: [{ type: 'text', text: errorText }],
+        isError,
+      },
+    })
+  }
+  try {
+    beginHumanTurn(host, { turn: 1 })
+    const err = 'Error [INVALID_REQUEST]: univer_unit create requires kind and a non-empty name.'
+    // Key order differs on call 2, canonical normalization should still treat them as identical.
+    emitToolAttempt(1, 1, 'c1', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    emitToolAttempt(1, 2, 'c2', '{"worktreeId":"wt-1","action":"create","file":"oauth-explainer.univer"}', err)
+    assert.equal(host.agent.steers.length, 0)
+    emitToolAttempt(1, 3, 'c3', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    assert.equal(host.agent.steers.length, 1)
+    assert.equal(host.agent.steers[0].source.kind, SOURCE_KIND)
+    assert.equal(host.agent.steers[0].content[0].text, buildToolLoopPrompt('univer_unit'))
+    assert.equal(Object.isFrozen(host.agent.steers[0]), true)
+    assert.equal(controller.activity()[0].result, 'steered')
+    assert.equal(controller.activity()[0].reason, 'tool-error-loop')
+    assert.equal(controller.activity()[0].attempt, 1)
+
+    // A successful tool call resets the consecutive failure streak.
+    emitToolAttempt(1, 4, 'c4', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    emitToolAttempt(1, 5, 'c5', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    emitToolAttempt(1, 6, 'c6', '{"action":"create","kind":"doc","name":"OAuth","file":"oauth-explainer.univer","worktreeId":"wt-1"}', 'ok', false)
+    emitToolAttempt(1, 7, 'c7', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    assert.equal(host.agent.steers.length, 1)
+
+    // 2 more identical failures complete a 2nd streak of 3 -> hits default cap of 2.
+    emitToolAttempt(1, 8, 'c8', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    emitToolAttempt(1, 9, 'c9', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    assert.equal(host.agent.steers.length, 2)
+    assert.equal(controller.activity()[0].attempt, 2)
+
+    // A 3rd streak of 3 is blocked by the default cap (maxLoopInterventions = 2).
+    emitToolAttempt(1, 10, 'c10', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    emitToolAttempt(1, 11, 'c11', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    emitToolAttempt(1, 12, 'c12', '{"action":"create","file":"oauth-explainer.univer","worktreeId":"wt-1"}', err)
+    assert.equal(host.agent.steers.length, 2)
+    assert.equal(controller.activity()[0].result, 'skipped')
+    assert.equal(controller.activity()[0].reason, 'loop-limit')
+    endTurn(host, 1, { kind: 'completed' })
+
+    // New human message resets the intervention budget.
+    beginHumanTurn(host, { turn: 2 })
+    emitToolAttempt(2, 1, 'd1', '{"action":"create"}', err)
+    emitToolAttempt(2, 2, 'd2', '{"action":"create"}', err)
+    emitToolAttempt(2, 3, 'd3', '{"action":"create"}', err)
+    assert.equal(host.agent.steers.length, 3)
+  } finally {
+    controller.dispose()
+  }
+})
+
+test('cross-step assistant text repetition triggers steering while progressing steps do not', () => {
+  const host = makeHost()
+  const controller = host.controller()
+  try {
+    beginHumanTurn(host, { turn: 1 })
+    assistantMessage(host, 1, '正在处理第 1 项配置文件并校验结果。', 1)
+    assistantMessage(host, 1, '正在处理第 2 项配置文件并校验结果。', 2)
+    assistantMessage(host, 1, '正在处理第 3 项配置文件并校验结果。', 3)
+    assert.equal(host.agent.steers.length, 0)
+
+    assistantMessage(host, 1, '我需要重新检查当前目录中的配置文件结构。', 4)
+    assistantMessage(host, 1, '我需要重新检查当前目录中的配置文件结构。', 5)
+    assert.equal(host.agent.steers.length, 0)
+    assistantMessage(host, 1, '我需要重新检查当前目录中的配置文件结构！', 6)
+    assert.equal(host.agent.steers.length, 1)
+    assert.equal(host.agent.steers[0].content[0].text, LOOP_TEXT_STEER_PROMPT)
+    assert.equal(controller.activity()[0].result, 'steered')
+    assert.equal(controller.activity()[0].reason, 'assistant-repetition-loop')
+  } finally {
+    controller.dispose()
+  }
+})
+
+test('streaming repetition in text or reasoning cancels the runaway attempt and schedules recovery followup', () => {
+  for (const chunkType of ['text-delta', 'reasoning-delta']) {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host, { turn: 1 })
+      host.setStatus('running')
+      const attemptId = `${host.session.id}:1`
+      host.emit('agent/assistant-stream', {
+        frame: { type: 'start', attemptId, revision: 1, turn: 1, step: 1 },
+      })
+      const phrase = '让我再确认一下当前步骤的参数是否正确。'
+      let revision = 2
+      for (let i = 0; i < 6; i++) {
+        host.emit('agent/assistant-stream', {
+          frame: {
+            type: 'chunk',
+            attemptId,
+            revision: revision++,
+            index: i,
+            time: i,
+            chunk: { type: chunkType, index: 0, text: phrase },
+          },
+        })
+      }
+      assert.equal(host.agent.cancels.length, 1, chunkType)
+      assert.deepEqual(host.agent.cancels[0].cause, {
+        kind: 'hook',
+        reason: LOOP_CANCEL_REASON,
+      })
+
+      // Host ends the cancelled turn with our hook reason and returns to idle.
+      host.emit('agent/assistant-stream', {
+        frame: { type: 'end', attemptId, revision, index: 6, outcome: { kind: 'abandoned' } },
+      })
+      endTurn(host, 1, {
+        kind: 'aborted',
+        reason: { kind: 'hook', reason: LOOP_CANCEL_REASON },
+      })
+      assert.equal(host.activeTimers().length, 1, chunkType)
+      assert.equal(host.activeTimers()[0].delayMs, DEFAULT_TIMING.loopRecoveryMs)
+      host.runTimer()
+      assert.equal(host.agent.followups.length, 1, chunkType)
+      assert.equal(host.agent.followups[0].content[0].text, LOOP_STREAM_RECOVERY_PROMPT)
+      assert.equal(host.agent.followups[0].source.kind, SOURCE_KIND)
+      assert.equal(controller.activity()[0].result, 'sent')
+      assert.equal(controller.activity()[0].reason, 'stream-repetition-loop')
+      assert.equal(controller.activity()[0].attempt, 1)
+    } finally {
+      controller.dispose()
+    }
+  }
+})
+
+test('repetition detector avoids false positives and respects user aborts, inbox input, and loopGuardEnabled', () => {
+  assert.equal(detectTextRepetition('-'.repeat(120)), false)
+  assert.equal(detectTextRepetition('| --- | --- | --- |\n'.repeat(10)), false)
+  assert.equal(detectTextRepetition('2026-01-01 12:00:00\n'.repeat(10)), false)
+  assert.equal(detectTextRepetition('- 步骤 1：检查配置\n- 步骤 2：检查配置\n- 步骤 3：检查配置\n- 步骤 4：检查配置\n'), false)
+  assert.equal(detectTextRepetition('}\n}\n}\n}\n}\n}\n}\n}\n'), false)
+  assert.equal(
+    detectTextRepetition('return nextValue(item);\n'.repeat(4), { inCodeFence: true }),
+    false,
+    'short code repetition inside a fenced block stays below the stricter code threshold',
+  )
+  assert.equal(
+    detectTextRepetition('让我再确认一下当前步骤的配置是否正确。\n'.repeat(4)),
+    true,
+  )
+  assert.equal(
+    detectTextRepetition('第一步检查配置。\n第二步核对结果。\n'.repeat(4)),
+    true,
+  )
+
+  // Non-streamed completed turn with runaway repetition still schedules recovery.
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host, { turn: 1 })
+      assistantMessage(host, 1, '我需要重新确认一下这个文件的路径和内容。'.repeat(5), 1)
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 1)
+      host.runTimer()
+      assert.equal(host.agent.followups.length, 1)
+      assert.equal(host.agent.followups[0].content[0].text, LOOP_STREAM_RECOVERY_PROMPT)
+      assert.equal(controller.activity()[0].reason, 'text-repetition-loop')
+    } finally {
+      controller.dispose()
+    }
+  }
+
+  // User abort is never hijacked even if a hook cancel had been requested earlier.
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host, { turn: 1 })
+      host.setStatus('running')
+      const attemptId = `${host.session.id}:1`
+      host.emit('agent/assistant-stream', {
+        frame: { type: 'start', attemptId, revision: 1, turn: 1, step: 1 },
+      })
+      host.emit('agent/assistant-stream', {
+        frame: {
+          type: 'chunk',
+          attemptId,
+          revision: 2,
+          index: 0,
+          time: 1,
+          chunk: { type: 'text-delta', index: 0, text: '我需要重新确认当前配置文件的内容。'.repeat(5) },
+        },
+      })
+      assert.equal(host.agent.cancels.length, 1)
+      endTurn(host, 1, { kind: 'aborted', reason: { kind: 'user' } })
+      assert.equal(host.activeTimers().length, 0)
+    } finally {
+      controller.dispose()
+    }
+  }
+
+  // loopGuardEnabled=false skips loop interventions while keeping normal continuation active.
+  {
+    const config = { enabled: true, maxContinuations: 1, loopGuardEnabled: false, maxLoopInterventions: 2, pausedSessions: [] }
+    const host = makeHost()
+    const controller = host.controller({ readConfig: () => ({ get: () => config }) })
+    try {
+      beginHumanTurn(host, { turn: 1 })
+      assistantMessage(host, 1, '我需要重新确认一下当前配置是否正确。'.repeat(5), 1)
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 0)
+
+      beginHumanTurn(host, { turn: 2 })
+      endTurn(host, 2, transientReason('TIMEOUT'))
+      assert.equal(host.activeTimers().length, 1)
+    } finally {
+      controller.dispose()
+    }
+  }
+
+  // Pending user input in inbox suppresses steering/cancelling so user instructions win.
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host, { turn: 1 })
+      host.agent.inbox.nextStep.push(humanMessage('user-steer'))
+      for (let step = 1; step <= 3; step++) {
+        assistantMessage(host, 1, '我需要重新检查当前目录中的配置文件结构。', step)
+      }
+      assert.equal(host.agent.steers.length, 0)
+    } finally {
+      controller.dispose()
+    }
   }
 })

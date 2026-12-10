@@ -1,7 +1,7 @@
 {
   "name": "dsh-cc-auto-continue",
-  "version": "1.0.1",
-  "description": "Continues after recoverable interruptions or an explicit unfinished promise, with configurable retry limits.",
+  "version": "1.1.0",
+  "description": "Session Guard: continues after recoverable interruptions or unfinished promises, and breaks tool-error or repetition loops with bounded interventions.",
   "type": "module",
   "main": "plugin.js",
   "exports": {
@@ -37,16 +37,16 @@
   "license": "MIT",
   "capability": {
     "id": "auto-continue",
-    "title": "自动续跑",
-    "description": "可恢复中断或模型明确承诺继续却正常结束时，按次数上限自动追加续跑消息。",
+    "title": "对话守护",
+    "description": "在对话发生可恢复中断、承诺继续却提前结束、工具连续报错或模型陷入复读死循环时，按次数上限自动续跑或纠偏。",
     "usage": {
       "steps": [
         "从能力中心安装并等待 DSH 激活。",
-        "打开插件 → 自动续跑调整次数或查看记录。"
+        "打开插件 → 对话守护调整续跑次数、防死循环设置或查看记录。"
       ],
-      "inputs": "DSH 会话事件",
-      "output": "自动续跑记录",
-      "example": "网络中断，或模型写下“让我继续处理”却提前结束时自动续跑。"
+      "inputs": "DSH 会话事件与实时输出流",
+      "output": "对话守护干预与续跑记录",
+      "example": "网络中断、模型写下“让我继续处理”却提前结束，或连续重复报错/复读时自动跳出循环并继续任务。"
     },
     "os": [
       "win32",

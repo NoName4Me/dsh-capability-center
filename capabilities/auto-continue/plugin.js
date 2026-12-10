@@ -1,7 +1,9 @@
 import z from '@deepseek-ai/schemastery'
 import {
   AutoContinueController,
+  DEFAULT_LOOP_INTERVENTIONS,
   MAX_CONTINUATIONS,
+  MAX_LOOP_INTERVENTIONS,
   MAX_PAUSED_SESSIONS,
 } from './index.js'
 
@@ -10,6 +12,8 @@ export const inject = ['sessions', 'agents']
 export const Config = z.object({
   enabled: z.boolean().default(true),
   maxContinuations: z.natural().min(1).max(MAX_CONTINUATIONS).default(1),
+  loopGuardEnabled: z.boolean().default(true),
+  maxLoopInterventions: z.natural().min(1).max(MAX_LOOP_INTERVENTIONS).default(DEFAULT_LOOP_INTERVENTIONS),
   pausedSessions: z.array(z.string().min(1).max(256)).max(MAX_PAUSED_SESSIONS).default([]),
 }).volatile()
 
@@ -35,6 +39,7 @@ export function apply(ctx, config) {
             }).end(JSON.stringify({
               records: controller.activity(),
               maxContinuations: MAX_CONTINUATIONS,
+              maxLoopInterventions: MAX_LOOP_INTERVENTIONS,
               maxPausedSessions: MAX_PAUSED_SESSIONS,
             }))
           }

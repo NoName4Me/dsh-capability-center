@@ -1,11 +1,13 @@
-import { deflateRawSync } from 'node:zlib'
+import { crc32 as nativeCrc32, deflateRawSync } from 'node:zlib'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { readCapabilityUpload, MAX_UPLOAD_BYTES } from '../publisher/index.js'
 import { safeRelativePath } from '../../apps/dsh-plugin/core/lib/archive.js'
 import { sha256 } from '../protocol/index.js'
-const table=Array.from({length:256},(_,i)=>{let c=i;for(let n=0;n<8;n++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
-function crc(bytes){let c=0xffffffff;for(const byte of bytes)c=(c>>>8)^table[(c^byte)&255];return (c^0xffffffff)>>>0}
+const table = typeof nativeCrc32 === 'function'
+  ? null
+  : Array.from({length:256},(_,i)=>{let c=i;for(let n=0;n<8;n++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
+function crc(bytes){if(typeof nativeCrc32==='function')return nativeCrc32(bytes)>>>0;let c=0xffffffff;for(const byte of bytes)c=(c>>>8)^table[(c^byte)&255];return (c^0xffffffff)>>>0}
 export function zipFiles(files){
  const local=[],central=[];let offset=0,cdSize=0
  for(const [path,bytes] of [...files].sort(([a],[b])=>a.localeCompare(b))){

@@ -1,10 +1,13 @@
 # DSH 能力中心
 
-面向内网 DSH 的能力发现、安装、更新和管理。自本次架构调整起，**所有能力统一以 ZIP 通过管理台上传并发布**。不部署 Nexus、Verdaccio、PyPI 或 Raw 私服；能力安装不从公网补齐依赖。
+面向内网 DSH 终端的能力发现、安装、版本管理与统一分发平台。所有能力统一以离线 `.upload.zip` 通过管理台校验、落盘与发布，不部署 Nexus、Verdaccio、PyPI 或 Raw 私服。
 
-## 开发启动
+## 环境要求
 
-需要 Node.js 24、pnpm 10.18.3、Python 3（用于构建）、实际 DSH CLI。
+- 构建与开发机：**Node.js ≥ 22**、`pnpm 10.18.3`、Python 3（构建部分能力与 Office 回归测试用）、DSH CLI（本地 `pnpm dev` 用）
+- 内网目标服务器（运行部署包时）：只需 **Node.js ≥ 22**（无需安装 `pnpm`、Git 或源码）
+
+## 本地开发快速启动
 
 ```sh
 cp .env.example .env
@@ -12,64 +15,36 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev
 ```
 
-开发启动器构建中心引导插件，启动本地管理台（默认 8780），将引导插件离线安装到隔离的 DSH Web profile，打开 DSH Web（默认 4174）。如果 `.env` 中没有 `CAPABILITY_CENTER_ADMIN_TOKEN`，启动器会生成开发令牌，写入 `.dev/admin-token`，同时在终端显示一次。当前管理台、目录和 DSH Web 地址写入 `.dev/runtime.json`。管理台默认监听全部接口，DSH Web 自动绑定当前局域网 IPv4 地址，终端会打印局域网访问地址；只允许本机访问时使用 `pnpm dev --host 127.0.0.1`，不自动打开浏览器时使用 `pnpm dev --no-open`。进入侧栏能力中心；在管理台上传并发布后，终端刷新目录。
+`pnpm dev` 会构建 `center` 核心与引导包、启动本地管理台（默认 `8780`）、将引导包离线安装到隔离的 `.dev/dsh-home` 并拉起 DSH Web（默认 `4174`）。
 
-已发布版本、目录索引和上传原件保存在根目录 `.admin-data`，不会因为删除 `.dev` 或 `.build*` 丢失。首次启动发现空目录时，开发启动器会构建并导入当前官方能力。`.dev/dsh-home` 只保存可重建的隔离 DSH profile。
+- 管理台默认监听 `0.0.0.0:8780`，DSH Web 默认绑定当前局域网 IPv4（只允许本机访问可加 `--host 127.0.0.1`，不自动开浏览器加 `--no-open`）。
+- 首次启动若 `.admin-data` 为空，会自动构建并导入全部官方能力（已包含「对话守护」等），并清理 `.dev/dsh-home/dsh-cc/catalog-cache` 避免触发防回滚锁定。
+- 当前开发地址与访问入口保存在 `.dev/runtime.json`；未在 `.env` 配置固定 `CAPABILITY_CENTER_ADMIN_TOKEN` 时，随机令牌写入 `.dev/admin-token` 并在终端输出。
 
-`pnpm dev`、`pnpm dev:preview`、`pnpm pack:target`、`pnpm start:admin` 都会自动读取根目录 `.env`。变量模板见 [.env.example](.env.example)，常用配置如下：
+## 常用命令
 
-| 变量 | 用途 |
+| 命令 | 用途 |
 | --- | --- |
-| `CAPABILITY_CENTER_ADMIN_TOKEN` | 管理台登录令牌。开发环境可留空自动生成；长期部署必须设置至少 24 个字符 |
-| `CAPABILITY_CENTER_CATALOG_URL` | 打包进终端的默认分发地址。本地 `pnpm dev` 留空时会自动启动管理台并注入局域网地址 |
-| `CAPABILITY_CENTER_ADMIN_HOST` / `CAPABILITY_CENTER_ADMIN_PORT` | 管理台与分发服务的监听地址和端口 |
-| `CAPABILITY_CENTER_ADMIN_DATA` | SQLite、上传原件和制品的持久数据目录 |
-| `CAPABILITY_CENTER_DEV_HOST` | 本地开发局域网绑定偏好，默认 `0.0.0.0` |
-| `CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE` | 管理台使用的目录签名私钥路径 |
-| `CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE` | 终端使用的目录验签公钥路径 |
-| `CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG` | 仅为隔离联调允许未签名目录；生产环境应删除 |
+| `pnpm dev` | 一键构建核心并启动本地管理台 + DSH Web 联调 |
+| `pnpm dev:preview` | 仅预览能力中心前端页面（读取 `CAPABILITY_CENTER_CATALOG_URL` 或本机 `8780`） |
+| `pnpm pack:target <目标>` | 独立打包指定能力：`center`、`auto-continue`、`offline-ocr`、`drawio`、`office-enhancement`、`ofd-tools`、`doc-search`、`genui`、`univer-office` |
+| `pnpm pack:all` | 构建全部官方能力（输出至 `dist-independent/<目标>/*.upload.zip`） |
+| `pnpm pack:deploy:win` / `pnpm pack:deploy:linux` | 生成目标平台免 `pnpm` 零依赖服务端部署包（`dist-deploy/<platform>/`） |
+| `pnpm start:admin` | 在源码目录直接构建前端并启动管理台/分发服务 |
+| `pnpm admin:backup` | 对管理端数据目录执行一致快照备份（SQLite `VACUUM INTO` + 制品文件） |
+| `pnpm capability:init <skill\|plugin\|composite> <id>` | 生成第三方能力脚手架模板 |
+| `pnpm capability:keygen [outDir]` | 生成 Ed25519 目录签名公私钥对（无需系统安装 OpenSSL） |
+| `pnpm capability:validate <文件>` | 校验插件 `package.json` 或能力描述 `capability.json` |
+| `pnpm pack:capability <capability.json> <output.zip>` | 打包第三方 `.upload.zip` 上传包 |
+| `pnpm inspect:capability <upload.zip>` | 检查上传包内容摘要、资源列表与协议字段 |
+| `pnpm typecheck` | TypeScript 类型检查（核心页 + 管理台） |
+| `pnpm test:packages` | 快速包级与核心逻辑测试 |
+| `pnpm test` | 完整构建夹具并运行全量测试（Office 回归需真实 Python 环境） |
 
-仅预览能力中心页面可运行 `pnpm dev:preview`。预览从管理后台读取目录，默认地址为 `http://127.0.0.1:8780/`，可通过 `CAPABILITY_CENTER_CATALOG_URL` 指定其他地址。
+## 核心文档
 
-## 独立打包
-
-```sh
-pnpm pack:target center
-pnpm pack:target auto-continue
-pnpm pack:target offline-ocr
-pnpm pack:target drawio
-pnpm pack:target office-enhancement
-pnpm pack:target genui
-pnpm pack:target univer-office
-```
-
-每项生成 `dist-independent/<目标>/*.upload.zip`。在管理台上传并检查草稿，点击发布后后台更新目录或核心索引，DSH 刷新目录后按需下载。直接运行 `pnpm build` 等同于构建 `center`。中心的 packages/dsh-cc-bootstrap-1.0.0.tgz 是首次引导安装的 DSH 原生文件；后续核心更新通过 center 的上传 ZIP 发布。第三方能力参见 [离线能力包协议](docs/architecture/target-design.md)，一般使用 `pnpm pack:capability capability.json output.zip`。
-
-命名规则：能力 ID 不带前缀（如 `drawio`、`univer-office`），官方插件包名统一为 `dsh-cc-<能力 ID>`，Skill 制品为 `<能力 ID>-<版本>-skill.zip`。上游包名只记录在 `provenance` 中，不作为安装身份。完整对照表见[命名](docs/architecture/target-design.md#命名)。
-
-## 一体部署管理后台与分发
-
-```sh
-export CAPABILITY_CENTER_ADMIN_TOKEN="$(openssl rand -hex 32)"
-export CAPABILITY_CENTER_ADMIN_DATA="$HOME/dsh-cc-admin"
-# 仅本机联调可显式允许未签名目录
-export CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG=1
-pnpm start:admin
-```
-
-一个后台进程管理版本、生成索引并提供 HTTP 制品下载。版本状态存于 SQLite，制品存于本地文件系统。后台默认绑定 127.0.0.1:8780，生产部署使用可信 HTTPS 及 Ed25519 签名、持久存储和受控终端访问。打包中心时通过 `CAPABILITY_CENTER_CATALOG_URL` 内置分发地址。终端安装生成的引导包即可读取目录，无需输入管理令牌。详见 [部署与联调](docs/development/offline-deployment.md)。
-
-[完整交互文档](docs/capability-center.html)
-
-## 验证
-
-```sh
-pnpm typecheck
-pnpm test:packages
-# 全量回归需要 Python Office 测试依赖
-pnpm test
-```
-
-真实 DSH 的原生插件管理、Win10/Win7、空 pnpm 缓存和断公网验证仍需在目标机执行。中心包代码没有提供公网依赖回退；DSH 自身配置、作用域 registry 和网络策略也必须验证。
-
-[完整文档索引](docs/README.md)
+- **[能力中心交互式说明（推荐浏览器打开）](docs/capability-center.html)** — 架构、上传协议、生命周期、本地体验演示与检查清单
+- **[部署与运维手册（权威部署文档）](docs/development/offline-deployment.md)** — `pack:deploy` 离线部署、Ed25519 签名、HTTPS、备份迁移、修订号恢复与目标机验收
+- **[离线能力包协议与命名](docs/architecture/target-design.md)** — ZIP/TGZ/wheelhouse 结构、命名规范、校验与信任边界
+- **[架构设计、生命周期与宿主兼容](DESIGN.md)** — `EngineSupervisor`、账本事务恢复、启停语义与 [内网终端环境](DESIGN.md#内网终端环境)（Win10 `0.2.1-rc.2` / Win7 `0.2.1-rc.5-win7`）
+- **[完整文档索引](docs/README.md)**

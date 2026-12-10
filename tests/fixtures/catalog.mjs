@@ -15,9 +15,9 @@ export function fixtureCatalog({
       {
         id: 'auto-continue',
         type: 'plugin',
-        name: '自动续跑',
+        name: '对话守护',
         version: autoContinueManifest.version,
-        description: '遇到可恢复的中断时自动续跑。默认 1 次，可在 DSH 插件页设置次数、暂停会话并查看记录。',
+        description: '遇到可恢复中断、承诺继续却提前结束、工具连续报错或复读死循环时自动续跑或纠偏。可在 DSH 插件页设置次数、暂停会话并查看记录。',
         compatibility: {
           os: ['win32', 'darwin', 'linux'],
           arch: ['x64', 'arm64'],
@@ -34,14 +34,14 @@ export function fixtureCatalog({
           steps: [
             '点击“安装”后，DSH 会启用插件。',
             '如果状态显示“刷新生效”，请刷新页面；只有宿主明确要求重启时才重启 DSH。',
-            '在 DSH“插件 → 自动续跑”中调整次数或查看记录。',
+            '在 DSH“插件 → 对话守护”中调整次数或查看记录。',
           ],
-          inputs: '安装后新产生的人类输入与 DSH 回合事件。',
-          output: '遇到符合条件的失败时，按设置的次数上限自动追加续跑消息。',
-          example: '安装并重启后正常运行任务；遇到超时或传输中断时，插件按宿主事件决定是否追加一次续跑。',
+          inputs: '安装后新产生的人类输入、DSH 回合事件与实时输出流。',
+          output: '遇到可恢复中断或循环卡死时，按设置的次数上限自动续跑或纠偏。',
+          example: '安装并激活后正常运行任务；遇到中断、提前结束或连续重复报错/复读时，插件按宿主事件决定是否自动续跑或跳出循环。',
         },
         trial: {
-          prompt: '自动续跑是宿主插件，不会通过试用自动发送消息或触发续跑。请查看本条目说明，并在需要时手动点击“安装”。',
+          prompt: '对话守护是宿主插件，不会通过试用自动发送消息或触发续跑。请查看本条目说明，并在需要时手动点击“安装”。',
         },
       },
       {
@@ -161,8 +161,8 @@ export function fixtureCatalog({
         id: 'office-enhancement',
         type: 'skill',
         name: 'Office 增强',
-        version: '1.0.0',
-        description: '常用 PDF、Word、Excel、PPT 本地批处理，并可在 Windows 按需使用本机 Microsoft Office 或 WPS 保持原生效果。',
+        version: '1.1.0',
+        description: '本地处理 PDF、Word、Excel、PowerPoint：PDF 合并加书签、水印、页码与文字提取，Word 版本比对、中文校对与模板填充，Excel 结构检查、按列拆分与对比；Windows 上可调用本机 Office/WPS 转换旧格式。',
         compatibility: {
           os: ['win32', 'darwin', 'linux'],
           arch: ['x64', 'arm64'],

@@ -24,7 +24,7 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   return (
     <DialogPrimitive.Overlay
       className={cn(
-        "fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] data-[state=closed]:animate-out data-[state=open]:animate-in",
+        "fixed inset-0 z-50 bg-black/45 data-[state=closed]:animate-out data-[state=open]:animate-in",
         className,
       )}
       {...props}
@@ -42,17 +42,21 @@ function DialogContent({
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        aria-modal="true"
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 grid max-h-[min(88vh,760px)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-2xl border border-border-strong bg-popover p-6 shadow-[0_22px_70px_rgba(0,0,0,.18)] outline-none",
+          "fixed left-1/2 top-1/2 z-50 grid max-h-[min(88vh,760px)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-2xl border border-border-strong bg-popover p-6 shadow-[0_18px_52px_rgba(0,0,0,.22)] outline-none",
           className,
         )}
         {...props}
       >
         {children}
         {showCloseButton && (
-          <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm p-1 text-muted-foreground opacity-80 outline-none transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
-            <X />
-            <span className="sr-only">关闭</span>
+          <DialogPrimitive.Close
+            aria-label="关闭"
+            title="关闭"
+            className="absolute right-3.5 top-3.5 grid size-8 place-items-center rounded-md text-muted-foreground opacity-80 outline-none transition-colors hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-4" />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -69,7 +73,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title className={cn("text-lg font-semibold", className)} {...props} />
+  return <DialogPrimitive.Title className={cn("text-lg font-semibold tracking-[-0.015em]", className)} {...props} />
 }
 
 function DialogDescription({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) {

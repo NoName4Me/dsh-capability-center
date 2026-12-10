@@ -1,0 +1,149 @@
+export type VersionState = "draft" | "published" | "delisted" | "revoked"
+export type ChangeAction = "publish" | "delist" | "revoke"
+
+export interface VersionItem {
+  id: string
+  type: "plugin" | "skill" | "composite" | "core"
+  name?: string
+  version: string
+  description?: string
+  install?: { packageName?: string }
+  artifact?: { path: string; bytes: number; sha256: string }
+  dependencies?: { id: string; version: string }[]
+}
+
+export interface VersionRecord {
+  id: string
+  version: string
+  item: VersionItem
+  state: VersionState
+  created: string
+  first_published?: string | null
+  published?: string | null
+  upload_sha256?: string | null
+  upload_bytes?: number | null
+}
+
+export interface AuditRecord {
+  at: string
+  action: string
+  id: string
+  version: string
+}
+
+export interface DownloadStats {
+  totalDownloads: number
+  byCapability: Record<string, number>
+  byVersion: { id: string; version: string; count: number; last_at: string }[]
+}
+
+export interface BackupResult {
+  name: string
+  path: string
+  revision: number
+  dbSha256: string
+  bytes: number
+  createdAt: string
+}
+
+export interface AdminPayload {
+  versions: VersionRecord[]
+  audit: AuditRecord[]
+  stats?: DownloadStats
+}
+
+export interface PublicCatalog {
+  revision: number
+  items: VersionItem[]
+}
+
+export interface PlatformPackage {
+  name: string
+  version: string
+  bytes: number
+  modified: string
+}
+
+export interface CoreReleaseIndex {
+  releases: { version: string; archive: string; bytes: number; sha256: string }[]
+}
+
+export interface AdminHealthReport {
+  ok: boolean
+  revision: number
+  checkedFiles: number
+  missingFiles: { id: string; version: string; state: string; path: string }[]
+  corruptedFiles: { id: string; version: string; state: string; path: string }[]
+  storage: {
+    packagesBytes: number
+    uploadsBytes: number
+    dbBytes: number
+    walBytes: number
+  }
+  checkedAt: string
+  uptimeSeconds: number
+  memoryRssBytes: number
+}
+
+export interface CapabilityGroup {
+  id: string
+  displayName: string
+  description: string
+  item: VersionItem
+  versions: VersionRecord[]
+  latest: VersionRecord
+  published: VersionRecord | null
+  firstPublished?: string | null
+}
+
+export interface UploadQueueItem {
+  key: string
+  file: File
+  status: "pending" | "uploading" | "verifying" | "staged" | "published" | "error"
+  progress: number
+  resultId?: string
+  resultVersion?: string
+  resultState?: VersionState
+  error?: string
+}
+
+export type AdminView = "overview" | "capabilities" | "activity" | "upload" | "detail"
+
+export interface AdminRoute {
+  view: AdminView
+  id?: string
+}
+
+export const TOKEN_KEY = "capability-center.admin-token"
+export const THEME_KEY = "capability-center.admin-theme"
+
+export const stateLabels: Record<VersionState, string> = {
+  draft: "草稿",
+  published: "已发布",
+  delisted: "已下架",
+  revoked: "已撤回",
+}
+
+export const typeLabels: Record<VersionItem["type"], string> = {
+  plugin: "插件",
+  skill: "技能",
+  composite: "能力包",
+  core: "核心",
+}
+
+export const actionLabels: Record<ChangeAction, string> = {
+  publish: "发布",
+  delist: "下架",
+  revoke: "安全撤回",
+}
+
+export const auditActionLabels: Record<string, string> = {
+  stage: "上传并校验",
+  publish: "发布",
+  delist: "下架",
+  revoke: "安全撤回",
+  "delete-draft": "删除草稿",
+  "upload-bootstrap": "上传引导包",
+  backup: "一致性备份",
+  "bump-revision": "提升目录修订号",
+}

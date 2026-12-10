@@ -1,4 +1,5 @@
 import { safeRelativePath } from './archive.js'
+import { detectHostDshVersion } from './host-env.js'
 import { satisfies, compareVersions, parseVersion } from './semver.js'
 import { assertTrustedSource, trustedPayload } from './signature.js'
 
@@ -228,7 +229,7 @@ export function validateCatalog(value, base) {
     items = items.map(item => {
       const list=groups.get(item.id)
       if (!list?.some(v=>v.version===item.version)) throw new CapabilityError('invalid-catalog','目录版本缺失。')
-      const compatible=list.filter(v=>compatibilityError({...v,compatibility:{...v.compatibility,python:undefined}}, {dsh:process.env.DSH_HOST_VERSION || '0.2.1-rc.2'}) === undefined)
+      const compatible=list.filter(v=>compatibilityError({...v,compatibility:{...v.compatibility,python:undefined}}, {dsh:detectHostDshVersion().version}) === undefined)
       const stable=compatible.filter(v=>parseVersion(v.version).prerelease.length===0)
       return (stable.length?stable:compatible).sort((a,b)=>compareVersions(b.version,a.version))[0] ?? item
     })
@@ -273,7 +274,7 @@ export function itemById(catalog, itemId) {
 }
 
 export function compatibilityError(item, {
-  dsh = process.env.DSH_HOST_VERSION || '0.2.1-rc.2',
+  dsh = detectHostDshVersion().version,
   platform = process.platform,
   arch = process.arch,
   pythonVersion,

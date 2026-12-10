@@ -34,6 +34,7 @@ const deployedAssets = new Map([
   [join(root, '.build', 'admin', 'style.css'), 'apps/admin/assets/style.css'],
 ])
 const IMPORT = /(?:from\s*|import\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gmu
+const WORKER_URL = /new\s+URL\(\s*['"](\.[^'"]+\.js)['"]\s*,\s*import\.meta\.url\s*\)/gu
 
 function buildAdmin() {
   const vite = join(root, 'node_modules', 'vite', 'bin', 'vite.js')
@@ -68,6 +69,11 @@ async function collectClosure(fromFile, seen = new Set()) {
     }
     const resolved = await resolveFile(specifier, fromFile)
     if (!resolved) throw new Error(`${relative(root, fromFile)} 的依赖 ${specifier} 无法解析`)
+    await collectClosure(resolved, seen)
+  }
+  for (const match of source.matchAll(WORKER_URL)) {
+    const resolved = await resolveFile(match[1], fromFile)
+    if (!resolved) throw new Error(`${relative(root, fromFile)} 的工作线程模块 ${match[1]} 无法解析`)
     await collectClosure(resolved, seen)
   }
   return seen
@@ -150,8 +156,9 @@ function readme({ files, uploads, bootstrap }) {
     '  需要同网段其他机器访问时，先设置 CAPABILITY_CENTER_ADMIN_HOST=0.0.0.0',
     '  并放行防火墙端口（Windows：netsh advfirewall firewall add rule ...）',
     '',
-    '二、发布能力',
-    '  浏览器打开管理台，输入 data/token.txt 中的令牌，上传 *.upload.zip，检查草稿后发布。',
+    '二、发布能力与引导包',
+    '  浏览器打开管理台，输入 data/token.txt 中的令牌，上传 *.upload.zip，检查草稿后发布（未发布的草稿支持安全删除）。',
+    '  首次安装使用的 dsh-cc-bootstrap-*.tgz 也可直接在管理台「概览」页上传更新。',
     uploads ? '  本包已附带 uploads/ 目录，可直接上传其中的 ZIP。' : '  上传包请单独复制到本机。',
     '',
     '三、终端安装',
@@ -170,8 +177,10 @@ function readme({ files, uploads, bootstrap }) {
     '  - 上传原件与制品的 0600 权限仅在 POSIX 生效，Windows 会忽略该位。',
     '    需要收紧时对 data 目录使用 icacls。',
     '',
-    '五、数据',
-    '  data/ 内含 catalog.sqlite（含 -wal、-shm）、packages、uploads，备份需整目录一起拷。',
+    '五、备份、迁移与运维',
+    '  data/ 内含 catalog.sqlite（含 -wal、-shm）、packages、uploads、bootstrap，',
+    '  推荐在管理台「概览」页点击「立即备份」或运行 node tools/backup-admin.mjs 生成在线一致性快照（data/backups/）。',
+    '  迁移服务器请整目录迁移 data/；若从历史备份恢复或重置服务端库后，点击管理台「提升修订号」，终端即可无感重同步。',
     '',
   ]
   return lines.join('\r\n') + '\r\n'

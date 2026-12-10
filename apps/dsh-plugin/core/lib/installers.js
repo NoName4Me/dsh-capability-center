@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import {
   cp,
   lstat,
@@ -50,18 +51,110 @@ async function atomicWrite(path, bytes) {
   await rename(temporary, path)
 }
 
-export async function downloadArtifact(item, dataRoot, http, { maxBytes = MAX_ARTIFACT_BYTES } = {}) {
+async function hashFileStreaming(filePath) {
+  const hash = createHash('sha256')
+  let bytes = 0
+  for await (const chunk of createReadStream(filePath)) {
+    bytes += chunk.byteLength
+    hash.update(chunk)
+  }
+  return { bytes, hash }
+}
+
+export async function downloadArtifact(item, dataRoot, http, { maxBytes = MAX_ARTIFACT_BYTES, onProgress } = {}) {
   if (item.artifact === undefined) return undefined
   const directory = join(dataRoot, 'artifacts', item.id, item.version)
   const target = join(directory, basename(new URL(item.artifact.url).pathname))
   try {
-    const existing = await readFile(target)
-    if (existing.byteLength === item.artifact.bytes && hashBytes(existing) === item.artifact.sha256) {
-      return target
+    const info = await stat(target)
+    if (info.size === item.artifact.bytes) {
+      const { hash } = await hashFileStreaming(target)
+      if (hash.digest('hex') === item.artifact.sha256) {
+        onProgress?.({ loaded: item.artifact.bytes, total: item.artifact.bytes, ratio: 1 })
+        return target
+      }
     }
     await rm(target, { force: true })
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
+  }
+
+  if (typeof http.requestBounded === 'function') {
+    await mkdir(directory, { recursive: true })
+    const partPath = `${target}.part`
+    let resumeOffset = 0
+    try {
+      const partInfo = await stat(partPath)
+      if (partInfo.isFile() && partInfo.size > 0 && partInfo.size < item.artifact.bytes) {
+        resumeOffset = partInfo.size
+      } else {
+        await rm(partPath, { force: true })
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+
+    let handle
+    let hasher
+    let loaded = 0
+    let lastEmitBytes = 0
+    let lastEmitAt = 0
+
+    const headers = { accept: 'application/octet-stream' }
+    if (resumeOffset > 0) headers.range = `bytes=${resumeOffset}-`
+
+    try {
+      const prefixState = resumeOffset > 0 ? await hashFileStreaming(partPath) : null
+      await http.requestBounded(item.artifact.url, {
+        timeoutMs: 180_000,
+        maxBytes,
+        headers,
+        acceptPartial: resumeOffset > 0,
+        onResponse: async ({ status, contentRange }) => {
+          const resumed = status === 206
+            && resumeOffset > 0
+            && contentRange?.start === resumeOffset
+            && (contentRange.total === null || contentRange.total === item.artifact.bytes)
+          if (resumed && prefixState) {
+            hasher = prefixState.hash
+            loaded = resumeOffset
+            handle = await open(partPath, 'a', 0o600)
+          } else {
+            hasher = createHash('sha256')
+            loaded = 0
+            handle = await open(partPath, 'w', 0o600)
+          }
+          onProgress?.({ loaded, total: item.artifact.bytes, ratio: Math.min(1, loaded / Math.max(1, item.artifact.bytes)) })
+        },
+        onData: async chunk => {
+          hasher.update(chunk)
+          await handle.write(chunk)
+          loaded += chunk.byteLength
+          const now = Date.now()
+          if (loaded - lastEmitBytes >= 128 * 1024 || now - lastEmitAt >= 100 || loaded >= item.artifact.bytes) {
+            lastEmitBytes = loaded
+            lastEmitAt = now
+            onProgress?.({ loaded, total: item.artifact.bytes, ratio: Math.min(1, loaded / Math.max(1, item.artifact.bytes)) })
+          }
+        },
+      })
+      if (handle) {
+        await handle.sync()
+        await handle.close()
+        handle = undefined
+      }
+    } catch (error) {
+      if (handle) await handle.close().catch(() => undefined)
+      throw new CapabilityError('download-failed', `下载 ${item.name} 失败：${messageOf(error)}`)
+    }
+    const digest = hasher ? hasher.digest('hex') : ''
+    if (loaded !== item.artifact.bytes || digest !== item.artifact.sha256) {
+      await rm(partPath, { force: true })
+      throw new CapabilityError('hash-mismatch', `${item.name} 的字节数或 SHA-256 不匹配。`)
+    }
+    await rename(partPath, target)
+    onProgress?.({ loaded, total: item.artifact.bytes, ratio: 1 })
+    return target
   }
   let response
   try {
@@ -78,6 +171,7 @@ export async function downloadArtifact(item, dataRoot, http, { maxBytes = MAX_AR
     throw new CapabilityError('hash-mismatch', `${item.name} 的字节数或 SHA-256 不匹配。`)
   }
   await atomicWrite(target, bytes)
+  onProgress?.({ loaded: bytes.byteLength, total: item.artifact.bytes, ratio: 1 })
   return target
 }
 
