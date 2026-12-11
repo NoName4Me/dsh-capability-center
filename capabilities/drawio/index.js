@@ -1161,7 +1161,7 @@ export class DrawioCanvasService {
         execute: async (args, exec) => {
           const sessionId = executionSession(exec)
           if (!canCreate(exec.agent)) {
-            throw canvasError('drawing-not-requested', '本轮用户没有明确要求绘图，请直接用文字回答。', 403)
+            throw canvasError('drawing-not-requested', '本轮用户明确要求不要绘图，请直接用文字回答。', 403)
           }
           return await this.createBoard(sessionId, args)
         },

@@ -1,6 +1,6 @@
 {
   "name": "dsh-cc-offline-ocr",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Offline Chinese and English image OCR for DSH",
   "type": "module",
   "main": "plugin.js",
@@ -50,7 +50,8 @@
     },
     "os": [
       "win32",
-      "darwin"
+      "darwin",
+      "linux"
     ],
     "arch": [
       "x64",

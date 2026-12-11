@@ -301,34 +301,14 @@ window.__ModuleLoader__.load({
     function useAutoCanvas(props, selectPanel, insideCanvas = false) {
       const running = props.useSession(state => state.running);
       const call = props.useChat(snapshot =>
-        findBoardCall(snapshot, snapshot.timeline.turnOrder.at(-1), CREATE_TOOLS, true));
+        findBoardCall(snapshot, snapshot.timeline.turnOrder.at(-1), CREATE_TOOLS, false));
       React.useEffect(() => {
-        const pending = pendingCreate?.sessionId === props.sessionId ? pendingCreate : undefined;
-        if (call?.kind === 'tool-result' && pending?.callId === call.callId) {
-          pendingCreate = undefined;
-          const board = call.isError ? undefined : boundedBoard(call.meta);
-          if (board?.sessionId === props.sessionId) boardStore.note(board);
-          else if (insideCanvas && boardStore.getForSession(props.sessionId) === undefined) selectPanel(null);
-          boardStore.notify();
-          return;
-        }
-        if (!running && pending !== undefined) {
-          pendingCreate = undefined;
-          boardStore.notify();
-          if (insideCanvas && boardStore.getForSession(props.sessionId) === undefined) selectPanel(null);
-          return;
-        }
-        if (!running || call === undefined || call.isError
-          || lastAutoOpened.get(props.sessionId) === call.callId) return;
+        if (!running || call === undefined || call.kind !== 'tool-result' || call.isError) return;
+        const board = boundedBoard(call.meta);
+        if (board?.sessionId !== props.sessionId) return;
+        boardStore.note(board);
+        if (lastAutoOpened.get(props.sessionId) === call.callId) return;
         lastAutoOpened.set(props.sessionId, call.callId);
-        if (call.kind === 'tool-result') {
-          const board = boundedBoard(call.meta);
-          if (board?.sessionId !== props.sessionId) return;
-          boardStore.note(board);
-        } else {
-          pendingCreate = { sessionId: props.sessionId, callId: call.callId };
-          boardStore.notify();
-        }
         if (!insideCanvas) selectPanel(PANEL_ID);
       }, [call, running, props.sessionId, selectPanel, insideCanvas]);
     }

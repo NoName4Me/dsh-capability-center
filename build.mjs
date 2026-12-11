@@ -453,7 +453,7 @@ for (const file of genuiRuntimeFiles) {
 }
 const genuiManifest = {
   name: GENUI_PACKAGE_NAME,
-  version: '1.0.0',
+  version: '1.0.1',
   description: genuiUpstream.description,
   license: genuiUpstream.license,
   type: genuiUpstream.type,
@@ -476,7 +476,7 @@ const genuiManifest = {
     id: 'genui',
     title: 'GenUI 交互式回复',
     description: '在 DSH 回复中展示交互式图表、表格和表单。',
-    os: ['win32', 'darwin'],
+    os: ['win32', 'darwin', 'linux'],
     arch: ['x64', 'arm64'],
   },
 }
@@ -787,7 +787,7 @@ async function buildUniver(ctx) {
 }
 
 const OFFICE_ID = 'office-enhancement'
-const OFFICE_VERSION = '1.1.0'
+const OFFICE_VERSION = '1.1.1'
 const PYPDF_VERSION = '7.1.0'
 const PYPDF_WHEEL = `pypdf-${PYPDF_VERSION}-py3-none-any.whl`
 
@@ -816,9 +816,9 @@ function officeCatalogItem(artifact, asset, wheelHash) {
     checks: [
       { type: 'skill-discovery', name: OFFICE_ID },
       { type: 'python-import', module: 'pypdf', version: PYPDF_VERSION },
-      { type: 'python-import', module: 'docx', version: '1.2.0' },
-      { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
-      { type: 'python-import', module: 'pptx', version: '1.0.2' },
+      { type: 'python-import', module: 'docx', version: '>=1.2.0' },
+      { type: 'python-import', module: 'openpyxl', version: '>=3.1.5' },
+      { type: 'python-import', module: 'pptx', version: '>=1.0.2' },
     ],
     usage: {
       steps: [
@@ -877,7 +877,7 @@ async function buildOffice(ctx) {
 }
 
 const OFD_ID = 'ofd-tools'
-const OFD_VERSION = '1.0.0'
+const OFD_VERSION = '1.0.1'
 
 function ofdCatalogItem(artifact) {
   return {
@@ -896,7 +896,7 @@ function ofdCatalogItem(artifact) {
     dependencies: [],
     checks: [
       { type: 'skill-discovery', name: OFD_ID },
-      { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
+      { type: 'python-import', module: 'openpyxl', version: '>=3.1.5' },
     ],
     usage: {
       steps: [
@@ -929,7 +929,7 @@ async function buildOfd(ctx) {
 }
 
 const DOC_SEARCH_ID = 'doc-search'
-const DOC_SEARCH_VERSION = '1.0.0'
+const DOC_SEARCH_VERSION = '1.0.1'
 
 function docSearchCatalogItem(artifact, asset, wheelHash) {
   return {
@@ -956,9 +956,9 @@ function docSearchCatalogItem(artifact, asset, wheelHash) {
     checks: [
       { type: 'skill-discovery', name: DOC_SEARCH_ID },
       { type: 'python-import', module: 'pypdf', version: PYPDF_VERSION },
-      { type: 'python-import', module: 'docx', version: '1.2.0' },
-      { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
-      { type: 'python-import', module: 'pptx', version: '1.0.2' },
+      { type: 'python-import', module: 'docx', version: '>=1.2.0' },
+      { type: 'python-import', module: 'openpyxl', version: '>=3.1.5' },
+      { type: 'python-import', module: 'pptx', version: '>=1.0.2' },
     ],
     usage: {
       steps: [

@@ -104,6 +104,10 @@ export interface UploadQueueItem {
   resultId?: string
   resultVersion?: string
   resultState?: VersionState
+  alreadyExists?: boolean
+  existingId?: string
+  existingVersion?: string
+  existingState?: VersionState
   error?: string
 }
 

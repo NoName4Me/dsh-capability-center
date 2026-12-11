@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { CapabilityError } from './manifest.js'
 import { verifyRuntime } from './runtime.js'
+import { satisfies } from './semver.js'
 
 const runFile = promisify(execFile)
 
@@ -34,35 +35,86 @@ export async function executeTool(service, name, args, signal, purpose) {
   })
 }
 
+async function probePythonExecutable(candidate) {
+  const probe = await runFile(candidate, [
+    '-s',
+    '-c',
+    'import json, sys, sysconfig; print(json.dumps({"python": sys.executable, "pythonPackages": sysconfig.get_path("purelib"), "version": "%d.%d.%d" % sys.version_info[:3]}))',
+  ], {
+    timeout: 10_000,
+    maxBuffer: 1024 * 1024,
+    windowsHide: true,
+    encoding: 'utf8',
+  })
+  const parsed = JSON.parse(probe.stdout.trim())
+  if (typeof parsed?.python !== 'string' || parsed.python === ''
+    || typeof parsed?.pythonPackages !== 'string' || parsed.pythonPackages === ''
+    || typeof parsed?.version !== 'string' || parsed.version === '') {
+    throw new Error('Python 探测结果不完整')
+  }
+  return parsed
+}
+
+async function discoverFallbackPython() {
+  const candidates = []
+  const configured = String(process.env.DSH_PYTHON ?? '').trim()
+  if (configured !== '') candidates.push(configured)
+  const appDir = String(process.env.DSH_APP_DIR ?? '').trim()
+  if (appDir !== '') {
+    candidates.push(join(appDir, 'python', 'bin', process.platform === 'win32' ? 'python.exe' : 'python3'))
+  }
+  candidates.push(...(process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']))
+  const seen = new Set()
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue
+    seen.add(candidate)
+    try {
+      return await probePythonExecutable(candidate)
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return undefined
+}
+
 export async function workspaceDependencies(service) {
+  let hostResult
+  if (typeof service.ctx.tools?.execute === 'function') {
+    try {
+      hostResult = await executeTool(
+        service,
+        'load_workspace_dependencies',
+        {},
+        AbortSignal.timeout(30_000),
+        'python',
+      )
+    } catch {
+      hostResult = undefined
+    }
+  }
+  if (hostResult?.isError !== true && typeof hostResult?.value?.python === 'string'
+    && typeof hostResult?.value?.pythonPackages === 'string') {
+    let pythonVersion
+    try {
+      const probe = await runFile(hostResult.value.python, ['-s', '-c',
+        'import sys, json; print(json.dumps("%d.%d.%d" % sys.version_info[:3]))'], {
+        timeout: 10_000,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+        encoding: 'utf8',
+      })
+      pythonVersion = JSON.parse(probe.stdout.trim())
+    } catch (error) {
+      throw new CapabilityError('python-runtime-missing', `Python 解释器无法执行：${messageOf(error)}`)
+    }
+    return { ...hostResult.value, version: pythonVersion }
+  }
+  const fallback = await discoverFallbackPython()
+  if (fallback !== undefined) return fallback
   if (typeof service.ctx.tools?.execute !== 'function') {
-    throw new CapabilityError('python-runtime-missing', 'DSH 未提供 tools.execute。')
+    throw new CapabilityError('python-runtime-missing', 'DSH 未提供 tools.execute，且未在环境中找到可用的 Python 3。')
   }
-  const result = await executeTool(
-    service,
-    'load_workspace_dependencies',
-    {},
-    AbortSignal.timeout(30_000),
-    'python',
-  )
-  if (result?.isError === true || typeof result?.value?.python !== 'string'
-    || typeof result?.value?.pythonPackages !== 'string') {
-    throw new CapabilityError('python-runtime-missing', 'DSH 没有返回 Python 解释器与 pythonPackages。')
-  }
-  let pythonVersion
-  try {
-    const probe = await runFile(result.value.python, ['-s', '-c',
-      'import sys, json; print(json.dumps("%d.%d.%d" % sys.version_info[:3]))'], {
-      timeout: 10_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-      encoding: 'utf8',
-    })
-    pythonVersion = JSON.parse(probe.stdout.trim())
-  } catch (error) {
-    throw new CapabilityError('python-runtime-missing', `Python 解释器无法执行：${messageOf(error)}`)
-  }
-  return { ...result.value, version: pythonVersion }
+  throw new CapabilityError('python-runtime-missing', 'DSH 没有返回 Python 解释器与 pythonPackages，且未在环境中找到可用的 Python 3。')
 }
 
 export async function pythonImport(runtime, module) {
@@ -339,8 +391,13 @@ export async function runCapabilityChecks(service, item, entry) {
           return { status: 'failed', detail: '已允许的 Python 函数检查没有返回预期表格' }
         }
       }
-      if (check.version !== undefined && importResult.version !== check.version) {
-        return { status: 'failed', detail: `Python 版本为 ${importResult.version}，期望 ${check.version}` }
+      if (check.version !== undefined) {
+        const matched = /[<>=^~|\s]/u.test(check.version)
+          ? (typeof importResult.version === 'string' && satisfies(importResult.version, check.version))
+          : importResult.version === check.version
+        if (!matched) {
+          return { status: 'failed', detail: `Python 版本为 ${importResult.version}，期望 ${check.version}` }
+        }
       }
     }
   }

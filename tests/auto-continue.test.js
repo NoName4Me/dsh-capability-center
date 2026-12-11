@@ -29,7 +29,7 @@ import {
 
 const AUTO_ID = 'auto-continue'
 const AUTO_NAME = 'dsh-cc-auto-continue'
-const AUTO_VERSION = '1.1.0'
+const AUTO_VERSION = '1.1.1'
 const AUTO_ENTRY_ID = 'include:dsh-cc-auto-continue'
 
 function bundleInfo(overrides = {}) {
@@ -390,20 +390,25 @@ test('ordinary completion, explicit abort, unknown and permanent failures do not
 })
 
 test('completed turn with an explicit unfinished promise schedules one continuation', () => {
-  const host = makeHost()
-  const controller = host.controller()
-  try {
-    beginHumanTurn(host, { turn: 1 })
-    assistantMessage(host, 1, 'PowerShell 命令引号问题。让me重新写，避免复杂引号。')
-    endTurn(host, 1, { kind: 'completed' })
-    assert.equal(host.activeTimers().length, 1)
-    assert.equal(host.activeTimers()[0].delayMs, DEFAULT_TIMING.transientMs)
-    host.runTimer()
-    assert.equal(host.agent.followups.length, 1)
-    assert.equal(host.agent.followups[0].content[0].text, CONTINUE_PROMPT)
-    assert.equal(controller.activity()[0].reason, 'unfinished-promise')
-  } finally {
-    controller.dispose()
+  for (const text of [
+    'PowerShell 命令引号问题。让me重新写，避免复杂引号。',
+    '画布创建被拒。让我用更直接的方式重试一次。',
+  ]) {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host, { turn: 1 })
+      assistantMessage(host, 1, text)
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 1, text)
+      assert.equal(host.activeTimers()[0].delayMs, DEFAULT_TIMING.transientMs)
+      host.runTimer()
+      assert.equal(host.agent.followups.length, 1)
+      assert.equal(host.agent.followups[0].content[0].text, CONTINUE_PROMPT)
+      assert.equal(controller.activity()[0].reason, 'unfinished-promise')
+    } finally {
+      controller.dispose()
+    }
   }
 })
 
@@ -455,6 +460,70 @@ test('a known failed tool may be retried after an explicit promise, while uncert
       assistantMessage(host, 1, '命令引号有问题。让我重新写。')
       endTurn(host, 1, { kind: 'completed' })
       assert.equal(host.activeTimers().length, 1)
+    } finally {
+      controller.dispose()
+    }
+  }
+
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host)
+      host.emitSession('tool/call', {
+        turn: 1,
+        step: 1,
+        callId: 'failed-call-retry',
+        name: 'drawio_create',
+        arguments: '{}',
+      })
+      host.emitSession('tool/result', {
+        turn: 1,
+        step: 1,
+        message: {
+          id: 'failed-result-retry',
+          role: 'tool',
+          toolCallId: 'failed-call-retry',
+          source: { kind: 'tool', callId: 'failed-call-retry' },
+          content: [{ type: 'text', text: 'failed' }],
+          isError: true,
+        },
+      })
+      assistantMessage(host, 1, '刚才工具调用失败，换一种更直接的方式再试一次。')
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 1)
+    } finally {
+      controller.dispose()
+    }
+  }
+
+  {
+    const host = makeHost()
+    const controller = host.controller()
+    try {
+      beginHumanTurn(host)
+      host.emitSession('tool/call', {
+        turn: 1,
+        step: 1,
+        callId: 'failed-call-giveup',
+        name: 'drawio_create',
+        arguments: '{}',
+      })
+      host.emitSession('tool/result', {
+        turn: 1,
+        step: 1,
+        message: {
+          id: 'failed-result-giveup',
+          role: 'tool',
+          toolCallId: 'failed-call-giveup',
+          source: { kind: 'tool', callId: 'failed-call-giveup' },
+          content: [{ type: 'text', text: 'failed' }],
+          isError: true,
+        },
+      })
+      assistantMessage(host, 1, '工具报错，无法重试，请您手动处理。')
+      endTurn(host, 1, { kind: 'completed' })
+      assert.equal(host.activeTimers().length, 0)
     } finally {
       controller.dispose()
     }
@@ -1007,10 +1076,10 @@ test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', as
   assert.match(patch, /name: dsh-cc-auto-continue/u)
 
   const bootstrap = readTarGz(await readFile(
-    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.2.tgz'),
+    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.3.tgz'),
   ))
   const bootstrapManifest = JSON.parse(bootstrap.get('package/package.json').toString('utf8'))
-  assert.equal(bootstrapManifest.version, '1.0.2')
+  assert.equal(bootstrapManifest.version, '1.0.3')
   assert.equal(bootstrapManifest.engines.dsh, '>=0.2.1-rc.2 <0.2.3')
   for (const version of ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2']) {
     assert.equal(satisfies(version, bootstrapManifest.engines.dsh), true, version)

@@ -86,7 +86,7 @@ export function fixtureCatalog({
         name: '离线文字识别',
         version: ocrManifest.version,
         description: '在本机 CPU 上识别图片和扫描 PDF 的简体中文及英文印刷文字。',
-        compatibility: { os: ['win32', 'darwin'], arch: ['x64', 'arm64'], dsh: '0.2.1-rc.2' },
+        compatibility: { os: ['win32', 'darwin', 'linux'], arch: ['x64', 'arm64'], dsh: '0.2.1-rc.2' },
         artifact: artifacts.ocr,
         dependencies: [],
         install: { packageName: ocrManifest.name },
@@ -106,7 +106,7 @@ export function fixtureCatalog({
         version: genuiManifest.version,
         description: '在 DSH 回复中显示可交互的图表、表格和表单。此版本供内网试用，Win10 和 Win7 桌面端待实机验收。',
         compatibility: {
-          os: ['win32', 'darwin'],
+          os: ['win32', 'darwin', 'linux'],
           arch: ['x64', 'arm64'],
           dsh: '0.2.1-rc.2 || 0.2.1-rc.5 || 0.2.1-rc.5-win7 || 0.2.2-rc.3',
         },
@@ -161,7 +161,7 @@ export function fixtureCatalog({
         id: 'office-enhancement',
         type: 'skill',
         name: 'Office 增强',
-        version: '1.1.0',
+        version: '1.1.1',
         description: '本地处理 PDF、Word、Excel、PowerPoint：PDF 合并加书签、水印、页码与文字提取，Word 版本比对、中文校对与模板填充，Excel 结构检查、按列拆分与对比；Windows 上可调用本机 Office/WPS 转换旧格式。',
         compatibility: {
           os: ['win32', 'darwin', 'linux'],
@@ -191,9 +191,9 @@ export function fixtureCatalog({
         checks: [
           { type: 'skill-discovery', name: 'office-enhancement' },
           { type: 'python-import', module: 'pypdf', version: '7.1.0' },
-          { type: 'python-import', module: 'docx', version: '1.2.0' },
-          { type: 'python-import', module: 'openpyxl', version: '3.1.5' },
-          { type: 'python-import', module: 'pptx', version: '1.0.2' },
+          { type: 'python-import', module: 'docx', version: '>=1.2.0' },
+          { type: 'python-import', module: 'openpyxl', version: '>=3.1.5' },
+          { type: 'python-import', module: 'pptx', version: '>=1.0.2' },
         ],
         usage: {
           steps: [

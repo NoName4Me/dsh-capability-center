@@ -40,8 +40,12 @@ test('上传、发布、目录、下架、撤回、权限与组合引用',async(
  const a=fixture('fixture')
  assert.equal((await upload(a.upload,false)).status,401)
  assert.equal((await upload(Buffer.from('bad'))).status,400)
- assert.equal((await upload(a.upload)).status,201)
- assert.equal((await upload(a.upload)).status,201)
+ const firstUpload=await upload(a.upload)
+ assert.equal(firstUpload.status,201)
+ assert.equal((await firstUpload.json()).alreadyExists,undefined)
+ const dupUpload=await upload(a.upload)
+ assert.equal(dupUpload.status,201)
+ assert.equal((await dupUpload.json()).alreadyExists,true)
  assert.equal((await fetch(base+'/packages/'+sha256(a.body)+'.zip')).status,404)
  const path='/packages/fixture/1.0.0/skill.zip'
  const sourcePath='/uploads/fixture/1.0.0/source.zip'
@@ -58,7 +62,9 @@ test('上传、发布、目录、下架、撤回、权限与组合引用',async(
  assert.equal((await fetch(base+'/catalog.json',{headers:{'if-none-match':catalog.headers.get('etag')}})).status,304)
  assert.deepEqual(Buffer.from(await (await fetch(base+path)).arrayBuffer()),a.body)
  const conflict=makeCapabilityZip({...a.item,name:'different'},new Map([[a.item.artifact.path,a.body]]))
- assert.equal((await upload(conflict)).status,400)
+ const conflictRes=await upload(conflict)
+ assert.equal(conflictRes.status,400)
+ assert.match((await conflictRes.json()).error,/已登记版本不可覆盖/u)
  assert.deepEqual(readFileSync(join(root, sourcePath.slice(1))), a.upload)
  const combo={...desc('combo'),type:'composite',checks:[{type:'dependencies-ready'}],dependencies:[{id:'fixture',version:'1.0.0'}]}
  assert.equal((await upload(makeCapabilityZip(combo,new Map()))).status,201)
@@ -303,6 +309,22 @@ test('管理端生产运维闭环：草稿删除、引导包上传、在线快�
    body:tgz,
   })
   assert.equal(okBoot.status,201)
+  assert.equal((await okBoot.json()).alreadyExists,undefined)
+  const dupBoot=await fetch(base+'/api/admin/bootstrap?filename=dsh-cc-bootstrap-0.3.5.tgz',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/octet-stream'},
+   body:tgz,
+  })
+  assert.equal(dupBoot.status,201)
+  assert.equal((await dupBoot.json()).alreadyExists,true)
+  const modifiedTgz=makeBootstrapTgz({name:'dsh-cc-bootstrap',version:'0.3.5',description:'changed',type:'module',dsh:{bundle:{patch:'./cordis.patch.yml'}}})
+  const conflictBoot=await fetch(base+'/api/admin/bootstrap?filename=dsh-cc-bootstrap-0.3.5.tgz',{
+   method:'POST',
+   headers:{...auth,'content-type':'application/octet-stream'},
+   body:modifiedTgz,
+  })
+  assert.equal(conflictBoot.status,400)
+  assert.match((await conflictBoot.json()).error,/已登记的引导包版本不可覆盖/u)
   const bootIndex=await (await fetch(base+'/bootstrap-index.json')).json()
   assert.deepEqual(bootIndex.packages.map(p=>p.name),['dsh-cc-bootstrap-0.3.5.tgz'])
 

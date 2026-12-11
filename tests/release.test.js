@@ -23,7 +23,7 @@ test('packaged OCR recognizes the bilingual fixture using its local runtime', as
   const temp = await tempRoot('capability-center-ocr-')
   try {
     await runFile(python, [
-      '-m', 'tarfile', '-e', join(dist, 'packages', 'dsh-cc-offline-ocr-1.0.0.tgz'), temp,
+      '-m', 'tarfile', '-e', join(dist, 'packages', 'dsh-cc-offline-ocr-1.0.1.tgz'), temp,
     ])
     const bundle = join(temp, 'package')
     const { stdout } = await runFile(process.execPath, [

@@ -75,7 +75,7 @@ test('Office 1.1.0 installs as one skill, creates an isolated runtime, and can r
 
     const entry = service.ledger.get('office-enhancement')
     assert.equal(entry.type, 'skill')
-    assert.equal(entry.version, '1.1.0')
+    assert.equal(entry.version, '1.1.1')
     assert.equal(entry.hidden, undefined)
     assert.equal(service.ledger.get('office-enhancement-skill'), undefined)
     assert.equal(service.ledger.get('python-pypdf'), undefined)
@@ -371,7 +371,7 @@ test('Office install rollback removes both the skill and its isolated runtime', 
       error => error.code === 'ENOENT',
     )
     await assert.rejects(
-      access(join(home, 'dsh-cc', 'runtimes', 'office-enhancement', '1.1.0')),
+      access(join(home, 'dsh-cc', 'runtimes', 'office-enhancement', '1.1.1')),
       error => error.code === 'ENOENT',
     )
   } finally {

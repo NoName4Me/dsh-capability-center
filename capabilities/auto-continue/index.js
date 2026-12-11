@@ -74,7 +74,9 @@ const RELEVANT_SESSION_EVENTS = new Set([
   'agent/inbox/spliced',
 ])
 
-const UNFINISHED_PROMISE = /(?:(?:让|讓)\s*(?:我|me)|(?:我|我们|我們)(?:现在|現在|接下来|接下來|马上|馬上|会|將|将|再|重新|继续|繼續|先)|(?:接下来|接下來|下一步)(?:我)?(?:会|將|将|需要|继续|繼續|开始|開始))\s*(?:先|再|重新|继续|繼續|来|來|去|会|將|将|需要|开始|開始|检查|檢查|查看|确认|確認|补充|補充|修复|修復|重写|重寫|改写|改寫|运行|運行|执行|執行|读取|讀取|打开|打開|修改|处理|處理|创建|創建|导出|匯出|验证|驗證|试|試|写|寫|跑|看|查|完成|整理|生成|调用|調用|安装|安裝|配置|更新|提交|测试|測試)/iu
+const UNFINISHED_PROMISE = /(?:(?:让|讓)\s*(?:我|me)|(?:我|我们|我們)(?:现在|現在|接下来|接下來|马上|馬上|会|將|将|再|重新|继续|繼續|先)|(?:接下来|接下來|下一步)(?:我)?(?:会|將|将|需要|继续|繼續|开始|開始))(?:[^\n。！？；，,]{0,16}?)(?:先|再|重新|继续|繼續|重试|重試|尝试|嘗試|来|來|去|会|將|将|需要|开始|開始|检查|檢查|查看|确认|確認|补充|補充|修复|修復|重写|重寫|改写|改寫|运行|運行|执行|執行|读取|讀取|打开|打開|修改|处理|處理|创建|創建|导出|匯出|验证|驗證|试|試|写|寫|跑|看|查|完成|整理|生成|调用|調用|安装|安裝|配置|更新|提交|测试|測試|绘制|繪製|画|畫)/iu
+const TOOL_ERROR_RETRY_PROMISE = /(?:重试|重試|再试|再試|换一种|換一種|换个|換個|改用|重新(?:调用|調用|尝试|嘗試|执行|執行|绘制|繪製|创建|創建|生成|构建|構建)|继续(?:尝试|嘗試|处理|處理|绘制|繪製|完成)|用更直接的方式)/iu
+const GIVE_UP_CUE = /(?:无法|無法|不能|不再|停止|放弃|放棄|请您|请你|請您|請你|需要你|需要您|建议你|建議你|已经完成|已經完成|已完成|全部结束|全部結束)/u
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -252,9 +254,9 @@ function isOwnLoopCancel(reason) {
     && reason?.reason?.reason === LOOP_CANCEL_REASON
 }
 
-function classifyTurnEnd(reason, timing, lastAssistantText) {
+function classifyTurnEnd(reason, timing, lastAssistantText, { toolError = false } = {}) {
   if (reason?.kind === 'completed') {
-    return unfinishedPromise(lastAssistantText)
+    return unfinishedPromise(lastAssistantText, { toolError })
       ? { kind: 'continuation', reason: 'unfinished-promise', delayMs: timing.transientMs }
       : null
   }
@@ -289,15 +291,17 @@ function classifyTurnEnd(reason, timing, lastAssistantText) {
     : { kind: 'continuation', reason: failure.code, delayMs }
 }
 
-function unfinishedPromise(text) {
+function unfinishedPromise(text, { toolError = false } = {}) {
   if (!isNonEmptyString(text)) return false
   const tail = text.slice(-2_400).trim()
   if (tail === '' || /[?？]\s*$/u.test(tail)) return false
   const paragraphs = tail.split(/\n\s*\n/u)
   const finalParagraph = paragraphs.at(-1)?.trim()
-  return finalParagraph !== undefined
-    && finalParagraph !== ''
-    && UNFINISHED_PROMISE.test(finalParagraph)
+  if (finalParagraph === undefined || finalParagraph === '') return false
+  if (UNFINISHED_PROMISE.test(finalParagraph)) return true
+  return toolError
+    && !GIVE_UP_CUE.test(finalParagraph)
+    && TOOL_ERROR_RETRY_PROMISE.test(finalParagraph)
 }
 
 function assistantText(event) {
@@ -803,7 +807,7 @@ export class AutoContinueController {
         prompt: LOOP_STREAM_RECOVERY_PROMPT,
       }
     } else {
-      outcome = classifyTurnEnd(reason, this.timing, lastAssistantText)
+      outcome = classifyTurnEnd(reason, this.timing, lastAssistantText, { toolError: state.toolError })
     }
 
     const allowPriorToolError = outcome?.reason === 'unfinished-promise' || outcome?.kind === 'loop-recovery'

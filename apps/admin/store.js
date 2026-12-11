@@ -119,8 +119,8 @@ export class Store {
     return this.transaction(()=>{
       const previous=this.db.prepare('SELECT * FROM versions WHERE id=? AND version=?').get(item.id,item.version)
       if(previous){
-        if (canonical(JSON.parse(previous.item)) !== canonical(stored)) throw new Error('已登记版本不可覆盖')
-        return {id:item.id,version:item.version,state:previous.state}
+        if (canonical(JSON.parse(previous.item)) !== canonical(stored)) throw new Error('已登记版本不可覆盖，请递增版本号后重新打包上传')
+        return {id:item.id,version:item.version,state:previous.state,alreadyExists:true}
       }
       for (const name of [item.id, item.version, ...(item.runtime?.assets ?? []).map(asset => asset.name)]) {
         checkStorageName(name)
@@ -196,9 +196,16 @@ export class Store {
       throw new Error('引导包 package.json 身份、版本或 DSH Bundle 配置不匹配')
     }
     const target=join(this.root,'bootstrap',filename)
+    const digest=sha256(bytes)
+    if(existsSync(target)){
+      if(sha256(readFileSync(target))!==digest){
+        throw new Error('已登记的引导包版本不可覆盖，请递增版本号后重新打包上传')
+      }
+      return {name:filename,version:manifest.version,bytes:bytes.length,sha256:digest,alreadyExists:true}
+    }
     writeReleaseFile(target,bytes)
     this.audit('upload-bootstrap','dsh-cc-bootstrap',manifest.version)
-    return {name:filename,version:manifest.version,bytes:bytes.length,sha256:sha256(bytes)}
+    return {name:filename,version:manifest.version,bytes:bytes.length,sha256:digest}
   }
   recordDownload(id,version){
     try{

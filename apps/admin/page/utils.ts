@@ -99,11 +99,19 @@ export function capabilityStatus(group: CapabilityGroup) {
   return { label: stateLabels[group.latest.state], variant: "secondary" as const }
 }
 
+const UPLOAD_FILENAME = /^([a-z0-9][a-z0-9-]{0,63})-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.upload\.zip$/u
+
+export function parseUploadFilename(filename: string): { id: string; version: string } | null {
+  const match = UPLOAD_FILENAME.exec(filename.trim())
+  if (!match) return null
+  return { id: match[1], version: match[2] }
+}
+
 export function uploadWithProgress(
   file: File,
   authToken: string,
   onProgress: (percent: number, phase: "uploading" | "verifying") => void,
-): Promise<{ status: number; data: { id?: string; version?: string; state?: VersionState; error?: string } | null }> {
+): Promise<{ status: number; data: { id?: string; version?: string; state?: VersionState; alreadyExists?: boolean; error?: string } | null }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open("POST", "/api/admin/upload")
@@ -117,7 +125,7 @@ export function uploadWithProgress(
     }
     xhr.upload.onload = () => onProgress(100, "verifying")
     xhr.onload = () => {
-      let data: { id?: string; version?: string; state?: VersionState; error?: string } | null = null
+      let data: { id?: string; version?: string; state?: VersionState; alreadyExists?: boolean; error?: string } | null = null
       try {
         data = JSON.parse(xhr.responseText)
       } catch {

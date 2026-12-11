@@ -5,7 +5,7 @@ import { Button } from "../../../web/components/ui/button"
 import { Progress } from "../../../web/components/ui/progress"
 import { formatBytes } from "../../../web/lib/format"
 import { cn } from "../../../web/lib/utils"
-import type { AdminRoute, UploadQueueItem } from "../types"
+import { stateLabels, type AdminRoute, type UploadQueueItem } from "../types"
 
 interface UploadViewProps {
   queue: UploadQueueItem[]
@@ -130,10 +130,16 @@ export function UploadView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {entry.status === "pending" && entry.existingState && (
+                        <Badge variant="warning">版本已登记（{stateLabels[entry.existingState]}）</Badge>
+                      )}
                       {entry.status === "pending" && <Badge variant="secondary">待上传</Badge>}
                       {entry.status === "uploading" && <Badge variant="default">正在上传 {entry.progress}%</Badge>}
                       {entry.status === "verifying" && <Badge variant="warning">正在校验摘要…</Badge>}
+                      {entry.alreadyExists && (entry.status === "staged" || entry.status === "published") && (
+                        <Badge variant="secondary">已存在（内容一致）</Badge>
+                      )}
                       {entry.status === "staged" && (
                         <>
                           <Badge variant="warning">草稿已就绪</Badge>
@@ -169,6 +175,11 @@ export function UploadView({
 
                   {(entry.status === "uploading" || entry.status === "verifying") && (
                     <Progress value={entry.progress} />
+                  )}
+                  {entry.status === "pending" && entry.existingState && (
+                    <p className="text-xs text-[var(--warning)]">
+                      版本 {entry.existingId}@{entry.existingVersion} 已登记（{stateLabels[entry.existingState]}）：若内容完全一致将保持原样，若代码已修改会被拒绝，请递增版本号后重新打包。
+                    </p>
                   )}
                   {entry.error && (
                     <p className="text-xs text-destructive">{entry.error}</p>

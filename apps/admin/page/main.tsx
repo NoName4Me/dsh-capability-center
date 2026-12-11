@@ -25,6 +25,7 @@ import { useAdminTheme } from "./hooks/useAdminTheme"
 import {
   TOKEN_KEY,
   actionLabels,
+  stateLabels,
   type AdminHealthReport,
   type AdminPayload,
   type AdminRoute,
@@ -44,6 +45,7 @@ import {
   groupNeedsAttention,
   groupVersions,
   hashForRoute,
+  parseUploadFilename,
   readJson,
   routeFromHash,
   uploadWithProgress,
@@ -179,9 +181,13 @@ function App() {
         logout("管理员令牌无效或已失效。")
         return
       }
-      const data = await readJson<{ name: string; version: string }>(response)
+      const data = await readJson<{ name: string; version: string; alreadyExists?: boolean }>(response)
       await load()
-      toast.success(`引导包 ${data.name}（v${data.version}）已上传`)
+      if (data.alreadyExists) {
+        toast.info(`引导包 ${data.name}（v${data.version}）与已登记版本内容一致，未重复覆盖`)
+      } else {
+        toast.success(`引导包 ${data.name}（v${data.version}）已上传`)
+      }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -266,22 +272,55 @@ function App() {
       toast.error("请选择 .zip 格式的离线能力上传包。")
       return
     }
-    setQueue(previous => {
-      const existingKeys = new Set(previous.map(item => `${item.file.name}:${item.file.size}:${item.file.lastModified}`))
-      const additions: UploadQueueItem[] = []
-      for (const file of files) {
-        const dedupe = `${file.name}:${file.size}:${file.lastModified}`
-        if (existingKeys.has(dedupe)) continue
-        existingKeys.add(dedupe)
-        additions.push({
-          key: `${dedupe}:${Math.random().toString(36).slice(2, 7)}`,
-          file,
-          status: "pending",
-          progress: 0,
-        })
+    const existingKeys = new Set(queue.map(item => `${item.file.name}:${item.file.size}:${item.file.lastModified}`))
+    const additions: UploadQueueItem[] = []
+    const skippedNames: string[] = []
+    const registeredWarnings: string[] = []
+
+    for (const file of files) {
+      const dedupe = `${file.name}:${file.size}:${file.lastModified}`
+      if (existingKeys.has(dedupe)) {
+        skippedNames.push(file.name)
+        continue
       }
-      return [...previous, ...additions]
-    })
+      existingKeys.add(dedupe)
+      const parsed = parseUploadFilename(file.name)
+      const existing = parsed ? versionMap.get(`${parsed.id}@${parsed.version}`) : undefined
+      if (existing) {
+        registeredWarnings.push(`${existing.id}@${existing.version}（${stateLabels[existing.state]}）`)
+      }
+      additions.push({
+        key: `${dedupe}:${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        status: "pending",
+        progress: 0,
+        ...(existing
+          ? {
+            existingId: existing.id,
+            existingVersion: existing.version,
+            existingState: existing.state,
+          }
+          : {}),
+      })
+    }
+
+    if (additions.length > 0) {
+      setQueue(previous => [...previous, ...additions])
+    }
+    if (skippedNames.length > 0) {
+      toast.info(
+        skippedNames.length === 1
+          ? `「${skippedNames[0]}」已在上传队列中，未重复添加`
+          : `${skippedNames.length} 个文件已在上传队列中，未重复添加`,
+      )
+    }
+    if (registeredWarnings.length > 0) {
+      toast.warning(
+        registeredWarnings.length === 1
+          ? `版本 ${registeredWarnings[0]} 已登记，同版本不可覆盖；若代码已修改请递增版本号重新打包`
+          : `${registeredWarnings.length} 个包的版本已登记（${registeredWarnings.slice(0, 2).join("、")}${registeredWarnings.length > 2 ? "等" : ""}），同版本不可覆盖`,
+      )
+    }
   }
 
   async function startUploadQueue() {
@@ -290,10 +329,12 @@ function App() {
     if (targets.length === 0) return
     setUploading(true)
     let succeededCount = 0
+    let duplicateCount = 0
+    let failedCount = 0
     try {
       for (const target of targets) {
         setQueue(previous => previous.map(item => (
-          item.key === target.key ? { ...item, status: "uploading", progress: 0, error: undefined } : item
+          item.key === target.key ? { ...item, status: "uploading", progress: 0, error: undefined, alreadyExists: undefined } : item
         )))
         try {
           const { status, data } = await uploadWithProgress(target.file, token, (progress, phase) => {
@@ -308,7 +349,9 @@ function App() {
           if (status < 200 || status >= 300 || !data?.id || !data?.version) {
             throw new Error(data?.error ?? `上传失败（HTTP ${status}）`)
           }
-          succeededCount += 1
+          const alreadyExists = Boolean(data.alreadyExists)
+          if (alreadyExists) duplicateCount += 1
+          else succeededCount += 1
           setQueue(previous => previous.map(item => (
             item.key === target.key
               ? {
@@ -318,10 +361,12 @@ function App() {
                 resultId: data.id,
                 resultVersion: data.version,
                 resultState: data.state ?? "draft",
+                alreadyExists,
               }
               : item
           )))
         } catch (cause) {
+          failedCount += 1
           const message = cause instanceof Error ? cause.message : String(cause)
           setQueue(previous => previous.map(item => (
             item.key === target.key ? { ...item, status: "error", error: message } : item
@@ -330,7 +375,13 @@ function App() {
       }
       await load()
       if (succeededCount > 0) {
-        toast.success(`已完成 ${succeededCount} 个能力包上传与校验`)
+        toast.success(`已完成 ${succeededCount} 个新版本能力包上传与校验`)
+      }
+      if (duplicateCount > 0) {
+        toast.info(`${duplicateCount} 个能力包与已登记版本内容一致，未重复覆盖`)
+      }
+      if (failedCount > 0) {
+        toast.error(`${failedCount} 个能力包校验失败，请查看队列中的具体原因`)
       }
     } finally {
       setUploading(false)
