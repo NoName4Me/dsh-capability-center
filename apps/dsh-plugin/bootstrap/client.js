@@ -7,20 +7,26 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const PANEL_ID = 'dsh-cc';
     const PREFIX = '/dsh-cc';
+    const PLUGIN_CONFIG_SLOT = 'plugins.bundle.config';
     const OPEN_DRAFT = 'dsh-cc/open-draft';
     const OPEN_DRAFT_ACK = 'dsh-cc/open-draft-ack';
     const RELOAD_DSH = 'dsh-cc/reload-dsh';
     const UPDATES_CHANGED = 'dsh-cc/updates-changed';
+    const CONFIGURABLE_PLUGINS = 'dsh-cc/configurable-plugins';
+    const GET_CONFIGURABLE_PLUGINS = 'dsh-cc/get-configurable-plugins';
+    const OPEN_PLUGIN_CONFIG = 'dsh-cc/open-plugin-config';
     const SERVER_STORAGE_KEY = 'dsh-cc.serverUrl';
-    const OFFLINE_STORAGE_KEY = 'dsh-cc.offline';
     const REFRESH_PENDING_KEY = 'dsh-cc.refresh-pending';
     const REFRESH_CLAIM_KEY = 'dsh-cc.refresh-claim';
     const PLUGIN_REFRESH_KEY = 'dsh-cc.plugin-refresh-required';
     const REQUEST_ID = /^[A-Za-z0-9_-]{8,96}$/;
     const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+    const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,127}$/;
     const DRAFT_MESSAGE_KEYS = new Set(['type', 'requestId', 'itemId', 'prompt', 'origin']);
     const RELOAD_MESSAGE_KEYS = new Set(['type', 'target', 'itemId', 'version', 'action', 'origin']);
     const UPDATES_MESSAGE_KEYS = new Set(['type', 'origin']);
+    const GET_CONFIGURABLE_KEYS = new Set(['type', 'origin']);
+    const OPEN_CONFIG_KEYS = new Set(['type', 'packageName', 'title', 'origin']);
     const DRAFT_TIMEOUT_MS = 15_000;
     const UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
     const UPDATE_CHECK_DEBOUNCE_MS = 250;
@@ -69,6 +75,28 @@ window.__ModuleLoader__.load({
       return keys.length === UPDATES_MESSAGE_KEYS.size
         && keys.every(key => UPDATES_MESSAGE_KEYS.has(key))
         && value.type === UPDATES_CHANGED
+        && value.origin === window.location.origin;
+    }
+
+    function isGetConfigurableMessage(value) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+      const keys = Object.keys(value);
+      return keys.length === GET_CONFIGURABLE_KEYS.size
+        && keys.every(key => GET_CONFIGURABLE_KEYS.has(key))
+        && value.type === GET_CONFIGURABLE_PLUGINS
+        && value.origin === window.location.origin;
+    }
+
+    function isOpenPluginConfigMessage(value) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+      const keys = Object.keys(value);
+      return keys.length === OPEN_CONFIG_KEYS.size
+        && keys.every(key => OPEN_CONFIG_KEYS.has(key))
+        && value.type === OPEN_PLUGIN_CONFIG
+        && typeof value.packageName === 'string'
+        && PACKAGE_NAME.test(value.packageName)
+        && typeof value.title === 'string'
+        && value.title.length <= 120
         && value.origin === window.location.origin;
     }
 
@@ -239,6 +267,8 @@ window.__ModuleLoader__.load({
         const rememberedRequests = new Set();
         const updateBadge = createStore(false);
         const refreshNoticeStore = createStore(undefined);
+        const pluginConfigStore = createStore(undefined);
+        const slotVersionStore = createStore(0);
         let checkController;
         let checkInterval;
         let checkDebounce;
@@ -249,14 +279,35 @@ window.__ModuleLoader__.load({
           return React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
         }
 
+        function listConfigurablePackages() {
+          if (typeof ctx.slots?.entries !== 'function') return [];
+          const names = new Set();
+          for (const entry of ctx.slots.entries(PLUGIN_CONFIG_SLOT) || []) {
+            const key = entry?.options?.key;
+            if (typeof key === 'string' && key.length > 0) names.add(key);
+          }
+          return [...names];
+        }
+
+        function postConfigurablePlugins(targetWindow = frameWindow) {
+          if (!targetWindow || typeof targetWindow.postMessage !== 'function') return;
+          try {
+            targetWindow.postMessage({
+              type: CONFIGURABLE_PLUGINS,
+              packageNames: listConfigurablePackages(),
+            }, window.location.origin);
+          } catch {
+            // The frame may not be ready yet or may have closed.
+          }
+        }
+
         async function checkForUpdates() {
           if (bridgeDisposed || typeof window.fetch !== 'function') return;
           checkController?.abort();
           const controller = new AbortController();
           checkController = controller;
           const serverUrl = readStorage(SERVER_STORAGE_KEY)?.trim() ?? '';
-          const offline = readStorage(OFFLINE_STORAGE_KEY) === 'true';
-          const query = offline ? '?offline=1' : serverUrl !== ''
+          const query = serverUrl !== ''
             ? `?server=${encodeURIComponent(serverUrl)}`
             : '';
           try {
@@ -424,13 +475,24 @@ window.__ModuleLoader__.load({
             scheduleUpdateCheck(0);
             return;
           }
+          if (isGetConfigurableMessage(event.data)) {
+            postConfigurablePlugins(event.source);
+            return;
+          }
+          if (isOpenPluginConfigMessage(event.data)) {
+            pluginConfigStore.set({
+              packageName: event.data.packageName,
+              title: event.data.title.trim() || event.data.packageName,
+            });
+            return;
+          }
           if (isReloadMessage(event.data)) {
             reloadAfterNotice(event.data);
           }
         };
 
         const onStorage = event => {
-          if (event.key !== SERVER_STORAGE_KEY && event.key !== OFFLINE_STORAGE_KEY) return;
+          if (event.key !== SERVER_STORAGE_KEY) return;
           scheduleUpdateCheck();
         };
 
@@ -449,6 +511,12 @@ window.__ModuleLoader__.load({
           window.addEventListener('online', onOnline);
           window.addEventListener('pagehide', onPageHide);
           document.addEventListener('visibilitychange', onVisibilityChange);
+          const unsubscribeConfigSlot = typeof ctx.slots?.subscribe === 'function'
+            ? ctx.slots.subscribe(PLUGIN_CONFIG_SLOT, () => {
+                slotVersionStore.set(slotVersionStore.getSnapshot() + 1);
+                postConfigurablePlugins();
+              })
+            : undefined;
           if (restoredNotice !== undefined) {
             void verifyRefreshNotice(restoredNotice);
           }
@@ -462,6 +530,7 @@ window.__ModuleLoader__.load({
             clearInterval(checkInterval);
             clearTimeout(checkDebounce);
             clearTimeout(toastTimer);
+            if (typeof unsubscribeConfigSlot === 'function') unsubscribeConfigSlot();
             window.removeEventListener('message', onMessage);
             window.removeEventListener('storage', onStorage);
             window.removeEventListener('online', onOnline);
@@ -473,17 +542,123 @@ window.__ModuleLoader__.load({
           };
         }, 'dsh-cc-bootstrap: iframe bridge and update watcher');
 
+        function PluginConfigOverlay() {
+          const active = useStore(pluginConfigStore);
+          useStore(slotVersionStore);
+          React.useEffect(() => {
+            if (active === undefined) return undefined;
+            const onKeyDown = event => {
+              if (event.key === 'Escape') pluginConfigStore.set(undefined);
+            };
+            window.addEventListener('keydown', onKeyDown);
+            return () => window.removeEventListener('keydown', onKeyDown);
+          }, [active]);
+          if (active === undefined) return null;
+          const entries = typeof ctx.slots?.entries === 'function'
+            ? ctx.slots.entries(PLUGIN_CONFIG_SLOT) || []
+            : [];
+          const match = entries.find(entry => entry?.options?.key === active.packageName);
+          const ConfigComponent = match?.component;
+          return h('div', {
+            role: 'dialog',
+            'aria-modal': true,
+            'aria-label': `${active.title} 配置`,
+            onClick: event => {
+              if (event.target === event.currentTarget) pluginConfigStore.set(undefined);
+            },
+            style: {
+              position: 'absolute',
+              inset: 0,
+              zIndex: 20,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+              background: 'rgb(15 23 42 / 42%)',
+              backdropFilter: 'blur(2px)',
+            },
+          }, h('div', {
+            style: {
+              display: 'flex',
+              flexDirection: 'column',
+              width: 'min(760px, 100%)',
+              maxHeight: 'min(86vh, 760px)',
+              overflow: 'hidden',
+              borderRadius: 14,
+              border: '1px solid var(--dsw-alias-border-l1, #dce2ed)',
+              background: 'var(--dsw-alias-bg-layer-1, #fff)',
+              color: 'var(--dsw-alias-label-primary, #182033)',
+              boxShadow: '0 24px 60px rgb(15 23 42 / 24%)',
+            },
+          },
+          h('div', {
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '14px 18px',
+              borderBottom: '1px solid var(--dsw-alias-border-l1, #dce2ed)',
+              flexShrink: 0,
+            },
+          },
+          h('div', {
+            style: {
+              minWidth: 0,
+              fontSize: 15,
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            },
+          }, `${active.title} · 插件配置`),
+          h('button', {
+            type: 'button',
+            onClick: () => pluginConfigStore.set(undefined),
+            style: {
+              minHeight: 30,
+              padding: '0 12px',
+              border: '1px solid var(--dsw-alias-border-l1, #dce2ed)',
+              borderRadius: 8,
+              background: 'transparent',
+              color: 'inherit',
+              fontSize: 13,
+              cursor: 'pointer',
+              flexShrink: 0,
+            },
+          }, '关闭')),
+          h('div', {
+            style: {
+              minHeight: 0,
+              flex: 1,
+              overflow: 'auto',
+              padding: 20,
+            },
+          }, typeof ConfigComponent === 'function'
+            ? h(ConfigComponent, { view: 'page' })
+            : h('p', {
+                style: {
+                  margin: 0,
+                  fontSize: 13,
+                  color: 'var(--dsw-alias-label-secondary, #64748b)',
+                },
+              }, '当前插件未加载配置界面，可能已被停用或需要刷新页面后生效。'))));
+        }
+
         function CapabilityCenterFrame() {
           return h('div', {
             style: {
+              position: 'relative',
               width: '100%',
               height: '100%',
               minHeight: 0,
               overflow: 'hidden',
               background: 'var(--dsw-alias-bg-base)',
             },
-          }, h('iframe', {
+          },
+          h('iframe', {
             ref: node => { frameWindow = node?.contentWindow ?? undefined; },
+            onLoad: () => { postConfigurablePlugins(); },
             src: `${PREFIX}/`,
             title: '能力中心',
             style: {
@@ -494,7 +669,8 @@ window.__ModuleLoader__.load({
               background: 'transparent',
             },
             referrerPolicy: 'no-referrer',
-          }));
+          }),
+          h(PluginConfigOverlay));
         }
 
         function CapabilityCenterIcon(props) {

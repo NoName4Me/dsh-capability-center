@@ -62,6 +62,14 @@ import { bodyJson as routerBodyJson, routeCoreRequest, sendJson as routerSendJso
 import { detectHostDshVersion } from './lib/host-env.js'
 import { collectGarbage, inspectStorageUsage } from './lib/storage-gc.js'
 import { buildDiagnosticsReport } from './lib/diagnostics.js'
+import { TelemetryManager } from './lib/telemetry.js'
+import {
+  deleteExternalSkill as deleteExternalSkillItem,
+  importExternalSkillZip as importExternalSkillZipItem,
+  listPublicExternalSkills,
+  readExternalSkill as readExternalSkillItem,
+  setExternalSkillEnabled as setExternalSkillEnabledItem,
+} from './lib/external-skills.js'
 
 const TERMINAL = new Set(['ready', 'restart-required', 'failed'])
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,96}$/u
@@ -120,6 +128,7 @@ export class CoreService {
       && FEEDBACK_EMAIL.test(runtime.feedbackEmail.trim())
       ? runtime.feedbackEmail.trim()
       : undefined
+    this.telemetry = new TelemetryManager(this, runtime.telemetryOptions)
     this.initialized = false
   }
 
@@ -128,13 +137,17 @@ export class CoreService {
       await mkdir(this.dataRoot, { recursive: true })
       await this.ledger.open()
       await this.recoverInterrupted()
-      if (this.recoveryRequired) return
+      if (this.recoveryRequired) {
+        await this.telemetry.start().catch(() => undefined)
+        return
+      }
       await this.migrateLegacy()
       await this.reconcilePluginEnabledStates().catch(() => undefined)
       await this.syncAllSkills()
       await this.refreshRestartRequired()
       await this.catalogSync.initialize().catch(() => undefined)
       this.scheduleCatalogSync(0)
+      await this.telemetry.start().catch(() => undefined)
     } finally {
       this.initialized = true
     }
@@ -484,11 +497,15 @@ export class CoreService {
     for (const item of catalog.items) {
       localStates[item.id] = await this.quickState(item, this.ledger.get(item.id))
     }
+    const downloads = online !== undefined
+      ? await this.catalogSync.downloadStats(serverUrl).catch(() => ({}))
+      : {}
     return {
       serverUrl: serverUrl ? normalizeServerUrl(serverUrl) : null,
       online: online !== undefined,
       onlineError,
       updates: summary,
+      downloads,
       recoveryRequired: this.recoveryRequired,
       recoveryMessages: this.recoveryMessages,
       legacyManagerEnabled: this.legacyManagerEnabled,
@@ -623,6 +640,9 @@ export class CoreService {
           output: outcome.output,
         })
         if (outcome.log) this.log(operation, outcome.log)
+        if (['install', 'update', 'uninstall', 'enable', 'disable', 'switch-version'].includes(action)) {
+          this.telemetry?.notifyStateChanged()
+        }
       } catch (error) {
         const code = error?.code ?? 'operation-failed'
         this.transition(operation, 'failed', '失败', {
@@ -631,6 +651,12 @@ export class CoreService {
           error: messageOf(error),
         })
         this.log(operation, `失败 [${code}] ${messageOf(error)}`)
+        this.telemetry?.recordFailure({
+          id: itemId,
+          version: options?.targetVersion ?? this.ledger.get(itemId)?.version ?? 'unknown',
+          action,
+          code,
+        })
       } finally {
         this.pruneOperations()
       }
@@ -1855,6 +1881,26 @@ export class CoreService {
     return await buildDiagnosticsReport(this)
   }
 
+  async listExternalSkills() {
+    return await listPublicExternalSkills(this)
+  }
+
+  async readExternalSkill(id) {
+    return await readExternalSkillItem(this, id)
+  }
+
+  async setExternalSkillEnabled(id, enabled) {
+    return await setExternalSkillEnabledItem(this, id, enabled)
+  }
+
+  async deleteExternalSkill(id, confirm) {
+    return await deleteExternalSkillItem(this, id, confirm)
+  }
+
+  async importExternalSkillZip(zipBytes, options) {
+    return await importExternalSkillZipItem(this, zipBytes, options)
+  }
+
   publicOperation(operation) {
     return {
       id: operation.id,
@@ -2018,6 +2064,7 @@ export class CoreService {
     this.stopAcceptingWork()
     this.disposed = true
     await this.drain()
+    await this.telemetry?.stop().catch(() => undefined)
     this.operationListeners.clear()
     for (const dispose of this.skillDisposers.values()) dispose()
     this.skillDisposers.clear()

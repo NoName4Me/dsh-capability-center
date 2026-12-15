@@ -666,7 +666,7 @@ test('development distribution URL is loopback-only and the page meta appears on
 
   const temp = await tempRoot('capability-center-dev-meta-')
   const home = join(temp, 'home')
-  const files = readZip(await readFile(join(dist, 'core', 'dsh-cc-core-1.0.3.zip')))
+  const files = readZip(await readFile(join(dist, 'core', 'dsh-cc-core-1.0.4.zip')))
   const coreRoot = join(temp, 'release')
   for (const [name, bytes] of files) {
     const target = join(coreRoot, ...name.split('/'))
@@ -793,7 +793,7 @@ test('actual built core ZIP serves its UI from the release-root page directory',
   const temp = await tempRoot('capability-center-built-core-page-')
   const home = join(temp, 'home')
   try {
-    const files = readZip(await readFile(join(dist, 'core', 'dsh-cc-core-1.0.3.zip')))
+    const files = readZip(await readFile(join(dist, 'core', 'dsh-cc-core-1.0.4.zip')))
     assert.equal([...files.keys()].some(name => name.endsWith('.ts')), false)
     const coreRoot = join(temp, 'release')
     for (const [name, bytes] of files) {

@@ -7,8 +7,6 @@ import type { CoreCheck, RequiredRefreshBridge, StatusFilter, UpdateSummary } fr
 
 interface StatusBannersProps {
   preview: boolean
-  localOnly: boolean
-  serverUrl: string
   legacyManagerEnabled: boolean
   recoveryRequired: boolean
   recoveryMessages: string[]
@@ -33,7 +31,6 @@ interface StatusBannersProps {
   restartError: string
   onlineError: string | null
   catalogResetBusy: boolean
-  onSetOfflineMode: (next: boolean) => void
   onResolveRecovery: () => void
   onSetStatusFilter: (next: StatusFilter) => void
   onMarkNewRead: () => void
@@ -48,8 +45,6 @@ interface StatusBannersProps {
 
 export function StatusBanners({
   preview,
-  localOnly,
-  serverUrl,
   legacyManagerEnabled,
   recoveryRequired,
   recoveryMessages,
@@ -74,7 +69,6 @@ export function StatusBanners({
   restartError,
   onlineError,
   catalogResetBusy,
-  onSetOfflineMode,
   onResolveRecovery,
   onSetStatusFilter,
   onMarkNewRead,
@@ -94,19 +88,7 @@ export function StatusBanners({
           <AlertDescription>可以查看界面；安装、更新和宿主刷新需要在 DSH 中执行。</AlertDescription>
         </Alert>
       )}
-      {localOnly && !preview && (
-        <Alert variant="warning">
-          <AlertTitle>当前处于仅本机离线模式</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center gap-3">
-            <span>仅显示已缓存与已安装的能力，不会连接内网分发服务器检查更新。</span>
-            {serverUrl && (
-              <Button size="sm" variant="outline" onClick={() => onSetOfflineMode(false)}>
-                恢复连接目录
-              </Button>
-            )}
-          </AlertDescription>
-        </Alert>
-      )}
+
       {legacyManagerEnabled && (
         <Alert variant="warning">
           <AlertTitle>检测到旧版管理器</AlertTitle>
@@ -207,7 +189,7 @@ export function StatusBanners({
           </AlertDescription>
         </Alert>
       )}
-      {onlineError && !localOnly && (
+      {onlineError && (
         <Alert variant="warning">
           <AlertTitle>目录暂时不可用</AlertTitle>
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">

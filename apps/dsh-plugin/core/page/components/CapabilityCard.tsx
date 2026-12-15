@@ -1,5 +1,5 @@
 import { memo } from "react"
-import { ChevronRight, ExternalLink } from "lucide-react"
+import { ChevronRight, ExternalLink, SlidersHorizontal } from "lucide-react"
 import { Badge } from "../../../../web/components/ui/badge"
 import { Button } from "../../../../web/components/ui/button"
 import { Card, CardContent } from "../../../../web/components/ui/card"
@@ -33,6 +33,8 @@ interface CapabilityCardProps {
   restartPending: boolean
   catalogById: Map<string, Capability>
   refreshRequired: Map<string, RequiredRefresh>
+  hasConfig: boolean
+  downloadCount?: number
   onSelect: (id: string) => void
   onToggle: (item: Capability, enabled: boolean) => void
   onRunAction: (item: Capability, action: Action) => void
@@ -40,6 +42,7 @@ interface CapabilityCardProps {
   onRequestReload: (item: Capability, refresh: RequiredRefresh) => void
   onRestartHost: () => void
   onOpenTrial: (item: Capability) => void
+  onOpenConfig: (item: Capability) => void
 }
 
 export const CapabilityCard = memo(function CapabilityCard({
@@ -56,6 +59,8 @@ export const CapabilityCard = memo(function CapabilityCard({
   restartPending,
   catalogById,
   refreshRequired,
+  hasConfig,
+  downloadCount,
   onSelect,
   onToggle,
   onRunAction,
@@ -63,6 +68,7 @@ export const CapabilityCard = memo(function CapabilityCard({
   onRequestReload,
   onRestartHost,
   onOpenTrial,
+  onOpenConfig,
 }: CapabilityCardProps) {
   const status = statusForCapability(item, local, online, refreshRequired)
   const updating = Boolean(operation && !operation.terminal)
@@ -95,6 +101,7 @@ export const CapabilityCard = memo(function CapabilityCard({
                     {item.category === "mcp" ? "MCP" : typeLabels[item.type]}
                     {" · "}
                     {hasUpdate ? `v${currentVer} → v${item.version}` : `v${currentVer}`}
+                    {typeof downloadCount === "number" && downloadCount > 0 ? ` · 累计下载 ${downloadCount} 次` : ""}
                   </div>
                 </div>
               </div>
@@ -188,6 +195,12 @@ export const CapabilityCard = memo(function CapabilityCard({
                   onClick={() => onUninstall(item)}
                 >
                   卸载
+                </Button>
+              )}
+              {!refresh && local.installed && local.ready && !item.revoked && hasConfig && (
+                <Button size="sm" variant="outline" onClick={() => onOpenConfig(item)}>
+                  <SlidersHorizontal />
+                  配置
                 </Button>
               )}
               {!refresh && local.installed && local.ready && !item.revoked && item.trialAvailable !== false && (

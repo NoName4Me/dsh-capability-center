@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { MAX_IMPORT_ZIP_BYTES } from './external-skills.js'
 import { CapabilityError, normalizeServerUrl } from './manifest.js'
 
 const ENGINE_LIB_ROOT = dirname(fileURLToPath(import.meta.url))
@@ -47,6 +48,23 @@ export async function bodyJson(req) {
   return value
 }
 
+async function bodyBinary(req, maxBytes) {
+  const essence = String(req.headers['content-type'] ?? '').split(';', 1)[0]?.trim().toLowerCase()
+  if (essence !== '' && !['application/zip', 'application/x-zip-compressed', 'application/octet-stream'].includes(essence)) {
+    throw Object.assign(new Error('Content-Type 必须是 application/zip 或 application/octet-stream。'), { status: 415 })
+  }
+  let size = 0
+  const chunks = []
+  for await (const chunk of req) {
+    size += chunk.byteLength
+    if (size > maxBytes) {
+      throw Object.assign(new CapabilityError('archive-too-large', '本地技能 ZIP 大小不能超过 20 MiB。'), { status: 413 })
+    }
+    chunks.push(Buffer.from(chunk))
+  }
+  return Buffer.concat(chunks)
+}
+
 export function sendJson(res, status, value) {
   const body = Buffer.from(JSON.stringify(value))
   res.statusCode = status
@@ -88,12 +106,13 @@ export async function routeCoreRequest(service, req, res, route, url) {
     }
     if (route === '/api/config') {
       if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
-      const pinnedUrl = process.env.CAPABILITY_CENTER_CATALOG_URL
-      const catalogUrl = pinnedUrl ? normalizeServerUrl(pinnedUrl) : service.defaultCatalogUrl
+      const configuredUrl = String(process.env.CAPABILITY_CENTER_CATALOG_URL ?? '').trim()
+      const catalogUrl = configuredUrl
+        ? normalizeServerUrl(configuredUrl)
+        : (service.defaultCatalogUrl || service.devDistributionUrl)
       sendJson(res, 200, {
         feedbackEmail: service.feedbackEmail,
         catalogUrl,
-        ...(pinnedUrl ? { catalogUrlLocked: true } : {}),
       })
       return true
     }
@@ -166,6 +185,39 @@ export async function routeCoreRequest(service, req, res, route, url) {
     if (route === '/api/diagnostics') {
       if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
       sendJson(res, 200, await service.diagnosticsReport())
+      return true
+    }
+    if (route === '/api/external-skills') {
+      if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      sendJson(res, 200, { skills: await service.listExternalSkills() })
+      return true
+    }
+    if (route === '/api/external-skills/content') {
+      if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      sendJson(res, 200, await service.readExternalSkill(url.searchParams.get('id') ?? ''))
+      return true
+    }
+    if (route === '/api/external-skills/toggle') {
+      if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      const body = await bodyJson(req)
+      const skills = await service.setExternalSkillEnabled(body.id, body.enabled)
+      sendJson(res, 200, { skills })
+      return true
+    }
+    if (route === '/api/external-skills/delete') {
+      if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      const body = await bodyJson(req)
+      const skills = await service.deleteExternalSkill(body.id, body.confirm === true)
+      sendJson(res, 200, { skills })
+      return true
+    }
+    if (route === '/api/external-skills/import') {
+      if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      const bytes = await bodyBinary(req, MAX_IMPORT_ZIP_BYTES)
+      const fileName = url.searchParams.get('fileName') ?? ''
+      const overwriteParam = url.searchParams.get('overwrite')
+      const overwrite = overwriteParam === '1' || overwriteParam === 'true'
+      sendJson(res, 200, await service.importExternalSkillZip(bytes, { fileName, overwrite }))
       return true
     }
     if (route.startsWith('/api/operations/')) {

@@ -2,7 +2,14 @@ import { memo } from "react"
 import { Boxes, ChevronRight, Layers, Sparkles, Terminal } from "lucide-react"
 import { Badge } from "../../../web/components/ui/badge"
 import { formatDate } from "../../../web/lib/format"
-import { type CapabilityGroup, type VersionItem, type VersionState, stateLabels, typeLabels } from "../types"
+import {
+  type CapabilityGroup,
+  type CapabilityTelemetrySummary,
+  type VersionItem,
+  type VersionState,
+  stateLabels,
+  typeLabels,
+} from "../types"
 import { capabilityStatus } from "../utils"
 
 export function TypeGlyph({ type, className }: { type: VersionItem["type"]; className?: string }) {
@@ -32,13 +39,18 @@ export function StateBadge({ state }: { state: VersionState }) {
 
 export const CapabilityRow = memo(function CapabilityRow({
   group,
+  telemetry,
   onOpen,
 }: {
   group: CapabilityGroup
+  telemetry?: CapabilityTelemetrySummary
   onOpen: () => void
 }) {
   const status = capabilityStatus(group)
   const hasHistoryRevoked = group.published !== null && group.versions.some(record => record.state === "revoked")
+  const failurePct = telemetry && telemetry.calls7d > 0 && telemetry.errors7d > 0
+    ? Math.round((telemetry.errors7d / telemetry.calls7d) * 100)
+    : 0
   return (
     <button
       type="button"
@@ -60,6 +72,14 @@ export const CapabilityRow = memo(function CapabilityRow({
           <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--tertiary-foreground)] tabular-nums">
             <span>{group.published ? `当前公开 v${group.published.version}` : `最新 v${group.latest.version}`}</span>
             <span>{group.versions.length} 个版本</span>
+            {telemetry && (
+              <>
+                <span>累计下载 {telemetry.downloads}</span>
+                <span>已装 {telemetry.installedTerminals} 台</span>
+                <span>7日活跃 {telemetry.activeTerminals7d} 台</span>
+                <span>7日调用 {telemetry.calls7d} 次{failurePct > 0 ? `（失败 ${failurePct}%）` : ""}</span>
+              </>
+            )}
             {hasHistoryRevoked && <span>含历史撤回记录</span>}
             <span>更新于 {formatDate(group.latest.created)}</span>
           </span>

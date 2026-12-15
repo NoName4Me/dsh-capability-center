@@ -100,7 +100,7 @@ test('ofd-tools and doc-search pack into isolated output, publish, install, pass
     const ofdOp = await service.waitForOperation(service.startAction(base, 'ofd-tools', 'install').id)
     assert.equal(ofdOp.status, 'ready', ofdOp.error)
     const ofdEntry = service.ledger.get('ofd-tools')
-    assert.equal(ofdEntry.version, '1.0.1')
+    assert.equal(ofdEntry.version, '1.0.2')
     assert.equal(ofdEntry.auxRuntime, undefined)
     const ofdSmokePath = join(home, 'skills', 'ofd-tools', 'scripts', 'ofd_smoke.py')
     const ofdSmoke = await runFile(runtime.python, [
@@ -138,7 +138,7 @@ test('ofd-tools and doc-search pack into isolated output, publish, install, pass
     const dsOp = await service.waitForOperation(service.startAction(base, 'doc-search', 'install').id)
     assert.equal(dsOp.status, 'ready', dsOp.error)
     const dsEntry = service.ledger.get('doc-search')
-    assert.equal(dsEntry.version, '1.0.1')
+    assert.equal(dsEntry.version, '1.0.2')
     assert.ok(dsEntry.auxRuntime?.python)
     const dsSmokePath = join(home, 'skills', 'doc-search', 'scripts', 'doc_search_smoke.py')
     const dsSmoke = await runFile(dsEntry.auxRuntime.python, [

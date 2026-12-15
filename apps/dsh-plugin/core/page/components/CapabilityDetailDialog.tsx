@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Clipboard, ExternalLink, History, Wrench } from "lucide-react"
+import { Clipboard, ExternalLink, History, SlidersHorizontal, Wrench } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "../../../../web/components/ui/badge"
 import { Button } from "../../../../web/components/ui/button"
@@ -41,6 +41,8 @@ interface CapabilityDetailDialogProps {
   canRestart: boolean
   restartPending: boolean
   catalogById: Map<string, Capability>
+  configurablePackages: Set<string>
+  downloads?: Record<string, number>
   onClose: () => void
   onToggle: (item: Capability, enabled: boolean) => void
   onRunAction: (item: Capability, action: Action) => void
@@ -49,6 +51,7 @@ interface CapabilityDetailDialogProps {
   onRequestReload: (item: Capability, refresh: RequiredRefresh) => void
   onRestartHost: () => void
   onOpenTrial: (item: Capability) => void
+  onOpenConfig: (item: Capability) => void
 }
 
 export function CapabilityDetailDialog({
@@ -64,6 +67,8 @@ export function CapabilityDetailDialog({
   canRestart,
   restartPending,
   catalogById,
+  configurablePackages,
+  downloads,
   onClose,
   onToggle,
   onRunAction,
@@ -72,6 +77,7 @@ export function CapabilityDetailDialog({
   onRequestReload,
   onRestartHost,
   onOpenTrial,
+  onOpenConfig,
 }: CapabilityDetailDialogProps) {
   const [targetVersion, setTargetVersion] = useState("")
   const [confirmingSwitch, setConfirmingSwitch] = useState(false)
@@ -91,7 +97,13 @@ export function CapabilityDetailDialog({
           const refresh = refreshRequired.get(selected.id)
           const draft = draftAttempts[selected.id]
           const hasUpdate = Boolean(local.installed && isUpdateAvailable(selected, local, online))
+          const hasConfig = Boolean(
+            selected.type === "plugin"
+            && selected.install?.packageName
+            && configurablePackages.has(selected.install.packageName),
+          )
           const currentVer = local.currentVersion ?? selected.version
+          const downloadCount = downloads?.[selected.id] ?? 0
           const lockedByComposite = Boolean(local.dependencyOwners?.length) && local.enabled !== false
           const switchableVersions = (selected.availableVersions ?? []).filter(v => v !== currentVer)
           const canSwitchVersion = Boolean(
@@ -117,6 +129,7 @@ export function CapabilityDetailDialog({
                     {selected.category === "mcp" ? "MCP" : typeLabels[selected.type]}
                     {" · "}
                     {hasUpdate ? `本机 v${currentVer} → 最新 v${selected.version}` : `v${currentVer}`}
+                    {downloadCount > 0 ? ` · 累计下载 ${downloadCount} 次` : ""}
                   </DialogDescription>
                   {local.installed && local.togglable !== false && !selected.revoked && !lockedByComposite && (
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -367,6 +380,16 @@ export function CapabilityDetailDialog({
                       onClick={() => onRunAction(selected, "update")}
                     >
                       {operation?.action === "update" && updating ? "更新中…" : `更新至 v${selected.version}`}
+                    </Button>
+                  )}
+                  {!refresh && local.installed && local.ready && !selected.revoked && hasConfig && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onOpenConfig(selected)}
+                    >
+                      <SlidersHorizontal />
+                      配置
                     </Button>
                   )}
                   {!refresh && local.installed && local.ready && !selected.revoked && selected.trialAvailable !== false && (

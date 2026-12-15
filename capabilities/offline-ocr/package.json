@@ -1,9 +1,14 @@
 {
   "name": "dsh-cc-offline-ocr",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Offline Chinese and English image OCR for DSH",
   "type": "module",
   "main": "plugin.js",
+  "exports": {
+    ".": "./plugin.js",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
   "files": [
     "plugin.js",
     "ocr.js",
@@ -11,6 +16,7 @@
     "cli.js",
     "SKILL.md",
     "cordis.patch.yml",
+    "locale/*.json",
     "fixture.png",
     "tessdata",
     "runtime-provenance.json"

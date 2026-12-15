@@ -10,6 +10,7 @@ import {
   type AdminRoute,
   type AuditRecord,
   type CapabilityGroup,
+  type CapabilityTelemetryDetail,
   type ChangeAction,
   type VersionRecord,
   actionLabels,
@@ -26,6 +27,7 @@ interface DetailViewProps {
   versionMap: Map<string, VersionRecord>
   capabilityNameById: Map<string, string>
   downloadsByVersion: Map<string, number>
+  detailTelemetry: CapabilityTelemetryDetail | null
   onNavigate: (next: AdminRoute) => void
   onSelectDeclaration: (record: VersionRecord) => void
   onOpenChangeModal: (record: VersionRecord, action: ChangeAction) => void
@@ -40,6 +42,7 @@ export function DetailView({
   versionMap,
   capabilityNameById,
   downloadsByVersion,
+  detailTelemetry,
   onNavigate,
   onSelectDeclaration,
   onOpenChangeModal,
@@ -174,6 +177,7 @@ export function DetailView({
       <Tabs value={detailTab} onValueChange={onDetailTabChange}>
         <TabsList>
           <TabsTrigger value="versions" className="h-8">版本历史</TabsTrigger>
+          <TabsTrigger value="usage" className="h-8">使用统计</TabsTrigger>
           <TabsTrigger value="activity" className="h-8">操作记录</TabsTrigger>
         </TabsList>
       </Tabs>
@@ -264,6 +268,110 @@ export function DetailView({
               </tbody>
             </table>
           </div>
+        </section>
+      )}
+
+      {detailTab === "usage" && (
+        <section className="dsh-surface space-y-5 p-5">
+          {!detailTelemetry ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">正在加载使用统计…</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                {[
+                  ["累计下载", detailTelemetry.downloads, "主制品下载次数"],
+                  ["已装终端", detailTelemetry.installedTerminals, `启用 ${detailTelemetry.enabledTerminals} 台`],
+                  ["7日活跃终端", detailTelemetry.activeTerminals7d, `30日 ${detailTelemetry.activeTerminals30d} 台`],
+                  ["7日调用次数", detailTelemetry.calls7d, detailTelemetry.calls7d > 0 ? `失败 ${Math.round((detailTelemetry.errors7d / detailTelemetry.calls7d) * 100)}%` : "暂无调用"],
+                  [
+                    "30日未调用",
+                    detailTelemetry.installedTerminals > 0
+                      ? `${Math.round((detailTelemetry.unusedInstalled30d / detailTelemetry.installedTerminals) * 100)}%`
+                      : "—",
+                    `${detailTelemetry.unusedInstalled30d} / ${detailTelemetry.installedTerminals} 台`,
+                  ],
+                ].map(([label, value, note]) => (
+                  <div key={String(label)} className="rounded-lg border border-border bg-[var(--muted)]/40 px-3 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">{label}</div>
+                    <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--tertiary-foreground)]">{note}</div>
+                  </div>
+                ))}
+              </div>
+
+              {(() => {
+                const maxCalls = Math.max(1, ...detailTelemetry.dailyTrend.map(d => d.calls))
+                return (
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+                      <span>近 30 日调用趋势</span>
+                      <span className="tabular-nums">
+                        {detailTelemetry.dailyTrend[0]?.date.slice(5)} ~ {detailTelemetry.dailyTrend.at(-1)?.date.slice(5)}
+                      </span>
+                    </div>
+                    <div className="flex h-20 items-end gap-0.5 rounded-lg border border-border bg-[var(--muted)]/30 px-2 py-2">
+                      {detailTelemetry.dailyTrend.map(day => {
+                        const heightPct = day.calls > 0 ? Math.max(10, Math.round((day.calls / maxCalls) * 100)) : 4
+                        return (
+                          <div
+                            key={day.date}
+                            className="flex h-full flex-1 items-end"
+                            title={`${day.date}：调用 ${day.calls} 次，失败 ${day.errors} 次，活跃终端 ${day.activeTerminals} 台`}
+                          >
+                            <div
+                              className={day.calls > 0 ? "w-full rounded-sm bg-primary/75" : "w-full rounded-sm bg-border"}
+                              style={{ height: `${heightPct}%` }}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-lg border border-border p-3.5 text-xs">
+                  <div className="font-medium text-muted-foreground">各版本终端安装分布（近 30 日活跃终端）</div>
+                  {detailTelemetry.versionDistribution.length === 0 ? (
+                    <p className="mt-3 text-[var(--tertiary-foreground)]">暂无终端安装上报</p>
+                  ) : (
+                    <ul className="mt-2.5 divide-y divide-border tabular-nums">
+                      {detailTelemetry.versionDistribution.map(row => (
+                        <li key={row.version} className="flex items-center justify-between gap-2 py-2">
+                          <span className="dsh-code font-medium">v{row.version}</span>
+                          <span className="text-muted-foreground">
+                            已装 {row.installedTerminals} 台 · 启用 {row.enabledTerminals} 台
+                            {row.unhealthyTerminals > 0 ? ` · 异常 ${row.unhealthyTerminals} 台` : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-border p-3.5 text-xs">
+                  <div className="font-medium text-muted-foreground">近 30 日操作失败分布</div>
+                  {detailTelemetry.topFailures30d.length === 0 ? (
+                    <p className="mt-3 text-[var(--tertiary-foreground)]">近 30 日无失败记录</p>
+                  ) : (
+                    <ul className="mt-2.5 divide-y divide-border tabular-nums">
+                      {detailTelemetry.topFailures30d.map(fail => (
+                        <li key={`${fail.version}-${fail.action}-${fail.code}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="dsh-code">v{fail.version}</span>
+                            <Badge variant="outline">{fail.action}</Badge>
+                            <span className="dsh-code text-destructive">{fail.code}</span>
+                          </div>
+                          <span className="text-muted-foreground">{fail.count} 次（{fail.terminals} 台）</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </section>
       )}
 

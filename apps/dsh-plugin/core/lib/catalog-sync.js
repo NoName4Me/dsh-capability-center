@@ -12,6 +12,7 @@ const key=base=>createHash('sha256').update(base).digest('hex')
 export class CatalogSync {
   constructor(root,http,{now=Date.now, defaultCatalogUrl}={}) {
     this.root=join(root,'catalog-cache');this.http=http;this.now=now;this.entries=new Map()
+    this.downloadStatsCache=new Map()
     this.defaultCatalogUrl=defaultCatalogUrl
     this.source='';this.selection=Promise.resolve();this.disposed=false
   }
@@ -102,6 +103,42 @@ export class CatalogSync {
       return e.catalog
     })().finally(()=>{e.pending=null})
     await e.pending
+  }
+  async downloadStats(value){
+    if(!value)return {}
+    let base
+    try{base=normalizeServerUrl(value);assertTrustedSource(base)}catch{return {}}
+    const cached=this.downloadStatsCache.get(base)
+    if(cached&&this.now()-cached.checkedAt<FRESH)return cached.byCapability
+    if(cached?.pending)return await cached.pending
+    const pending=(async()=>{
+      try{
+        const response=await this.http.readBoundedUrl(new URL('download-stats.json',base),{
+          timeoutMs:5000,maxBytes:256*1024,acceptNotModified:true,
+          headers:{accept:'application/json',...(cached?.etag?{'if-none-match':cached.etag}:{})}
+        })
+        if(response.status===304&&cached){
+          cached.checkedAt=this.now()
+          return cached.byCapability
+        }
+        const parsed=JSON.parse(response.body.toString('utf8'))
+        const raw=parsed?.byCapability
+        const byCapability={}
+        if(raw&&typeof raw==='object'&&!Array.isArray(raw)){
+          for(const [id,count] of Object.entries(raw)){
+            if(typeof count==='number'&&Number.isFinite(count)&&count>=0)byCapability[id]=Math.floor(count)
+          }
+        }
+        this.downloadStatsCache.set(base,{byCapability,etag:response.headers?.etag??null,checkedAt:this.now(),pending:null})
+        return byCapability
+      }catch{
+        const fallback=cached?.byCapability??{}
+        this.downloadStatsCache.set(base,{byCapability:fallback,etag:cached?.etag??null,checkedAt:this.now(),pending:null})
+        return fallback
+      }
+    })()
+    this.downloadStatsCache.set(base,{byCapability:cached?.byCapability??{},etag:cached?.etag??null,checkedAt:cached?.checkedAt??0,pending})
+    return await pending
   }
   async resetSource(value){
     const base=normalizeServerUrl(value);assertTrustedSource(base)

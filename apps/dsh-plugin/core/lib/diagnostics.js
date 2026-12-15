@@ -38,6 +38,7 @@ export async function buildDiagnosticsReport(service) {
   return {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
+    terminalId: service.telemetry?.terminalId ?? null,
     platform: {
       os: platform(),
       arch: arch(),

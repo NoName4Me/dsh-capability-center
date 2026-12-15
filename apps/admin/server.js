@@ -177,13 +177,29 @@ async function readJson(req){
   for await(const chunk of req){size+=chunk.length;if(size>64*1024)throw new Error('请求过大');chunks.push(chunk)}
   return JSON.parse(Buffer.concat(chunks).toString())
 }
-export function createAdmin({store,token}){
+export function createAdmin({store,token,telemetryRateLimitMs=60_000}){
   if(typeof token!=='string'||token.length<24)throw new Error('CAPABILITY_CENTER_ADMIN_TOKEN 至少 24 字符')
   const tokenDigest=hash('Bearer '+token)
   const authorized=req=>timingSafeEqual(hash(String(req.headers.authorization??'')),tokenDigest)
   const authFailures=new Map()
+  const telemetryLastSeen=new Map()
   let uploadInProgress=false
   const clientIp=req=>String(req.socket?.remoteAddress??'unknown')
+  function checkTelemetryRateLimit(terminalId){
+    if(telemetryRateLimitMs<=0)return 0
+    const now=Date.now(),last=telemetryLastSeen.get(terminalId)
+    if(last!==undefined&&now-last<telemetryRateLimitMs){
+      return Math.max(1,Math.ceil((last+telemetryRateLimitMs-now)/1000))
+    }
+    if(telemetryLastSeen.size>=5000){
+      for(const [key,ts] of telemetryLastSeen){
+        if(now-ts>=telemetryRateLimitMs)telemetryLastSeen.delete(key)
+      }
+      if(telemetryLastSeen.size>=5000)telemetryLastSeen.delete(telemetryLastSeen.keys().next().value)
+    }
+    telemetryLastSeen.set(terminalId,now)
+    return 0
+  }
   function checkRateLimit(ip){
     const now=Date.now(),record=authFailures.get(ip)
     if(!record)return 0
@@ -228,6 +244,19 @@ export function createAdmin({store,token}){
         const {bytes,etag}=store.coreIndexResponse()
         sendEncoded(req,res,200,bytes,etag,{'content-type':'application/json; charset=utf-8'});return
       }
+      if(isRead&&path==='/download-stats.json'){
+        const {bytes,etag}=store.publicDownloadStatsResponse()
+        sendEncoded(req,res,200,bytes,etag,{'content-type':'application/json; charset=utf-8'});return
+      }
+      if(req.method==='POST'&&path==='/api/telemetry/report'){
+        const body=await readJson(req)
+        const tid=typeof body?.terminalId==='string'?body.terminalId.trim().toLowerCase():''
+        if(tid){
+          const retryAfter=checkTelemetryRateLimit(tid)
+          if(retryAfter>0){json(res,429,{error:'上报过于频繁，请稍后重试'},{'retry-after':String(retryAfter)});return}
+        }
+        json(res,200,store.recordTelemetryReport(body));return
+      }
       // 平台包通道：引导插件不进能力目录，终端按版本从同源只读路由安装。
       if(isRead&&path==='/bootstrap-index.json'){
         json(res,200,{schemaVersion:1,packages:store.platformPackages()},{'cache-control':'no-cache'});return
@@ -251,7 +280,10 @@ export function createAdmin({store,token}){
         const rel=path.slice(1)
         const meta=store.artifactMeta(rel);if(!meta){json(res,404,{error:'制品不存在'});return}
         const parts=rel.split('/')
-        if(req.method==='GET'&&parts.length>=3)store.recordDownload(parts[1],parts[2])
+        const isPrimary=parts.length===4&&parts[3]!=='assets'
+        const rangeHeader=typeof req.headers.range==='string'?req.headers.range.trim():''
+        const isInitialFetch=!rangeHeader||/^bytes=0-/u.test(rangeHeader)
+        if(req.method==='GET'&&isPrimary&&isInitialFetch)store.recordDownload(parts[1],parts[2])
         await streamFile(req,res,{filePath:meta.filePath,contentType:'application/octet-stream',bytes:meta.bytes,etag:`"${meta.sha256}"`});return
       }
       if(!path.startsWith('/api/admin/')){json(res,404,{error:'不存在'});return}
@@ -261,6 +293,12 @@ export function createAdmin({store,token}){
       authFailures.delete(ip)
       if(req.method==='GET'&&path==='/api/admin/versions'){json(res,200,{versions:store.list(),audit:store.auditList(),stats:store.downloadStats()});return}
       if(req.method==='GET'&&path==='/api/admin/stats'){json(res,200,store.downloadStats());return}
+      if(req.method==='GET'&&path==='/api/admin/telemetry/overview'){json(res,200,store.telemetryOverview());return}
+      if(req.method==='GET'&&path==='/api/admin/telemetry/capabilities'){json(res,200,store.telemetryCapabilities());return}
+      if(req.method==='GET'&&path.startsWith('/api/admin/telemetry/capabilities/')){
+        const capId=decodeURIComponent(path.slice('/api/admin/telemetry/capabilities/'.length))
+        json(res,200,store.telemetryCapabilityDetail(capId));return
+      }
       if(req.method==='GET'&&path==='/api/admin/health'){
         json(res,200,{...store.verifyIntegrity(),uptimeSeconds:Math.floor(process.uptime()),memoryRssBytes:process.memoryUsage().rss});return
       }

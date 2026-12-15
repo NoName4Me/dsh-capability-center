@@ -12,8 +12,32 @@ const primaryFilename = { plugin: 'plugin.tgz', skill: 'skill.zip', core: 'core.
 // 平台包：终端首次安装用的原生 npm TGZ，不进入能力目录，单独走只读路由。
 const PLATFORM_PACKAGE = /^dsh-cc-bootstrap-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.tgz$/u
 const MAX_BOOTSTRAP_BYTES = 64 * 1024 * 1024
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u
+const TELEMETRY_USAGE_RETENTION_DAYS = 100
+const TELEMETRY_FAILURE_RETENTION_DAYS = 100
+const TELEMETRY_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000
+const TELEMETRY_MAX_ITEMS = 200
+const TELEMETRY_MAX_USAGE = 500
+const TELEMETRY_MAX_FAILURES = 50
+const PLATFORM_DOWNLOAD_IDS = new Set(['dsh-cc-bootstrap', 'dsh-cc-core'])
 const artifactRefs = item => [item.artifact, ...(item.runtime?.assets ?? [])].filter(Boolean)
 const releaseArtifactPath = /^packages\/([a-z0-9][a-z0-9-]{0,63})\/([^/]+)\//
+
+function boundedString(value, maxLen = 64, fallback = 'unknown') {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim()
+  return trimmed === '' ? fallback : trimmed.slice(0, maxLen)
+}
+
+function dateDaysAgo(days, now = Date.now()) {
+  const d = new Date(now - days * 86_400_000)
+  return d.toISOString().slice(0, 10)
+}
+
+function isoDaysAgo(days, now = Date.now()) {
+  return new Date(now - days * 86_400_000).toISOString()
+}
 
 function checkStorageName(name) {
   if (name.length > 240 || name.endsWith('.') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(name)) {
@@ -39,7 +63,8 @@ export class Store {
     mkdirSync(join(root,'uploads'),{recursive:true})
     mkdirSync(join(root,'bootstrap'),{recursive:true})
     this.db=new DatabaseSync(join(root,'catalog.sqlite'))
-    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE INDEX IF NOT EXISTS idx_versions_state ON versions(state); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS download_stats(id TEXT NOT NULL, version TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, PRIMARY KEY(id,version));")
+    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE INDEX IF NOT EXISTS idx_versions_state ON versions(state); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS download_stats(id TEXT NOT NULL, version TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS terminals(id TEXT PRIMARY KEY, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, platform TEXT NOT NULL, arch TEXT NOT NULL, dsh TEXT NOT NULL, core TEXT NOT NULL, bootstrap TEXT NOT NULL, recovery_required INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS idx_terminals_last_seen ON terminals(last_seen); CREATE TABLE IF NOT EXISTS terminal_items(terminal_id TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, health TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(terminal_id, item_id)); CREATE INDEX IF NOT EXISTS idx_terminal_items_item ON terminal_items(item_id, version); CREATE TABLE IF NOT EXISTS usage_daily(terminal_id TEXT NOT NULL, date TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, sessions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(terminal_id, date, item_id, version)); CREATE INDEX IF NOT EXISTS idx_usage_daily_item_date ON usage_daily(item_id, date); CREATE INDEX IF NOT EXISTS idx_usage_daily_date ON usage_daily(date); CREATE TABLE IF NOT EXISTS terminal_failures(terminal_id TEXT NOT NULL, at TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, action TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(terminal_id, at, item_id, action)); CREATE INDEX IF NOT EXISTS idx_terminal_failures_at ON terminal_failures(at); CREATE INDEX IF NOT EXISTS idx_terminal_failures_item ON terminal_failures(item_id, at);")
+    this._lastTelemetryPruneAt = 0
     this._cache = {
       revision: -1,
       catalog: null,
@@ -48,6 +73,8 @@ export class Store {
       coreIndex: null,
       coreIndexBytes: null,
       coreIndexEtag: null,
+      downloadStatsBytes: null,
+      downloadStatsEtag: null,
     }
   }
   close(){
@@ -213,6 +240,8 @@ export class Store {
       this.db.prepare(
         'INSERT INTO download_stats(id,version,count,last_at) VALUES(?,?,1,?) ON CONFLICT(id,version) DO UPDATE SET count=count+1, last_at=excluded.last_at',
       ).run(id,version,now)
+      this._cache.downloadStatsBytes = null
+      this._cache.downloadStatsEtag = null
     }catch{/* Best-effort metrics must never disrupt downloads. */}
   }
   downloadStats(){
@@ -224,6 +253,325 @@ export class Store {
       byCapability[row.id]=(byCapability[row.id]??0)+row.count
     }
     return {totalDownloads,byCapability,byVersion:rows}
+  }
+  publicDownloadStatsResponse(){
+    if(!this._cache.downloadStatsBytes){
+      const rows=this.db.prepare('SELECT id, SUM(count) AS total FROM download_stats GROUP BY id ORDER BY id ASC').all()
+      const byCapability={}
+      for(const row of rows){
+        if(PLATFORM_DOWNLOAD_IDS.has(row.id))continue
+        byCapability[row.id]=Number(row.total??0)
+      }
+      const bytes=Buffer.from(JSON.stringify({schemaVersion:1,byCapability}))
+      this._cache.downloadStatsBytes=bytes
+      this._cache.downloadStatsEtag='"'+sha256(bytes)+'"'
+    }
+    return {bytes:this._cache.downloadStatsBytes,etag:this._cache.downloadStatsEtag}
+  }
+  recordTelemetryReport(report, { now = Date.now() } = {}){
+    if(typeof report!=='object'||report===null||Array.isArray(report))throw new Error('上报数据格式无效')
+    if(report.schemaVersion!==1)throw new Error('不支持的上报协议版本')
+    const terminalId=typeof report.terminalId==='string'?report.terminalId.trim().toLowerCase():''
+    if(!UUID_V4.test(terminalId))throw new Error('无效的终端标识')
+    const seq=Number.isSafeInteger(report.seq)&&report.seq>=0?report.seq:0
+    const env=typeof report.env==='object'&&report.env!==null?report.env:{}
+    const platform=boundedString(env.platform,32)
+    const arch=boundedString(env.arch,32)
+    const dsh=boundedString(env.dsh,64)
+    const core=boundedString(env.core,64)
+    const bootstrap=boundedString(env.bootstrap,64)
+    const state=typeof report.state==='object'&&report.state!==null?report.state:{}
+    const recoveryRequired=state.recoveryRequired===true?1:0
+    const rawItems=Array.isArray(state.items)?state.items.slice(0,TELEMETRY_MAX_ITEMS):[]
+    const rawUsage=Array.isArray(report.usage)?report.usage.slice(0,TELEMETRY_MAX_USAGE):[]
+    const rawFailures=Array.isArray(report.failures)?report.failures.slice(0,TELEMETRY_MAX_FAILURES):[]
+    const knownIds=new Set(this.db.prepare('SELECT DISTINCT id FROM versions').all().map(r=>r.id))
+    const nowIso=new Date(now).toISOString()
+    const minDate=dateDaysAgo(TELEMETRY_USAGE_RETENTION_DAYS,now)
+    const maxDate=dateDaysAgo(-2,now)
+
+    const result=this.transaction(()=>{
+      this.db.prepare(
+        `INSERT INTO terminals(id,first_seen,last_seen,platform,arch,dsh,core,bootstrap,recovery_required,last_seq)
+         VALUES(?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET
+           last_seen=excluded.last_seen,
+           platform=excluded.platform,
+           arch=excluded.arch,
+           dsh=excluded.dsh,
+           core=excluded.core,
+           bootstrap=excluded.bootstrap,
+           recovery_required=excluded.recovery_required,
+           last_seq=MAX(terminals.last_seq,excluded.last_seq)`,
+      ).run(terminalId,nowIso,nowIso,platform,arch,dsh,core,bootstrap,recoveryRequired,seq)
+
+      this.db.prepare('DELETE FROM terminal_items WHERE terminal_id=?').run(terminalId)
+      const insertItem=this.db.prepare(
+        `INSERT INTO terminal_items(terminal_id,item_id,version,enabled,health,updated)
+         VALUES(?,?,?,?,?,?)
+         ON CONFLICT(terminal_id,item_id) DO UPDATE SET
+           version=excluded.version,enabled=excluded.enabled,health=excluded.health,updated=excluded.updated`,
+      )
+      let acceptedItems=0
+      for(const entry of rawItems){
+        if(typeof entry!=='object'||entry===null)continue
+        if(typeof entry.id!=='string'||!ID.test(entry.id)||!knownIds.has(entry.id))continue
+        const version=boundedString(entry.version,64,'0.0.0')
+        const enabled=entry.enabled===false?0:1
+        const health=boundedString(entry.health,32,'unknown')
+        insertItem.run(terminalId,entry.id,version,enabled,health,nowIso)
+        acceptedItems+=1
+      }
+
+      const upsertUsage=this.db.prepare(
+        `INSERT INTO usage_daily(terminal_id,date,item_id,version,calls,errors,sessions)
+         VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(terminal_id,date,item_id,version) DO UPDATE SET
+           calls=excluded.calls,errors=excluded.errors,sessions=excluded.sessions`,
+      )
+      let acceptedUsage=0
+      for(const row of rawUsage){
+        if(typeof row!=='object'||row===null)continue
+        if(typeof row.date!=='string'||!ISO_DATE.test(row.date)||row.date<minDate||row.date>maxDate)continue
+        if(typeof row.id!=='string'||!ID.test(row.id)||!knownIds.has(row.id))continue
+        const version=boundedString(row.version,64,'0.0.0')
+        const calls=Number.isSafeInteger(row.calls)&&row.calls>=0?Math.min(row.calls,1_000_000):0
+        const errors=Number.isSafeInteger(row.errors)&&row.errors>=0?Math.min(row.errors,calls):0
+        const sessions=Number.isSafeInteger(row.sessions)&&row.sessions>=0?Math.min(row.sessions,Math.max(calls,1)):0
+        if(calls===0&&errors===0&&sessions===0)continue
+        upsertUsage.run(terminalId,row.date,row.id,version,calls,errors,sessions)
+        acceptedUsage+=1
+      }
+
+      const insertFailure=this.db.prepare(
+        `INSERT OR IGNORE INTO terminal_failures(terminal_id,at,item_id,version,action,code)
+         VALUES(?,?,?,?,?,?)`,
+      )
+      let acceptedFailures=0
+      for(const fail of rawFailures){
+        if(typeof fail!=='object'||fail===null)continue
+        if(typeof fail.id!=='string'||!ID.test(fail.id)||!knownIds.has(fail.id))continue
+        const at=typeof fail.at==='string'&&!Number.isNaN(Date.parse(fail.at))?new Date(fail.at).toISOString():nowIso
+        const version=boundedString(fail.version,64,'unknown')
+        const action=boundedString(fail.action,32,'unknown')
+        const code=boundedString(fail.code,64,'operation-failed')
+        insertFailure.run(terminalId,at,fail.id,version,action,code)
+        acceptedFailures+=1
+      }
+
+      return {ok:true,acceptedItems,acceptedUsage,acceptedFailures}
+    })
+
+    if(now-this._lastTelemetryPruneAt>=TELEMETRY_PRUNE_INTERVAL_MS){
+      this._lastTelemetryPruneAt=now
+      try{
+        this.db.prepare('DELETE FROM usage_daily WHERE date<?').run(minDate)
+        this.db.prepare('DELETE FROM terminal_failures WHERE at<?').run(isoDaysAgo(TELEMETRY_FAILURE_RETENTION_DAYS,now))
+      }catch{/* Best-effort retention pruning. */}
+    }
+    return result
+  }
+  telemetryOverview({ now = Date.now() } = {}){
+    const since7dIso=isoDaysAgo(7,now)
+    const since30dIso=isoDaysAgo(30,now)
+    const since7dDate=dateDaysAgo(6,now)
+    const since14dDate=dateDaysAgo(13,now)
+    const since30dDate=dateDaysAgo(29,now)
+
+    const totalTerminals=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals').get()?.c??0)
+    const activeTerminals7d=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE last_seen>=?').get(since7dIso)?.c??0)
+    const activeTerminals30d=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE last_seen>=?').get(since30dIso)?.c??0)
+    const recoveryRequiredCount=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE recovery_required=1 AND last_seen>=?').get(since30dIso)?.c??0)
+
+    const usage7d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors FROM usage_daily WHERE date>=?').get(since7dDate)
+    const usage30d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors FROM usage_daily WHERE date>=?').get(since30dDate)
+
+    const platforms=this.db.prepare(
+      "SELECT platform || '/' || arch AS key, COUNT(*) AS count FROM terminals WHERE last_seen>=? GROUP BY platform, arch ORDER BY count DESC, key ASC",
+    ).all(since30dIso).map(r=>({key:r.key,count:Number(r.count)}))
+
+    const dshVersions=this.db.prepare(
+      'SELECT dsh AS version, COUNT(*) AS count FROM terminals WHERE last_seen>=? GROUP BY dsh ORDER BY count DESC, dsh DESC',
+    ).all(since30dIso).map(r=>({version:r.version,count:Number(r.count)}))
+
+    const coreVersions=this.db.prepare(
+      'SELECT core AS version, COUNT(*) AS count FROM terminals WHERE last_seen>=? GROUP BY core ORDER BY count DESC, core DESC',
+    ).all(since30dIso).map(r=>({version:r.version,count:Number(r.count)}))
+
+    const topFailures7d=this.db.prepare(
+      `SELECT item_id AS itemId, action, code, COUNT(*) AS count, COUNT(DISTINCT terminal_id) AS terminals
+       FROM terminal_failures WHERE at>=?
+       GROUP BY item_id, action, code
+       ORDER BY count DESC, item_id ASC LIMIT 8`,
+    ).all(since7dIso).map(r=>({itemId:r.itemId,action:r.action,code:r.code,count:Number(r.count),terminals:Number(r.terminals)}))
+
+    const dailyMap=new Map()
+    for(const row of this.db.prepare(
+      `SELECT date, SUM(calls) AS calls, SUM(errors) AS errors, COUNT(DISTINCT terminal_id) AS activeTerminals
+       FROM usage_daily WHERE date>=? GROUP BY date ORDER BY date ASC`,
+    ).all(since14dDate)){
+      dailyMap.set(row.date,{date:row.date,calls:Number(row.calls??0),errors:Number(row.errors??0),activeTerminals:Number(row.activeTerminals??0)})
+    }
+    const dailyCalls=[]
+    for(let offset=13;offset>=0;offset-=1){
+      const date=dateDaysAgo(offset,now)
+      dailyCalls.push(dailyMap.get(date)??{date,calls:0,errors:0,activeTerminals:0})
+    }
+
+    return {
+      totalTerminals,
+      activeTerminals7d,
+      activeTerminals30d,
+      recoveryRequiredCount,
+      totalCalls7d:Number(usage7d?.calls??0),
+      totalErrors7d:Number(usage7d?.errors??0),
+      totalCalls30d:Number(usage30d?.calls??0),
+      totalErrors30d:Number(usage30d?.errors??0),
+      platforms,
+      dshVersions,
+      coreVersions,
+      topFailures7d,
+      dailyCalls,
+      generatedAt:new Date(now).toISOString(),
+    }
+  }
+  telemetryCapabilities({ now = Date.now() } = {}){
+    const since7dDate=dateDaysAgo(6,now)
+    const since30dDate=dateDaysAgo(29,now)
+    const since30dIso=isoDaysAgo(30,now)
+    const downloads=this.downloadStats().byCapability
+    const byId={}
+    const ensure=id=>{
+      if(!byId[id]){
+        byId[id]={
+          id,
+          downloads:downloads[id]??0,
+          installedTerminals:0,
+          enabledTerminals:0,
+          activeTerminals7d:0,
+          activeTerminals30d:0,
+          calls7d:0,
+          errors7d:0,
+          calls30d:0,
+          errors30d:0,
+        }
+      }
+      return byId[id]
+    }
+    for(const row of this.db.prepare('SELECT DISTINCT id FROM versions').all()){
+      if(!PLATFORM_DOWNLOAD_IDS.has(row.id))ensure(row.id)
+    }
+    for(const row of this.db.prepare(
+      `SELECT ti.item_id AS id,
+              COUNT(DISTINCT ti.terminal_id) AS installed,
+              SUM(CASE WHEN ti.enabled=1 THEN 1 ELSE 0 END) AS enabled
+       FROM terminal_items ti
+       JOIN terminals t ON t.id = ti.terminal_id
+       WHERE t.last_seen>=?
+       GROUP BY ti.item_id`,
+    ).all(since30dIso)){
+      const entry=ensure(row.id)
+      entry.installedTerminals=Number(row.installed??0)
+      entry.enabledTerminals=Number(row.enabled??0)
+    }
+    for(const row of this.db.prepare(
+      `SELECT item_id AS id,
+              COUNT(DISTINCT terminal_id) AS active,
+              SUM(calls) AS calls,
+              SUM(errors) AS errors
+       FROM usage_daily WHERE date>=? AND calls>0 GROUP BY item_id`,
+    ).all(since7dDate)){
+      const entry=ensure(row.id)
+      entry.activeTerminals7d=Number(row.active??0)
+      entry.calls7d=Number(row.calls??0)
+      entry.errors7d=Number(row.errors??0)
+    }
+    for(const row of this.db.prepare(
+      `SELECT item_id AS id,
+              COUNT(DISTINCT terminal_id) AS active,
+              SUM(calls) AS calls,
+              SUM(errors) AS errors
+       FROM usage_daily WHERE date>=? AND calls>0 GROUP BY item_id`,
+    ).all(since30dDate)){
+      const entry=ensure(row.id)
+      entry.activeTerminals30d=Number(row.active??0)
+      entry.calls30d=Number(row.calls??0)
+      entry.errors30d=Number(row.errors??0)
+    }
+    return {byCapability:byId,generatedAt:new Date(now).toISOString()}
+  }
+  telemetryCapabilityDetail(id,{ now = Date.now() } = {}){
+    if(typeof id!=='string'||!ID.test(id))throw new Error('无效的能力 ID')
+    const since30dDate=dateDaysAgo(29,now)
+    const since30dIso=isoDaysAgo(30,now)
+    const summary=this.telemetryCapabilities({now}).byCapability[id]??{
+      id,
+      downloads:this.downloadStats().byCapability[id]??0,
+      installedTerminals:0,
+      enabledTerminals:0,
+      activeTerminals7d:0,
+      activeTerminals30d:0,
+      calls7d:0,
+      errors7d:0,
+      calls30d:0,
+      errors30d:0,
+    }
+    const usedInstalled30d=Number(this.db.prepare(
+      `SELECT COUNT(DISTINCT ti.terminal_id) AS c
+       FROM terminal_items ti
+       JOIN terminals t ON t.id = ti.terminal_id
+       WHERE ti.item_id=? AND t.last_seen>=?
+         AND EXISTS (SELECT 1 FROM usage_daily u WHERE u.terminal_id=ti.terminal_id AND u.item_id=ti.item_id AND u.date>=? AND u.calls>0)`,
+    ).get(id,since30dIso,since30dDate)?.c??0)
+    const unusedInstalled30d=Math.max(0,summary.installedTerminals-usedInstalled30d)
+    const versionDistribution=this.db.prepare(
+      `SELECT ti.version,
+              COUNT(*) AS installedTerminals,
+              SUM(CASE WHEN ti.enabled=1 THEN 1 ELSE 0 END) AS enabledTerminals,
+              SUM(CASE WHEN ti.health NOT IN ('ready','disabled') THEN 1 ELSE 0 END) AS unhealthyTerminals
+       FROM terminal_items ti
+       JOIN terminals t ON t.id = ti.terminal_id
+       WHERE ti.item_id=? AND t.last_seen>=?
+       GROUP BY ti.version
+       ORDER BY installedTerminals DESC, ti.version DESC`,
+    ).all(id,since30dIso).map(r=>({
+      version:r.version,
+      installedTerminals:Number(r.installedTerminals??0),
+      enabledTerminals:Number(r.enabledTerminals??0),
+      unhealthyTerminals:Number(r.unhealthyTerminals??0),
+    }))
+    const dailyMap=new Map()
+    for(const row of this.db.prepare(
+      `SELECT date, SUM(calls) AS calls, SUM(errors) AS errors, COUNT(DISTINCT terminal_id) AS activeTerminals
+       FROM usage_daily WHERE item_id=? AND date>=? GROUP BY date ORDER BY date ASC`,
+    ).all(id,since30dDate)){
+      dailyMap.set(row.date,{date:row.date,calls:Number(row.calls??0),errors:Number(row.errors??0),activeTerminals:Number(row.activeTerminals??0)})
+    }
+    const dailyTrend=[]
+    for(let offset=29;offset>=0;offset-=1){
+      const date=dateDaysAgo(offset,now)
+      dailyTrend.push(dailyMap.get(date)??{date,calls:0,errors:0,activeTerminals:0})
+    }
+    const topFailures30d=this.db.prepare(
+      `SELECT version, action, code, COUNT(*) AS count, COUNT(DISTINCT terminal_id) AS terminals
+       FROM terminal_failures WHERE item_id=? AND at>=?
+       GROUP BY version, action, code
+       ORDER BY count DESC, version DESC LIMIT 10`,
+    ).all(id,since30dIso).map(r=>({
+      version:r.version,
+      action:r.action,
+      code:r.code,
+      count:Number(r.count),
+      terminals:Number(r.terminals),
+    }))
+    return {
+      ...summary,
+      unusedInstalled30d,
+      versionDistribution,
+      dailyTrend,
+      topFailures30d,
+      generatedAt:new Date(now).toISOString(),
+    }
   }
   createBackup(destinationRoot=join(this.root,'backups')){
     const stamp=new Date().toISOString().replaceAll(':','').replaceAll('-','').replace(/\..+$/u,'')

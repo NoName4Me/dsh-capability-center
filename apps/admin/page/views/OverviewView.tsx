@@ -11,10 +11,12 @@ import {
   type AuditRecord,
   type BackupResult,
   type CapabilityGroup,
+  type CapabilityTelemetrySummary,
   type CoreReleaseIndex,
   type DownloadStats,
   type PlatformPackage,
   type PublicCatalog,
+  type TelemetryOverview,
   auditActionLabels,
 } from "../types"
 
@@ -31,6 +33,8 @@ interface OverviewViewProps {
   capabilities: CapabilityGroup[]
   catalog: PublicCatalog | null
   stats: DownloadStats | null
+  telemetryOverview: TelemetryOverview | null
+  capabilityTelemetry: Record<string, CapabilityTelemetrySummary>
   latestBootstrap: PlatformPackage | null
   latestCoreRelease: CoreReleaseIndex["releases"][number] | null
   audit: AuditRecord[]
@@ -52,6 +56,8 @@ export function OverviewView({
   capabilities,
   catalog,
   stats,
+  telemetryOverview,
+  capabilityTelemetry,
   latestBootstrap,
   latestCoreRelease,
   audit,
@@ -91,6 +97,121 @@ export function OverviewView({
           <section className="dsh-surface overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
               <div>
+                <h2 className="text-sm font-semibold">终端与能力使用总览</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">匿名终端定时回传，仅统计版本、健康状态与调用次数</p>
+              </div>
+              {telemetryOverview && telemetryOverview.recoveryRequiredCount > 0 && (
+                <Badge variant="destructive">
+                  {telemetryOverview.recoveryRequiredCount} 台终端待恢复
+                </Badge>
+              )}
+            </div>
+            {!telemetryOverview || telemetryOverview.totalTerminals === 0 ? (
+              <div className="px-4 py-7 text-center text-xs text-muted-foreground">
+                暂无终端回传数据。终端升级到新版核心后会自动匿名上报版本与调用统计。
+              </div>
+            ) : (
+              <div className="space-y-4 p-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {[
+                    ["7日活跃终端", telemetryOverview.activeTerminals7d, `30日 ${telemetryOverview.activeTerminals30d} 台`],
+                    ["7日能力调用", telemetryOverview.totalCalls7d, telemetryOverview.totalCalls7d > 0 ? `失败 ${Math.round((telemetryOverview.totalErrors7d / telemetryOverview.totalCalls7d) * 100)}%` : "暂无失败"],
+                    ["30日能力调用", telemetryOverview.totalCalls30d, `累计终端 ${telemetryOverview.totalTerminals} 台`],
+                    ["异常需恢复", telemetryOverview.recoveryRequiredCount, telemetryOverview.recoveryRequiredCount > 0 ? "建议排查失败排行" : "运行正常"],
+                  ].map(([label, value, note]) => (
+                    <div key={String(label)} className="rounded-lg border border-border bg-[var(--muted)]/40 px-3 py-2.5">
+                      <div className="text-[11px] text-muted-foreground">{label}</div>
+                      <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
+                      <div className="mt-0.5 text-[11px] text-[var(--tertiary-foreground)]">{note}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {(() => {
+                  const maxCalls = Math.max(1, ...telemetryOverview.dailyCalls.map(d => d.calls))
+                  return (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+                        <span>近 14 日调用趋势</span>
+                        <span className="tabular-nums">
+                          {telemetryOverview.dailyCalls[0]?.date.slice(5)} ~ {telemetryOverview.dailyCalls.at(-1)?.date.slice(5)}
+                        </span>
+                      </div>
+                      <div className="flex h-16 items-end gap-1 rounded-lg border border-border bg-[var(--muted)]/30 px-2 py-2">
+                        {telemetryOverview.dailyCalls.map(day => {
+                          const heightPct = day.calls > 0 ? Math.max(10, Math.round((day.calls / maxCalls) * 100)) : 4
+                          return (
+                            <div
+                              key={day.date}
+                              className="flex h-full flex-1 items-end"
+                              title={`${day.date}：调用 ${day.calls} 次，失败 ${day.errors} 次，活跃终端 ${day.activeTerminals} 台`}
+                            >
+                              <div
+                                className={day.calls > 0 ? "w-full rounded-sm bg-primary/75 transition-all" : "w-full rounded-sm bg-border"}
+                                style={{ height: `${heightPct}%` }}
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                })()}
+
+                <div className="grid gap-3 text-xs sm:grid-cols-3">
+                  {[
+                    ["平台分布（30日）", telemetryOverview.platforms.map(p => [p.key, p.count] as const)],
+                    ["DSH 版本（30日）", telemetryOverview.dshVersions.map(v => [v.version, v.count] as const)],
+                    ["核心版本（30日）", telemetryOverview.coreVersions.map(v => [v.version, v.count] as const)],
+                  ].map(([title, rows]) => (
+                    <div key={String(title)} className="rounded-lg border border-border p-3">
+                      <div className="font-medium text-muted-foreground">{title}</div>
+                      {(rows as readonly (readonly [string, number])[]).length === 0 ? (
+                        <div className="mt-2 text-[var(--tertiary-foreground)]">暂无数据</div>
+                      ) : (
+                        <ul className="mt-2 space-y-1 tabular-nums">
+                          {(rows as readonly (readonly [string, number])[]).slice(0, 5).map(([k, count]) => (
+                            <li key={k} className="flex items-center justify-between gap-2">
+                              <span className="dsh-code truncate">{k}</span>
+                              <span className="font-medium">{count} 台</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {telemetryOverview.topFailures7d.length > 0 && (
+                  <div className="rounded-lg border border-border p-3 text-xs">
+                    <div className="font-medium text-muted-foreground">近 7 日操作失败 TOP</div>
+                    <ul className="mt-2 divide-y divide-border">
+                      {telemetryOverview.topFailures7d.slice(0, 5).map(fail => (
+                        <li key={`${fail.itemId}-${fail.action}-${fail.code}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5 tabular-nums">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              className="dsh-code font-medium hover:underline"
+                              onClick={() => onNavigate({ view: "detail", id: fail.itemId })}
+                            >
+                              {fail.itemId}
+                            </button>
+                            <Badge variant="outline">{fail.action}</Badge>
+                            <span className="dsh-code text-destructive">{fail.code}</span>
+                          </div>
+                          <span className="text-muted-foreground">{fail.count} 次（{fail.terminals} 台终端）</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="dsh-surface overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
+              <div>
                 <h2 className="text-sm font-semibold">最近更新的能力</h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">按最近上传时间排序，点击进入版本发布与管理</p>
               </div>
@@ -123,6 +244,7 @@ export function OverviewView({
                   <CapabilityRow
                     key={group.id}
                     group={group}
+                    telemetry={capabilityTelemetry[group.id]}
                     onOpen={() => onNavigate({ view: "detail", id: group.id })}
                   />
                 ))}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Offline OCR",
+    "description": "Recognize Simplified Chinese and English text from local images and rendered scanned PDF pages offline."
+  }
+}

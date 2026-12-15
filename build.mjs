@@ -453,7 +453,7 @@ for (const file of genuiRuntimeFiles) {
 }
 const genuiManifest = {
   name: GENUI_PACKAGE_NAME,
-  version: '1.0.1',
+  version: '1.0.2',
   description: genuiUpstream.description,
   license: genuiUpstream.license,
   type: genuiUpstream.type,
@@ -462,6 +462,7 @@ const genuiManifest = {
   exports: {
     '.': './lib/index.js',
     './client': './lib/client.js',
+    './locale/*.json': './locale/*.json',
     './package.json': './package.json',
     './icon': './assets/genui-icon.svg',
     './skill': './SKILL.md',
@@ -471,7 +472,7 @@ const genuiManifest = {
   engines: { dsh: genuiUpstream.engines.dsh, node: genuiUpstream.engines.node },
   dsh: genuiUpstream.dsh,
   dshGo: genuiUpstream.dshGo,
-  files: [...genuiRuntimeFiles, genuiProvenanceFile],
+  files: [...genuiRuntimeFiles, 'locale/*.json', genuiProvenanceFile],
   capability: {
     id: 'genui',
     title: 'GenUI 交互式回复',
@@ -480,6 +481,25 @@ const genuiManifest = {
     arch: ['x64', 'arm64'],
   },
 }
+await mkdir(join(genuiBuild, 'locale'), { recursive: true })
+await writeFile(
+  join(genuiBuild, 'locale', 'zh.json'),
+  JSON.stringify({
+    meta: {
+      title: 'GenUI 交互式回复',
+      description: '在 DSH 回复中展示交互式图表、表格和表单。',
+    },
+  }, null, 2) + '\n',
+)
+await writeFile(
+  join(genuiBuild, 'locale', 'en.json'),
+  JSON.stringify({
+    meta: {
+      title: 'GenUI Interactive Replies',
+      description: 'Render interactive charts, tables, and forms directly in DSH replies.',
+    },
+  }, null, 2) + '\n',
+)
 await writeFile(join(genuiBuild, genuiProvenanceFile), genuiProvenanceBytes)
 await writeFile(join(genuiBuild, 'package.json'), JSON.stringify(genuiManifest, null, 2) + '\n')
 const [packedGenui] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', ctx.packages], {
@@ -492,7 +512,7 @@ return { genuiManifest, packedGenui }
 }
 
 async function buildUniver(ctx) {
-  const distributionVersion = '1.0.2'
+  const distributionVersion = '1.0.3'
   const dshCompatibility = '>=0.2.1-rc.2 <0.2.3'
   const dshPeerCompatibility = '^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.2.2-rc.1'
   const UNIVER_PACKAGE_NAME = 'dsh-cc-univer-office'
@@ -705,16 +725,40 @@ async function buildUniver(ctx) {
   runtimeManifest.bundleDependencies = Object.keys(runtimeManifest.dependencies ?? {})
   if (runtimeManifest.scripts !== undefined) delete runtimeManifest.scripts.uninstall
   if (Object.keys(runtimeManifest.scripts ?? {}).length === 0) delete runtimeManifest.scripts
+  runtimeManifest.exports = {
+    ...(runtimeManifest.exports ?? {}),
+    './locale/*.json': './locale/*.json',
+  }
   runtimeManifest.files = [
     'lib',
     'skills',
     'artifacts',
     'offline-resources',
+    'locale/*.json',
     'README.md',
     'README.zh-CN.md',
     'cordis.patch.yml',
     'LICENSE',
   ]
+  await mkdir(join(runtimeRoot, 'locale'), { recursive: true })
+  await writeFile(
+    join(runtimeRoot, 'locale', 'zh.json'),
+    JSON.stringify({
+      meta: {
+        title: 'Univer Office',
+        description: '在原生会话左侧直接打开 Univer 文档，右侧保留原聊天和输入框；支持可拖动分栏、实时修改预览与审阅卡片。',
+      },
+    }, null, 2) + '\n',
+  )
+  await writeFile(
+    join(runtimeRoot, 'locale', 'en.json'),
+    JSON.stringify({
+      meta: {
+        title: 'Univer Office',
+        description: 'Open Univer documents in a resizable left pane alongside the native DSH conversation with live preview and review cards.',
+      },
+    }, null, 2) + '\n',
+  )
   runtimeManifest.capability = {
     id: 'univer-office',
     title: 'Univer Office',
@@ -787,7 +831,7 @@ async function buildUniver(ctx) {
 }
 
 const OFFICE_ID = 'office-enhancement'
-const OFFICE_VERSION = '1.1.1'
+const OFFICE_VERSION = '1.1.2'
 const PYPDF_VERSION = '7.1.0'
 const PYPDF_WHEEL = `pypdf-${PYPDF_VERSION}-py3-none-any.whl`
 
@@ -799,7 +843,7 @@ function officeCatalogItem(artifact, asset, wheelHash) {
     version: OFFICE_VERSION,
     description: '本地处理 PDF、Word、Excel、PowerPoint：PDF 合并加书签、水印、页码与文字提取，Word 版本比对、中文校对与模板填充，Excel 结构检查、按列拆分与对比；Windows 上可调用本机 Office/WPS 转换旧格式。',
     compatibility: {
-      dsh: '0.2.1-rc.2',
+      dsh: '>=0.2.1-rc.2 <0.2.3',
       python: '>=3.11.0 <3.13.0',
       os: ['win32', 'darwin', 'linux'],
       arch: ['x64', 'arm64'],
@@ -877,7 +921,7 @@ async function buildOffice(ctx) {
 }
 
 const OFD_ID = 'ofd-tools'
-const OFD_VERSION = '1.0.1'
+const OFD_VERSION = '1.0.2'
 
 function ofdCatalogItem(artifact) {
   return {
@@ -887,7 +931,7 @@ function ofdCatalogItem(artifact) {
     version: OFD_VERSION,
     description: '离线读取 OFD（GB/T 33190）版式文件：查看结构、提取正文与内嵌附件，识别 OFD 电子发票字段，并可把多张发票汇总为带重复发票号提示的 Excel 表。',
     compatibility: {
-      dsh: '0.2.1-rc.2',
+      dsh: '>=0.2.1-rc.2 <0.2.3',
       python: '>=3.11.0 <3.13.0',
       os: ['win32', 'darwin', 'linux'],
       arch: ['x64', 'arm64'],
@@ -929,7 +973,7 @@ async function buildOfd(ctx) {
 }
 
 const DOC_SEARCH_ID = 'doc-search'
-const DOC_SEARCH_VERSION = '1.0.1'
+const DOC_SEARCH_VERSION = '1.0.2'
 
 function docSearchCatalogItem(artifact, asset, wheelHash) {
   return {
@@ -939,7 +983,7 @@ function docSearchCatalogItem(artifact, asset, wheelHash) {
     version: DOC_SEARCH_VERSION,
     description: '为本地文件夹建立离线全文索引，跨 Word/Excel/PPT/PDF/OFD/EML/TXT 检索关键词并给出文件与页码/工作表位置；也可生成文件清单、解包 .eml 邮件附件。',
     compatibility: {
-      dsh: '0.2.1-rc.2',
+      dsh: '>=0.2.1-rc.2 <0.2.3',
       python: '>=3.11.0 <3.13.0',
       os: ['win32', 'darwin', 'linux'],
       arch: ['x64', 'arm64'],

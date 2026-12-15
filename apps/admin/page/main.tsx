@@ -32,11 +32,14 @@ import {
   type AdminView,
   type AuditRecord,
   type BackupResult,
+  type CapabilityTelemetryDetail,
+  type CapabilityTelemetrySummary,
   type ChangeAction,
   type CoreReleaseIndex,
   type DownloadStats,
   type PlatformPackage,
   type PublicCatalog,
+  type TelemetryOverview,
   type UploadQueueItem,
   type VersionRecord,
 } from "./types"
@@ -68,6 +71,9 @@ function App() {
   const [health, setHealth] = useState<AdminHealthReport | null>(null)
   const [healthBusy, setHealthBusy] = useState(false)
   const [stats, setStats] = useState<DownloadStats | null>(null)
+  const [telemetryOverview, setTelemetryOverview] = useState<TelemetryOverview | null>(null)
+  const [capabilityTelemetry, setCapabilityTelemetry] = useState<Record<string, CapabilityTelemetrySummary>>({})
+  const [detailTelemetry, setDetailTelemetry] = useState<CapabilityTelemetryDetail | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const [bumpBusy, setBumpBusy] = useState(false)
   const [lastBackup, setLastBackup] = useState<BackupResult | null>(null)
@@ -99,7 +105,7 @@ function App() {
   }
 
   async function load(authToken = token) {
-    const [admin, publicCatalog, bootstrapInfo, coreInfo] = await Promise.all([
+    const [admin, publicCatalog, bootstrapInfo, coreInfo, overviewData, capTelemetryData] = await Promise.all([
       request<AdminPayload>("versions", undefined, authToken),
       fetch("/catalog.json", { cache: "no-store" })
         .then(readJson<PublicCatalog>)
@@ -110,6 +116,8 @@ function App() {
       fetch("/core-release-index.json", { cache: "no-store" })
         .then(readJson<CoreReleaseIndex>)
         .catch(() => null),
+      request<TelemetryOverview>("telemetry/overview", undefined, authToken).catch(() => null),
+      request<{ byCapability?: Record<string, CapabilityTelemetrySummary> }>("telemetry/capabilities", undefined, authToken).catch(() => null),
     ])
     setVersions(admin.versions)
     setAudit(admin.audit)
@@ -117,7 +125,22 @@ function App() {
     setCatalog(publicCatalog)
     setBootstrapPackages(Array.isArray(bootstrapInfo?.packages) ? bootstrapInfo.packages : [])
     setCoreReleases(Array.isArray(coreInfo?.releases) ? coreInfo.releases : [])
+    setTelemetryOverview(overviewData)
+    setCapabilityTelemetry(capTelemetryData?.byCapability ?? {})
   }
+
+  useEffect(() => {
+    if (!token || route.view !== "detail" || !route.id) {
+      setDetailTelemetry(null)
+      return
+    }
+    let cancelled = false
+    setDetailTelemetry(null)
+    void request<CapabilityTelemetryDetail>(`telemetry/capabilities/${encodeURIComponent(route.id)}`, undefined, token)
+      .then(data => { if (!cancelled) setDetailTelemetry(data) })
+      .catch(() => { if (!cancelled) setDetailTelemetry(null) })
+    return () => { cancelled = true }
+  }, [token, route.view, route.id])
 
   async function checkHealth() {
     if (healthBusy) return
@@ -674,6 +697,8 @@ function App() {
                     capabilities={capabilities}
                     catalog={catalog}
                     stats={stats}
+                    telemetryOverview={telemetryOverview}
+                    capabilityTelemetry={capabilityTelemetry}
                     latestBootstrap={latestBootstrap}
                     latestCoreRelease={latestCoreRelease}
                     audit={audit}
@@ -700,6 +725,7 @@ function App() {
                     capabilities={capabilities}
                     visibleCapabilities={visibleCapabilities}
                     attentionCount={metrics.attention}
+                    capabilityTelemetry={capabilityTelemetry}
                     onNavigate={navigate}
                   />
                 )}
@@ -738,6 +764,7 @@ function App() {
                     versionMap={versionMap}
                     capabilityNameById={capabilityNameById}
                     downloadsByVersion={downloadsByVersion}
+                    detailTelemetry={detailTelemetry}
                     onNavigate={navigate}
                     onSelectDeclaration={setDeclaration}
                     onOpenChangeModal={openChangeModal}

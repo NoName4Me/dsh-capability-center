@@ -1076,10 +1076,10 @@ test('构建的自动续跑与能力中心引导包符合 DSH Bundle 协议', as
   assert.match(patch, /name: dsh-cc-auto-continue/u)
 
   const bootstrap = readTarGz(await readFile(
-    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.3.tgz'),
+    join(dist, 'packages', 'dsh-cc-bootstrap-1.0.4.tgz'),
   ))
   const bootstrapManifest = JSON.parse(bootstrap.get('package/package.json').toString('utf8'))
-  assert.equal(bootstrapManifest.version, '1.0.3')
+  assert.equal(bootstrapManifest.version, '1.0.4')
   assert.equal(bootstrapManifest.engines.dsh, '>=0.2.1-rc.2 <0.2.3')
   for (const version of ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2']) {
     assert.equal(satisfies(version, bootstrapManifest.engines.dsh), true, version)

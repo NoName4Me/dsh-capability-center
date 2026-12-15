@@ -17,9 +17,15 @@ export async function trustedPayload(value, publicKeyFile = process.env.CAPABILI
   return payload
 }
 export function assertTrustedSource(source) {
-  const configured=process.env.CAPABILITY_CENTER_CATALOG_URL
-  if (!configured) return
-  const expected=new URL(configured)
-  expected.pathname=expected.pathname.replace(/\/*$/, '/')
-  if (new URL(source).href!==expected.href) throw new Error('分发地址不是企业配置的可信发布源。')
+  const raw = String(process.env.CAPABILITY_CENTER_TRUSTED_SOURCES ?? '').trim()
+  if (!raw) return
+  const allowed = raw.split(',').map(item => item.trim()).filter(Boolean).map(item => {
+    const url = new URL(item)
+    url.pathname = url.pathname.replace(/\/*$/, '/')
+    return url.href
+  })
+  if (allowed.length === 0) return
+  const actual = new URL(source)
+  actual.pathname = actual.pathname.replace(/\/*$/, '/')
+  if (!allowed.includes(actual.href)) throw new Error('分发地址不是企业配置的可信发布源。')
 }

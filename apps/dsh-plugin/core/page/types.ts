@@ -17,6 +17,7 @@ export interface Capability {
   delisted?: boolean
   revoked?: boolean
   availableVersions?: string[]
+  install?: { packageName?: string }
   artifact?: { path: string; sha256: string; bytes?: number }
   dependencies?: { id: string; version: string }[]
   usage?: { steps?: string[]; inputs?: string; output?: string; example?: string }
@@ -83,6 +84,7 @@ export type RequiredRefreshBridge = Pick<RefreshBridge, "reload" | "coreActivati
 
 export interface StatusPayload {
   updates?: UpdateSummary
+  downloads?: Record<string, number>
   catalog?: { name: string; items: Capability[] }
   localStates?: Record<string, LocalState>
   online?: boolean
@@ -98,7 +100,6 @@ export interface StatusPayload {
 export interface RuntimeConfig {
   feedbackEmail?: string | null
   catalogUrl?: string
-  catalogUrlLocked?: boolean
 }
 
 export interface RequiredRefresh {
@@ -126,6 +127,31 @@ export interface StorageUsage {
   measuredAt: string
 }
 
+export type ExternalSkillSource = "manual" | "plugin" | "workspace" | "builtin"
+
+export interface ExternalSkill {
+  id: string
+  dirName: string
+  name: string
+  description: string
+  source: ExternalSkillSource
+  sourceLabel: string
+  provider: string
+  enabled: boolean
+  manageable: boolean
+  readonlyReason?: string
+  isSymlink: boolean
+  path: string
+  skillMdPath: string
+  bytes: number
+  fileCount: number
+  updatedAt: string | null
+}
+
+export interface ExternalSkillDetail extends ExternalSkill {
+  content: string
+}
+
 export const STORAGE_KEY = "dsh-cc.serverUrl"
 export const OFFLINE_STORAGE_KEY = "dsh-cc.offline"
 export const AI_FILTER_KEY = "capability-center.ai-filter"
@@ -135,6 +161,9 @@ export const OPEN_DRAFT = "dsh-cc/open-draft"
 export const OPEN_DRAFT_ACK = "dsh-cc/open-draft-ack"
 export const RELOAD_DSH = "dsh-cc/reload-dsh"
 export const UPDATES_CHANGED = "dsh-cc/updates-changed"
+export const CONFIGURABLE_PLUGINS = "dsh-cc/configurable-plugins"
+export const GET_CONFIGURABLE_PLUGINS = "dsh-cc/get-configurable-plugins"
+export const OPEN_PLUGIN_CONFIG = "dsh-cc/open-plugin-config"
 export const DRAFT_ACK_TIMEOUT_MS = 16_000
 
 export const typeLabels: Record<CapabilityType, string> = {

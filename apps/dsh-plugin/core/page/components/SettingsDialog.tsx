@@ -10,7 +10,6 @@ import {
 } from "../../../../web/components/ui/dialog"
 import { Input } from "../../../../web/components/ui/input"
 import { Label } from "../../../../web/components/ui/label"
-import { Switch } from "../../../../web/components/ui/switch"
 import { formatBytes } from "../../../../web/lib/format"
 import { cn } from "../../../../web/lib/utils"
 import type { StorageUsage } from "../types"
@@ -20,11 +19,8 @@ interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void
   serverUrl: string
   onServerUrlChange: (url: string) => void
-  catalogUrlLocked: boolean
   preview: boolean
   settingsError: string
-  localOnly: boolean
-  onOfflineModeChange: (next: boolean) => void
   activeCoreVersion?: string | null
   coreError?: { title: string; detail: string } | null
   coreCheckSummary: string
@@ -47,11 +43,8 @@ export function SettingsDialog({
   onOpenChange,
   serverUrl,
   onServerUrlChange,
-  catalogUrlLocked,
   preview,
   settingsError,
-  localOnly,
-  onOfflineModeChange,
   activeCoreVersion,
   coreError,
   coreCheckSummary,
@@ -73,7 +66,7 @@ export function SettingsDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
-          <DialogDescription>管理目录服务器地址、离线模式与能力中心核心版本。</DialogDescription>
+          <DialogDescription>管理目录服务器地址与能力中心核心版本。</DialogDescription>
         </DialogHeader>
         <form className="space-y-5" onSubmit={onSaveServer}>
           <div className="space-y-2">
@@ -82,29 +75,13 @@ export function SettingsDialog({
               id="server-url"
               type="url"
               value={serverUrl}
-              disabled={catalogUrlLocked || preview}
+              disabled={preview}
               onChange={event => onServerUrlChange(event.target.value)}
               spellCheck={false}
             />
             <p className={cn("text-xs leading-5", settingsError ? "text-destructive" : "text-muted-foreground")}>
-              {settingsError || (catalogUrlLocked
-                ? "该地址由部署配置锁定。"
-                : "通常使用安装包内默认地址，无需手动修改。")}
+              {settingsError || "默认使用内置分发服务器地址，可按需修改。"}
             </p>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-[var(--muted)]/50 px-4 py-3">
-            <div className="space-y-0.5">
-              <Label htmlFor="offline-mode-switch" className="cursor-pointer font-medium">仅本机离线管理</Label>
-              <p className="text-xs text-muted-foreground">开启后不请求内网目录，仅查看、启停或卸载本机已安装能力。</p>
-            </div>
-            <Switch
-              id="offline-mode-switch"
-              aria-label="仅本机离线管理"
-              checked={localOnly}
-              disabled={preview || !serverUrl}
-              onCheckedChange={onOfflineModeChange}
-            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3">
@@ -182,7 +159,7 @@ export function SettingsDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               关闭
             </Button>
-            <Button type="submit" disabled={catalogUrlLocked || preview}>
+            <Button type="submit" disabled={preview}>
               <Server />
               保存并刷新
             </Button>

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "draw.io 画布",
+    "description": "在 DSH 会话中同源离线编辑 draw.io 图表，支持精确选区与结构更新。"
+  }
+}

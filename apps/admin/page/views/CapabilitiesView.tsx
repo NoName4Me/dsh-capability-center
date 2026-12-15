@@ -2,7 +2,7 @@ import { Search } from "lucide-react"
 import { Input } from "../../../web/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
 import { CapabilityRow } from "../components/Shared"
-import type { AdminRoute, CapabilityGroup } from "../types"
+import type { AdminRoute, CapabilityGroup, CapabilityTelemetrySummary } from "../types"
 
 interface CapabilitiesViewProps {
   query: string
@@ -12,6 +12,7 @@ interface CapabilitiesViewProps {
   capabilities: CapabilityGroup[]
   visibleCapabilities: CapabilityGroup[]
   attentionCount: number
+  capabilityTelemetry: Record<string, CapabilityTelemetrySummary>
   onNavigate: (next: AdminRoute) => void
 }
 
@@ -23,6 +24,7 @@ export function CapabilitiesView({
   capabilities,
   visibleCapabilities,
   attentionCount,
+  capabilityTelemetry,
   onNavigate,
 }: CapabilitiesViewProps) {
   return (
@@ -72,6 +74,7 @@ export function CapabilitiesView({
               <CapabilityRow
                 key={group.id}
                 group={group}
+                telemetry={capabilityTelemetry[group.id]}
                 onOpen={() => onNavigate({ view: "detail", id: group.id })}
               />
             ))}
