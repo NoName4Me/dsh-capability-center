@@ -269,6 +269,7 @@ window.__ModuleLoader__.load({
         const refreshNoticeStore = createStore(undefined);
         const pluginConfigStore = createStore(undefined);
         const slotVersionStore = createStore(0);
+        const frameSrcStore = createStore(`${PREFIX}/`);
         let checkController;
         let checkInterval;
         let checkDebounce;
@@ -370,6 +371,10 @@ window.__ModuleLoader__.load({
           checkDebounce = setTimeout(() => { void checkForUpdates(); }, delay);
         }
 
+        function isDesktopShell() {
+          return window.location?.protocol === 'dsh-app:';
+        }
+
         function reloadAfterNotice({ target, itemId, version, action }) {
           checkController?.abort();
           const notice = {
@@ -378,6 +383,26 @@ window.__ModuleLoader__.load({
             version,
             action,
           };
+          if (target === 'core') {
+            removeSession(REFRESH_PENDING_KEY);
+            removeSession(PLUGIN_REFRESH_KEY);
+            releaseRefreshClaim();
+            frameSrcStore.set(`${PREFIX}/?v=${encodeURIComponent(version)}&_r=${Date.now()}`);
+            scheduleUpdateCheck(0);
+            void verifyRefreshNotice(notice);
+            return;
+          }
+          if (isDesktopShell()) {
+            removeSession(REFRESH_PENDING_KEY);
+            removePluginRefresh(itemId, version);
+            const verb = action === 'install' ? '已安装' : '已更新';
+            refreshNoticeStore.set({
+              message: `${itemId} v${version} ${verb}，请退出并重新打开 DSH 后生效。`,
+              version,
+              id: Date.now(),
+            });
+            return;
+          }
           writeSession(REFRESH_PENDING_KEY, JSON.stringify(notice));
           setTimeout(() => {
             if (!bridgeDisposed) window.location.reload();
@@ -646,6 +671,7 @@ window.__ModuleLoader__.load({
         }
 
         function CapabilityCenterFrame() {
+          const frameSrc = useStore(frameSrcStore);
           return h('div', {
             style: {
               position: 'relative',
@@ -659,7 +685,7 @@ window.__ModuleLoader__.load({
           h('iframe', {
             ref: node => { frameWindow = node?.contentWindow ?? undefined; },
             onLoad: () => { postConfigurablePlugins(); },
-            src: `${PREFIX}/`,
+            src: frameSrc,
             title: '能力中心',
             style: {
               display: 'block',

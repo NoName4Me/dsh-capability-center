@@ -694,7 +694,7 @@ test('delisted and fully offline installed skills remain visible, diagnosable, a
   }
 })
 
-test('skill disable uses invocation shadowing, survives restart, and keeps installed files', async () => {
+test('skill disable isolates files, unregisters from DSH, survives restart, and restores on enable', async () => {
   const home = await tempRoot('capability-center-skill-toggle-')
   const server = await reportServer(home)
   const skills = runtimeSkills()
@@ -708,29 +708,28 @@ test('skill disable uses invocation shadowing, survives restart, and keeps insta
     const disabled = await wait(first, first.startAction('', 'report-format', 'disable'))
     assert.equal(disabled.status, 'ready', disabled.error)
     assert.equal(first.ledger.get('report-format').enabled, false)
-    const shadow = await skills.get('report-format')
-    assert.equal(shadow.invocation.modelInvocable, false)
-    assert.equal(shadow.invocation.userInvocable, false)
+    assert.equal(await skills.get('report-format'), undefined)
     const offline = await first.inspect('')
     assert.equal(offline.localStates['report-format'].enabled, false)
     assert.equal(offline.localStates['report-format'].ready, false)
     assert.equal(offline.localStates['report-format'].activation, 'disabled')
-    await access(join(home, 'skills', 'report-format', 'SKILL.md'))
+    await access(join(home, 'skills-disabled', 'report-format', 'SKILL.md'))
+    await assert.rejects(access(join(home, 'skills', 'report-format')), error => error.code === 'ENOENT')
     await first.dispose()
 
     const restartedSkills = runtimeSkills()
     const restarted = serviceFor(home, fakeContext({ skills: restartedSkills }))
     await restarted.initialize()
     try {
-      const restartedShadow = await restartedSkills.get('report-format')
-      assert.equal(restartedShadow.invocation.modelInvocable, false)
-      assert.equal(restartedShadow.invocation.userInvocable, false)
+      assert.equal(await restartedSkills.get('report-format'), undefined)
       const summary = await restarted.inspect('')
       assert.equal(summary.localStates['report-format'].enabled, false)
 
       const enabled = await wait(restarted, restarted.startAction('', 'report-format', 'enable'))
       assert.equal(enabled.status, 'ready', enabled.error)
       assert.equal(restarted.ledger.get('report-format').enabled, true)
+      await access(join(home, 'skills', 'report-format', 'SKILL.md'))
+      await assert.rejects(access(join(home, 'skills-disabled', 'report-format')), error => error.code === 'ENOENT')
       const active = await restartedSkills.get('report-format')
       assert.equal(active.invocation.modelInvocable, true)
       assert.equal(active.invocation.userInvocable, true)

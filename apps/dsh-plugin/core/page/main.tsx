@@ -70,6 +70,8 @@ import {
   type ExternalSkill,
   type LocalState,
   type Operation,
+  type ProfileBackup,
+  type ProfileRestoreResult,
   type RequiredRefresh,
   type RequiredRefreshBridge,
   type RuntimeConfig,
@@ -150,6 +152,7 @@ function App() {
   const [sortByDownloads, setSortByDownloads] = useState(false)
   const [gcBusy, setGcBusy] = useState(false)
   const [diagBusy, setDiagBusy] = useState(false)
+  const [backupBusy, setBackupBusy] = useState(false)
   const [catalogResetBusy, setCatalogResetBusy] = useState(false)
   const pendingDrafts = useRef(new Map<string, { itemId: string; timer: number }>())
   const aiSearchAbort = useRef<AbortController | null>(null)
@@ -605,9 +608,9 @@ function App() {
     })
   }
 
-  const runAction = useCallback(async (item: Capability, action: Action, extraBody?: Record<string, unknown>) => {
+  const runAction = useCallback(async (item: Capability, action: Action, extraBody?: Record<string, unknown>): Promise<Operation | undefined> => {
     const current = operationsRef.current[item.id]
-    if (current && !current.terminal) return
+    if (current && !current.terminal) return undefined
     setOperations(previous => ({
       ...previous,
       [item.id]: { action, status: "queued", phase: "正在提交", progress: 0, terminal: false },
@@ -641,21 +644,25 @@ function App() {
         writeRequiredRefreshes(next)
       }
       notifyHost()
+      return operation
     } catch (cause) {
       if (action === "enable" || action === "disable") {
         await loadStatus(activeServerUrl, true)
       }
+      const failedOp: Operation = {
+        ...(operationsRef.current[item.id] ?? { action }),
+        action,
+        status: "failed",
+        terminal: true,
+        phase: "失败",
+        progress: 1,
+        error: cause instanceof Error ? cause.message : String(cause),
+      }
       setOperations(previous => ({
         ...previous,
-        [item.id]: {
-          ...(previous[item.id] ?? { action }),
-          status: "failed",
-          terminal: true,
-          phase: "失败",
-          progress: 1,
-          error: cause instanceof Error ? cause.message : String(cause),
-        },
+        [item.id]: failedOp,
       }))
+      return failedOp
     }
   }, [activeServerUrl, refreshBridge.reload])
 
@@ -741,14 +748,134 @@ function App() {
     }
   }
 
+  async function exportProfileBackup() {
+    if (backupBusy || preview) return
+    setBackupBusy(true)
+    try {
+      const backup = await requestJson<ProfileBackup>("/dsh-cc/api/profile/export", {
+        headers: { accept: "application/json" },
+      })
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json;charset=utf-8" })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      anchor.href = url
+      anchor.download = `dsh-cc-profile-backup-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.append(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+      toast.success(`已导出 ${backup.capabilities.length} 项已安装能力清单`)
+    } catch (cause) {
+      toast.error(`导出能力清单失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  async function importProfileBackup(file: File) {
+    if (backupBusy || preview) return
+    setBackupBusy(true)
+    try {
+      const raw = await file.text()
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        throw new Error("清单文件不是有效的 JSON 格式。")
+      }
+      const plan = await requestJson<ProfileRestoreResult & {
+        toInstall?: { id: string; name: string }[]
+        toToggle?: { id: string; name: string; targetEnabled: boolean }[]
+      }>("/dsh-cc/api/profile/restore", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+        body: JSON.stringify({ backup: parsed, serverUrl: activeServerUrl, dryRun: true }),
+      })
+      const toInstallCount = plan.toInstall?.length ?? 0
+      const toToggleCount = plan.toToggle?.length ?? 0
+      const matchedCount = plan.alreadyMatched?.length ?? 0
+      const unavailableCount = plan.unavailable?.length ?? 0
+      if (toInstallCount === 0 && toToggleCount === 0) {
+        toast.success(
+          unavailableCount > 0
+            ? `本机已匹配 ${matchedCount} 项，另有 ${unavailableCount} 项不在当前目录中`
+            : `本机已安装能力与清单完全一致（${matchedCount} 项）`,
+        )
+        return
+      }
+      const summaryLines = [
+        `即将按清单恢复能力：`,
+        toInstallCount > 0 ? `- 待安装：${toInstallCount} 项` : "",
+        toToggleCount > 0 ? `- 待同步启停状态：${toToggleCount} 项` : "",
+        matchedCount > 0 ? `- 本机已匹配：${matchedCount} 项` : "",
+        unavailableCount > 0 ? `- 当前目录不可用（跳过）：${unavailableCount} 项` : "",
+        "确认继续？",
+      ].filter(Boolean).join("\n")
+      if (!window.confirm(summaryLines)) return
+      const result = await requestJson<ProfileRestoreResult>("/dsh-cc/api/profile/restore", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+        body: JSON.stringify({ backup: parsed, serverUrl: activeServerUrl, dryRun: false }),
+      })
+      await loadStatus(activeServerUrl, true)
+      notifyHost()
+      const installedCount = result.installed?.length ?? 0
+      const toggledCount = result.toggled?.length ?? 0
+      const failedCount = result.failed?.length ?? 0
+      if (result.restartRequired) {
+        toast.warning(`已恢复 ${installedCount} 项安装、${toggledCount} 项状态；因部分插件需要重启 DSH 生效，已暂停剩余项。`)
+      } else if (failedCount > 0) {
+        toast.error(`已恢复 ${installedCount} 项安装、${toggledCount} 项状态，另有 ${failedCount} 项失败。`)
+      } else {
+        toast.success(`能力清单恢复完成：新安装 ${installedCount} 项，同步启停 ${toggledCount} 项`)
+      }
+    } catch (cause) {
+      toast.error(`导入恢复失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
   async function updateAllCapabilities() {
     if (batchUpdating || recoveryRequired || updatableItems.length === 0) return
     setBatchUpdating(true)
+    const queue = [...updatableItems]
+    let succeeded = 0
+    let failed = 0
     try {
-      for (const item of updatableItems) {
-        await runAction(item, "update")
+      for (let index = 0; index < queue.length; index += 1) {
+        const item = queue[index]
+        const op = await runAction(item, "update")
+        const remaining = queue.length - index - 1
+        if (op?.status === "restart-required" || op?.activation === "restart-required") {
+          succeeded += 1
+          toast.warning(
+            remaining > 0
+              ? `${item.name} 更新需要重启 DSH 生效，已暂停剩余 ${remaining} 项更新；请重启后再继续。`
+              : `${item.name} 更新完成，需要重启 DSH 生效。`,
+          )
+          return
+        }
+        if (op?.status === "failed") {
+          failed += 1
+          const errText = op.error ?? ""
+          if (/AGENTS_RUNNING|运行中|bundle-in-use|占用/u.test(errText)) {
+            toast.error(
+              remaining > 0
+                ? `因「${item.name}」受阻（${errText}），已暂停剩余 ${remaining} 项批量更新。`
+                : `${item.name} 更新受阻：${errText}`,
+            )
+            return
+          }
+        } else if (op?.status === "ready") {
+          succeeded += 1
+        }
       }
-      toast.success(`已完成 ${updatableItems.length} 项能力更新检查`)
+      if (failed > 0) {
+        toast.warning(`批量更新完成：成功 ${succeeded} 项，失败 ${failed} 项`)
+      } else {
+        toast.success(`已完成 ${succeeded} 项能力更新`)
+      }
     } finally {
       setBatchUpdating(false)
     }
@@ -1439,12 +1566,15 @@ function App() {
         storage={storage}
         gcBusy={gcBusy}
         diagBusy={diagBusy}
+        backupBusy={backupBusy}
         catalogResetBusy={catalogResetBusy}
         onCheckCore={() => void checkCore()}
         onRunGc={() => void runStorageGc()}
         onResetCatalogCache={() => void resetCatalogCache()}
         onCopyDiagnostics={() => void copyDiagnostics()}
         onDownloadDiagnostics={() => void downloadDiagnostics()}
+        onExportProfileBackup={() => void exportProfileBackup()}
+        onImportProfileBackup={file => void importProfileBackup(file)}
         onSaveServer={event => void saveServer(event)}
       />
 

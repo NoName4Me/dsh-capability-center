@@ -532,7 +532,7 @@ export class EngineSupervisor {
     return run
   }
 
-  async activatePending(expectedVersion) {
+  async activatePending(expectedVersion, { force = false } = {}) {
     const before = await this.state()
     const candidate = before.pending
     if (candidate === null) {
@@ -557,6 +557,10 @@ export class EngineSupervisor {
         status: 409,
       })
     }
+    this.engine?.assertNoRunningAgents?.({
+      force,
+      actionLabel: '切换能力中心核心版本',
+    })
     const bootAttemptState = await this.writeState({
       ...before,
       bootAttempt: {
@@ -849,7 +853,9 @@ export class EngineSupervisor {
         })
         return true
       }
-      const result = await this.enqueueLifecycle(() => this.activatePending(body.version))
+      const result = await this.enqueueLifecycle(() => this.activatePending(body.version, {
+        force: body.force === true,
+      }))
       this.sendJson(res, 200, {
         activated: result.activated,
         activeVersion: result.activeVersion,

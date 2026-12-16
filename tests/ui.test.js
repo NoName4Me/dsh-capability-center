@@ -252,6 +252,23 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     source,
     data: {
       type: 'dsh-cc/reload-dsh',
+      target: 'core',
+      itemId: 'dsh-cc-core',
+      version: '1.0.3',
+      action: 'activate',
+      origin: 'https://dsh.local',
+    },
+  })
+  await new Promise(resolveWait => setTimeout(resolveWait, 60))
+  assert.equal(browserWindow.location.reloads ?? 0, reloadsBefore)
+  const reloadedFrame = main.component()
+  assert.match(reloadedFrame.children[0].props.src, /^\/dsh-cc\/\?v=1\.0\.3&_r=\d+$/u)
+
+  await listeners.get('message')({
+    origin: 'https://dsh.local',
+    source,
+    data: {
+      type: 'dsh-cc/reload-dsh',
       target: 'plugin',
       itemId: 'auto-continue',
       version: '1.1.0',
@@ -265,6 +282,24 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     JSON.parse(browserWindow.sessionStorage.getItem('dsh-cc.refresh-pending')).action,
     'install',
   )
+
+  browserWindow.location.protocol = 'dsh-app:'
+  await listeners.get('message')({
+    origin: 'https://dsh.local',
+    source,
+    data: {
+      type: 'dsh-cc/reload-dsh',
+      target: 'plugin',
+      itemId: 'auto-continue',
+      version: '1.1.0',
+      action: 'update',
+      origin: 'https://dsh.local',
+    },
+  })
+  await new Promise(resolveWait => setTimeout(resolveWait, 60))
+  assert.equal(browserWindow.location.reloads, 1)
+  const desktopToast = overlay.component()
+  assert.match(desktopToast.children[0].children[0], /请退出并重新打开 DSH 后生效/u)
 
   for (const cleanup of cleanups.reverse()) await cleanup?.()
 })
@@ -417,6 +452,15 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(app, /\/dsh-cc\/api\/storage\/gc/u)
   assert.match(app, /\/dsh-cc\/api\/diagnostics/u)
   assert.match(app, /EventSource/u)
+  assert.match(app, /权限与运行边界/u)
+  assert.match(app, /selected\.permissions/u)
+  assert.match(app, /已装能力清单备份与恢复/u)
+  assert.match(app, /导出清单/u)
+  assert.match(app, /导入恢复/u)
+  assert.match(app, /\/dsh-cc\/api\/profile\/export/u)
+  assert.match(app, /\/dsh-cc\/api\/profile\/restore/u)
+  assert.match(app, /已暂停剩余 \$\{remaining\} 项更新/u)
+  assert.match(app, /AGENTS_RUNNING/u)
 
   const fallbackHtml = await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'page', 'fallback.html'), 'utf8')
   assert.doesNotMatch(fallbackHtml, /<style/iu)

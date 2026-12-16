@@ -44,7 +44,7 @@ function DialogContent({
       <DialogPrimitive.Content
         aria-modal="true"
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 grid max-h-[min(88vh,760px)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-2xl border border-border-strong bg-popover p-6 shadow-[0_18px_52px_rgba(0,0,0,.22)] outline-none",
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[min(88vh,760px)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-2xl border border-border-strong bg-popover p-6 shadow-[0_18px_52px_rgba(0,0,0,.22)] outline-none",
           className,
         )}
         {...props}
@@ -65,11 +65,11 @@ function DialogContent({
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("flex flex-col gap-1.5 pr-8", className)} {...props} />
+  return <div className={cn("flex shrink-0 flex-col gap-1.5 pr-8", className)} {...props} />
 }
 
 function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)} {...props} />
+  return <div className={cn("flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)} {...props} />
 }
 
 function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {

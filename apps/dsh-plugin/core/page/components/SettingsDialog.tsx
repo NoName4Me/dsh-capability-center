@@ -1,4 +1,5 @@
-import { Clipboard, Download, RefreshCw, Server, Trash2 } from "lucide-react"
+import { useRef } from "react"
+import { Clipboard, Download, RefreshCw, Server, Trash2, Upload } from "lucide-react"
 import { Button } from "../../../../web/components/ui/button"
 import {
   Dialog,
@@ -29,12 +30,15 @@ interface SettingsDialogProps {
   storage: StorageUsage | null
   gcBusy: boolean
   diagBusy: boolean
+  backupBusy: boolean
   catalogResetBusy: boolean
   onCheckCore: () => void
   onRunGc: () => void
   onResetCatalogCache: () => void
   onCopyDiagnostics: () => void
   onDownloadDiagnostics: () => void
+  onExportProfileBackup: () => void
+  onImportProfileBackup: (file: File) => void
   onSaveServer: (event: React.FormEvent) => void
 }
 
@@ -53,14 +57,18 @@ export function SettingsDialog({
   storage,
   gcBusy,
   diagBusy,
+  backupBusy,
   catalogResetBusy,
   onCheckCore,
   onRunGc,
   onResetCatalogCache,
   onCopyDiagnostics,
   onDownloadDiagnostics,
+  onExportProfileBackup,
+  onImportProfileBackup,
   onSaveServer,
 }: SettingsDialogProps) {
+  const backupInputRef = useRef<HTMLInputElement | null>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -132,6 +140,48 @@ export function SettingsDialog({
               >
                 <Trash2 />
                 {gcBusy ? "清理中…" : "清理过期缓存"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3">
+            <div className="space-y-0.5">
+              <div className="text-sm font-medium">已装能力清单备份与恢复</div>
+              <p className="text-xs text-muted-foreground">
+                导出本机已安装能力清单（含启停状态），换机或重装后可一键按清单恢复。
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={event => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ""
+                  if (file) onImportProfileBackup(file)
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onExportProfileBackup}
+                disabled={backupBusy || preview}
+              >
+                <Download />
+                导出清单
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => backupInputRef.current?.click()}
+                disabled={backupBusy || preview}
+              >
+                <Upload />
+                {backupBusy ? "处理中…" : "导入恢复"}
               </Button>
             </div>
           </div>

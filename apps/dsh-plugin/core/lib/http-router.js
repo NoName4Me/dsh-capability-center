@@ -26,7 +26,7 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export async function bodyJson(req) {
+export async function bodyJson(req, maxBytes = 32 * 1024) {
   const essence = String(req.headers['content-type'] ?? '').split(';', 1)[0]?.trim().toLowerCase()
   if (essence !== 'application/json') {
     throw Object.assign(new Error('Content-Type 必须是 application/json。'), { status: 415 })
@@ -35,7 +35,7 @@ export async function bodyJson(req) {
   const chunks = []
   for await (const chunk of req) {
     size += chunk.byteLength
-    if (size > 32 * 1024) throw Object.assign(new Error('请求体过大。'), { status: 413 })
+    if (size > maxBytes) throw Object.assign(new Error('请求体过大。'), { status: 413 })
     chunks.push(Buffer.from(chunk))
   }
   let value
@@ -187,6 +187,23 @@ export async function routeCoreRequest(service, req, res, route, url) {
       sendJson(res, 200, await service.diagnosticsReport())
       return true
     }
+    if (route === '/api/profile/export') {
+      if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      sendJson(res, 200, service.exportProfileBackup())
+      return true
+    }
+    if (route === '/api/profile/restore') {
+      if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      const body = await bodyJson(req, 256 * 1024)
+      const backup = body.backup ?? body
+      const result = await service.restoreProfileBackup(backup, {
+        serverUrl: body.serverUrl,
+        dryRun: body.dryRun === true,
+        force: body.force === true,
+      })
+      sendJson(res, 200, result)
+      return true
+    }
     if (route === '/api/external-skills') {
       if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
       sendJson(res, 200, { skills: await service.listExternalSkills() })
@@ -278,6 +295,7 @@ export async function routeCoreRequest(service, req, res, route, url) {
       const operation = service.startAction(body.serverUrl, body.itemId, 'switch-version', {
         targetVersion: body.targetVersion,
         confirm: body.confirm === true,
+        force: body.force === true,
       })
       sendJson(res, 202, { operation })
       return true
@@ -288,7 +306,9 @@ export async function routeCoreRequest(service, req, res, route, url) {
       if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
       const body = await bodyJson(req)
       const action = route.slice('/api/actions/'.length)
-      const operation = service.startAction(body.serverUrl, body.itemId, action)
+      const operation = service.startAction(body.serverUrl, body.itemId, action, {
+        force: body.force === true,
+      })
       sendJson(res, 202, { operation })
       return true
     }

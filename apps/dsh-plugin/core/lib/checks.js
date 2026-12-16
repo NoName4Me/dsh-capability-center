@@ -270,10 +270,16 @@ export async function runDisabledChecks(service, item, entry) {
     }
   }
   if (item.type === 'skill') {
+    const disabledPath = join(service.home, 'skills-disabled', item.id, 'SKILL.md')
+    const activePath = join(service.home, 'skills', item.id, 'SKILL.md')
     try {
-      await readFile(join(service.home, 'skills', item.id, 'SKILL.md'), 'utf8')
+      await readFile(disabledPath, 'utf8')
     } catch {
-      return { status: 'failed', detail: `技能 ${item.id} 的 SKILL.md 缺失。` }
+      try {
+        await readFile(activePath, 'utf8')
+      } catch {
+        return { status: 'failed', detail: `技能 ${item.id} 的 SKILL.md 缺失。` }
+      }
     }
     return { status: 'disabled', detail: `技能 ${item.id} 已停用，安装文件保留。` }
   }
@@ -382,8 +388,9 @@ export async function runCapabilityChecks(service, item, entry) {
       }
     }
     if (check.type === 'python-import' || check.type === 'python-function') {
+      const moduleName = check.module ?? item.install?.module
       const runtime = entry.auxRuntime?.python ? { python: entry.auxRuntime.python } : await workspaceDependencies(service)
-      const importResult = await pythonImport(runtime, check.module ?? item.install?.module)
+      const importResult = await pythonImport(runtime, moduleName)
       if (check.type === 'python-function') {
         const output = await pythonKnownSafe(runtime, check.name)
         if (!output.includes('能力') || !output.includes('状态')
@@ -396,7 +403,7 @@ export async function runCapabilityChecks(service, item, entry) {
           ? (typeof importResult.version === 'string' && satisfies(importResult.version, check.version))
           : importResult.version === check.version
         if (!matched) {
-          return { status: 'failed', detail: `Python 版本为 ${importResult.version}，期望 ${check.version}` }
+          return { status: 'failed', detail: `Python 模块 ${moduleName ?? '未知'} 版本为 ${importResult.version}，期望 ${check.version}` }
         }
       }
     }

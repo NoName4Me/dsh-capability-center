@@ -4,6 +4,19 @@ export type StatusFilter = "all" | "installed" | "new" | "updates"
 export type Action = "install" | "update" | "diagnose" | "uninstall" | "enable" | "disable" | "switch-version"
 export type OperationState = "queued" | "running" | "ready" | "failed" | "restart-required"
 
+export interface CapabilityPermissionBadge {
+  id: string
+  label: string
+  tone: "safe" | "low" | "medium" | "elevated"
+  reason: string
+}
+
+export interface CapabilityPermissions {
+  level: "low" | "medium" | "elevated"
+  summary: string
+  badges: CapabilityPermissionBadge[]
+}
+
 export interface Capability {
   id: string
   name: string
@@ -17,6 +30,7 @@ export interface Capability {
   delisted?: boolean
   revoked?: boolean
   availableVersions?: string[]
+  permissions?: CapabilityPermissions
   install?: { packageName?: string }
   artifact?: { path: string; sha256: string; bytes?: number }
   dependencies?: { id: string; version: string }[]
@@ -125,6 +139,32 @@ export interface StorageUsage {
   totalFiles: number
   breakdown: Record<string, { bytes: number; files: number }>
   measuredAt: string
+}
+
+export interface ProfileBackup {
+  schemaVersion: number
+  kind: string
+  exportedAt: string
+  coreVersion?: string
+  serverUrl?: string | null
+  capabilities: {
+    id: string
+    name?: string
+    type?: string
+    version?: string
+    enabled: boolean
+    rootInstalled?: boolean
+  }[]
+}
+
+export interface ProfileRestoreResult {
+  dryRun: boolean
+  installed?: { id: string; name: string; status: string }[]
+  toggled?: { id: string; name: string; enabled: boolean }[]
+  alreadyMatched?: { id: string; name: string; version?: string }[]
+  unavailable?: { id: string; name: string; reason: string }[]
+  failed?: { id: string; name: string; action: string; error: string }[]
+  restartRequired?: boolean
 }
 
 export type ExternalSkillSource = "manual" | "plugin" | "workspace" | "builtin"

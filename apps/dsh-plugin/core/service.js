@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  cp,
   mkdir,
   readFile,
   rename,
@@ -70,6 +71,12 @@ import {
   readExternalSkill as readExternalSkillItem,
   setExternalSkillEnabled as setExternalSkillEnabledItem,
 } from './lib/external-skills.js'
+import { RunningAgentTracker, assertNoRunningAgents } from './lib/agent-guard.js'
+import { summarizeCapabilityPermissions } from './lib/permissions.js'
+import {
+  exportProfileBackup as exportProfileBackupData,
+  restoreProfileBackup as restoreProfileBackupData,
+} from './lib/profile-backup.js'
 
 const TERMINAL = new Set(['ready', 'restart-required', 'failed'])
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,96}$/u
@@ -86,6 +93,26 @@ function messageOf(error) {
 function dshHome() {
   const configured = String(process.env.DSH_HOME ?? '').trim()
   return configured === '' ? join(homedir(), '.dsh') : configured
+}
+
+async function pathExists(target) {
+  try {
+    await stat(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function moveDirSafe(from, to) {
+  await mkdir(dirname(to), { recursive: true })
+  try {
+    await rename(from, to)
+  } catch (error) {
+    if (error?.code !== 'EXDEV' && error?.code !== 'EPERM') throw error
+    await cp(from, to, { recursive: true })
+    await rm(from, { recursive: true, force: true })
+  }
 }
 
 function skillName(raw) {
@@ -129,6 +156,7 @@ export class CoreService {
       ? runtime.feedbackEmail.trim()
       : undefined
     this.telemetry = new TelemetryManager(this, runtime.telemetryOptions)
+    this.agentTracker = new RunningAgentTracker(ctx)
     this.initialized = false
   }
 
@@ -328,23 +356,36 @@ export class CoreService {
     if (changed) await this.ledger.write()
   }
 
+  skillDirPaths(id) {
+    return {
+      active: join(this.home, 'skills', id),
+      disabled: join(this.home, 'skills-disabled', id),
+    }
+  }
+
+  async resolveSkillRoot(entry) {
+    const { active, disabled } = this.skillDirPaths(entry.id)
+    if (entry.enabled === false && await pathExists(disabled)) return disabled
+    return entry.legacy === true ? active : (entry.runtimeRoot ?? active)
+  }
+
   async syncSkill(entry) {
-    const target = join(this.home, 'skills', entry.id)
+    const { active, disabled } = this.skillDirPaths(entry.id)
     const enabled = entry.enabled !== false
-    let parsed
-    if (enabled) {
-      const raw = await readFile(join(target, 'SKILL.md'), 'utf8')
-      parsed = skillName(raw)
-      if (parsed.name !== entry.id || !parsed.description) {
-        throw new CapabilityError('invalid-skill', `技能 ${entry.id} 的 SKILL.md 名称或说明无效。`)
+    if (!enabled) {
+      this.unregisterSkill(entry.id)
+      if (await pathExists(active) && !(await pathExists(disabled))) {
+        await moveDirSafe(active, disabled)
       }
-    } else {
-      parsed = {
-        description: typeof entry.manifest?.description === 'string' && entry.manifest.description.trim() !== ''
-          ? entry.manifest.description
-          : `技能 ${entry.id} 已停用。`,
-        content: '',
-      }
+      return true
+    }
+    if (await pathExists(disabled) && !(await pathExists(active))) {
+      await moveDirSafe(disabled, active)
+    }
+    const raw = await readFile(join(active, 'SKILL.md'), 'utf8')
+    const parsed = skillName(raw)
+    if (parsed.name !== entry.id || !parsed.description) {
+      throw new CapabilityError('invalid-skill', `技能 ${entry.id} 的 SKILL.md 名称或说明无效。`)
     }
     const registry = this.skillRegistry()
     if (registry === undefined || typeof registry.register !== 'function') return false
@@ -354,11 +395,11 @@ export class CoreService {
       name: entry.id,
       description: parsed.description,
       content: parsed.content + (entry.auxRuntime?.python ? '\n\n能力专用 Python 解释器：'+JSON.stringify(entry.auxRuntime.python) : '') + (entry.auxRuntime?.assets ? '\n\n能力资源绝对路径：'+JSON.stringify(entry.auxRuntime.assets) : ''),
-      path: join(target, 'SKILL.md'),
+      path: join(active, 'SKILL.md'),
       source: 'custom',
       provider: 'dsh-cc',
-      resourceBase: { kind: 'directory', path: target.split(sep).join('/') },
-      invocation: { modelInvocable: enabled, userInvocable: enabled },
+      resourceBase: { kind: 'directory', path: active.split(sep).join('/') },
+      invocation: { modelInvocable: true, userInvocable: true },
     })
     this.skillDisposers.set(entry.id, disposer)
     return true
@@ -493,6 +534,7 @@ export class CoreService {
       versionsById.set(candidate.id, list)
     }
     for (const list of versionsById.values()) list.sort((a, b) => compareVersions(b, a))
+    const catalogById = new Map(catalog.items.map(item => [item.id, item]))
     const localStates = {}
     for (const item of catalog.items) {
       localStates[item.id] = await this.quickState(item, this.ledger.get(item.id))
@@ -522,6 +564,7 @@ export class CoreService {
           ...item,
           currentVersion: this.ledger.get(item.id)?.version ?? null,
           availableVersions: versionsById.get(item.id) ?? [item.version],
+          permissions: summarizeCapabilityPermissions(item, catalogById),
           // The existing auto-continue catalog prompt is guidance, not a trial.
           trialAvailable: item.id !== AUTO_CONTINUE_ID,
           delisted: online !== undefined && !online.items.some(candidate => candidate.id === item.id),
@@ -539,15 +582,24 @@ export class CoreService {
 
   async quickState(item, entry) {
     if (entry === undefined) return { installed: false, ready: false, detail: '未安装' }
+    const enabled = entry.enabled !== false
     let filesPresent = true
     if (item.type === 'skill') {
-      try { await readFile(join(this.home, 'skills', item.id, 'SKILL.md')) } catch { filesPresent = false }
+      const { active, disabled } = this.skillDirPaths(item.id)
+      if (enabled) {
+        try { await readFile(join(active, 'SKILL.md')) } catch { filesPresent = false }
+      } else {
+        try {
+          await readFile(join(disabled, 'SKILL.md'))
+        } catch {
+          try { await readFile(join(active, 'SKILL.md')) } catch { filesPresent = false }
+        }
+      }
     }
     if (item.type === 'python' && entry.runtimeRoot !== undefined) {
       try { await stat(entry.runtimeRoot) } catch { filesPresent = false }
     }
     const health = entry.latestHealth ?? { status: 'unknown', detail: '尚未检查' }
-    const enabled = entry.enabled !== false
     const toggleHint = this.toggleUnavailableReason(item, entry)
     const activation = !enabled
       ? (health.status === 'restart-required' ? 'restart-required' : 'disabled')
@@ -610,6 +662,18 @@ export class CoreService {
       if (typeof options?.targetVersion !== 'string' || !VERSION_PATTERN.test(options.targetVersion)) {
         throw Object.assign(new CapabilityError('invalid-version', '目标版本号格式无效。'), { status: 400 })
       }
+    }
+    if (['update', 'uninstall', 'switch-version', 'disable'].includes(action)) {
+      const labels = {
+        update: '更新能力',
+        uninstall: '卸载能力',
+        'switch-version': '切换能力版本',
+        disable: '停用能力',
+      }
+      this.assertNoRunningAgents({
+        force: options?.force === true,
+        actionLabel: labels[action] ?? '执行变更',
+      })
     }
     const operation = {
       id: randomUUID(),
@@ -765,7 +829,10 @@ export class CoreService {
         const existing = this.ledger.get(item.id)
         if (existing?.version === item.version) {
           if (item.type === 'skill' || item.type === 'python') {
-            await verifyOwnedFiles(existing.runtimeRoot, existing.ownedFiles)
+            const verifyRoot = item.type === 'skill'
+              ? await this.resolveSkillRoot(existing)
+              : existing.runtimeRoot
+            await verifyOwnedFiles(verifyRoot, existing.ownedFiles)
           }
           const health = await this.runChecks(item, existing)
           if (!['ready', 'restart-required', 'disabled'].includes(health.status)) {
@@ -1013,21 +1080,32 @@ export class CoreService {
 
   async toggleSkill(_item, entry, enabled) {
     const next = { ...entry, enabled }
+    const { active, disabled } = this.skillDirPaths(entry.id)
+    if (!enabled) {
+      this.unregisterSkill(entry.id)
+      if (await pathExists(active)) {
+        if (await pathExists(disabled)) {
+          await rm(disabled, { recursive: true, force: true })
+        }
+        await moveDirSafe(active, disabled)
+      }
+      return {
+        health: { status: 'disabled', detail: `技能 ${entry.id} 已停用，安装文件已移入隔离目录保留。` },
+        output: { provider: 'dsh-cc' },
+      }
+    }
+    if (await pathExists(disabled) && !(await pathExists(active))) {
+      await moveDirSafe(disabled, active)
+    }
     const registered = await this.syncSkill(next)
     if (registered !== true) {
       throw new CapabilityError('skill-registry-unavailable', 'DSH 技能注册表不可用，无法应用启停状态。')
     }
-    if (enabled) {
-      const health = await this.runChecks(localDisplayItem(next), next)
-      if (!['ready', 'restart-required'].includes(health.status)) {
-        throw new CapabilityError('skill-enable-check-failed', health.detail)
-      }
-      return { health, output: { provider: 'dsh-cc' } }
+    const health = await this.runChecks(localDisplayItem(next), next)
+    if (!['ready', 'restart-required'].includes(health.status)) {
+      throw new CapabilityError('skill-enable-check-failed', health.detail)
     }
-    return {
-      health: { status: 'disabled', detail: `技能 ${entry.id} 已停用，安装文件保留。` },
-      output: { provider: 'dsh-cc' },
-    }
+    return { health, output: { provider: 'dsh-cc' } }
   }
 
   async togglePython(item, entry, enabled, operation) {
@@ -1645,7 +1723,7 @@ export class CoreService {
   async uninstallOne(item, entry, operation) {
     if (item.type === 'skill') {
       this.unregisterSkill(item.id)
-      const target = entry.legacy === true ? join(this.home, 'skills', item.id) : entry.runtimeRoot
+      const target = await this.resolveSkillRoot(entry)
       const removed = join(this.dataRoot, 'removed', `${item.id}-${operation.id}`)
       await this.ledger.appendIntent(operation.id, {
         kind: 'skill-uninstall',
@@ -1653,23 +1731,13 @@ export class CoreService {
         target,
         removed,
       })
-      if (entry.legacy === true) {
-        await removeOwnedTree({
-          root: target,
-          records: entry.ownedFiles,
-          dataRoot: this.dataRoot,
-          itemId: item.id,
-          operationId: operation.id,
-        })
-      } else {
-        await removeOwnedTree({
-          root: entry.runtimeRoot,
-          records: entry.ownedFiles,
-          dataRoot: this.dataRoot,
-          itemId: item.id,
-          operationId: operation.id,
-        })
-      }
+      await removeOwnedTree({
+        root: target,
+        records: entry.ownedFiles,
+        dataRoot: this.dataRoot,
+        itemId: item.id,
+        operationId: operation.id,
+      })
       await this.fault('capability-uninstalled', { itemId: item.id })
       return { restartRequired: false }
     }
@@ -1877,6 +1945,18 @@ export class CoreService {
     })
   }
 
+  assertNoRunningAgents(options = {}) {
+    return assertNoRunningAgents(this.ctx, this.agentTracker, options)
+  }
+
+  exportProfileBackup() {
+    return exportProfileBackupData(this)
+  }
+
+  async restoreProfileBackup(payload, options = {}) {
+    return await restoreProfileBackupData(this, payload, options)
+  }
+
   async diagnosticsReport() {
     return await buildDiagnosticsReport(this)
   }
@@ -2064,6 +2144,7 @@ export class CoreService {
     this.stopAcceptingWork()
     this.disposed = true
     await this.drain()
+    this.agentTracker?.dispose()
     await this.telemetry?.stop().catch(() => undefined)
     this.operationListeners.clear()
     for (const dispose of this.skillDisposers.values()) dispose()

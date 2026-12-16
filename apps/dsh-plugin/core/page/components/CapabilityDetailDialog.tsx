@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Clipboard, ExternalLink, History, SlidersHorizontal, Wrench } from "lucide-react"
+import { Clipboard, ExternalLink, History, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "../../../../web/components/ui/badge"
 import { Button } from "../../../../web/components/ui/button"
@@ -153,7 +153,7 @@ export function CapabilityDetailDialog({
                   )}
                 </div>
               </DialogHeader>
-              <div className="min-h-0 space-y-5 overflow-auto pr-1">
+              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
                 <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
                 {operation && (
                   <div className="rounded-lg border p-4">
@@ -230,6 +230,59 @@ export function CapabilityDetailDialog({
                       {selected.usage.output && <><dt className="text-muted-foreground">输出</dt><dd>{selected.usage.output}</dd></>}
                       {selected.usage.example && <><dt className="text-muted-foreground">示例</dt><dd>{selected.usage.example}</dd></>}
                     </dl>
+                  </section>
+                )}
+                {selected.permissions && (
+                  <section className="rounded-lg border p-4 text-sm space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-medium">
+                        <ShieldCheck className="size-4 text-muted-foreground" />
+                        <span>权限与运行边界</span>
+                      </div>
+                      <Badge
+                        variant={selected.permissions.level === "elevated"
+                          ? "warning"
+                          : selected.permissions.level === "medium"
+                            ? "secondary"
+                            : "success"}
+                      >
+                        {selected.permissions.level === "elevated"
+                          ? "宿主扩展级"
+                          : selected.permissions.level === "medium"
+                            ? "本地受管环境"
+                            : "纯目录低风险"}
+                      </Badge>
+                    </div>
+                    <p className="text-xs leading-5 text-muted-foreground">{selected.permissions.summary}</p>
+                    {selected.permissions.badges.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selected.permissions.badges.map(badge => (
+                          <Badge
+                            key={badge.id}
+                            variant={badge.tone === "safe"
+                              ? "success"
+                              : badge.tone === "elevated"
+                                ? "warning"
+                                : badge.tone === "medium"
+                                  ? "secondary"
+                                  : "outline"}
+                            title={badge.reason}
+                          >
+                            {badge.label}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                    {selected.permissions.badges.length > 0 && (
+                      <ul className="space-y-1 text-xs leading-5 text-muted-foreground">
+                        {selected.permissions.badges.map(badge => (
+                          <li key={badge.id}>
+                            <span className="font-medium text-foreground">{badge.label}：</span>
+                            {badge.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </section>
                 )}
                 <details className="rounded-lg border p-4 text-sm">
