@@ -14,6 +14,7 @@
     "start:admin": "npm run build:admin && node --env-file-if-exists=.env apps/admin/server.js",
     "admin:backup": "node --env-file-if-exists=.env tools/backup-admin.mjs",
     "capability:init": "node packages/capability-sdk/cli.js init",
+    "capability:import": "node packages/capability-sdk/cli.js import",
     "capability:keygen": "node packages/capability-sdk/cli.js keygen",
     "capability:validate": "node packages/capability-sdk/cli.js validate",
     "pack:core": "node --env-file-if-exists=.env build.mjs --target center",

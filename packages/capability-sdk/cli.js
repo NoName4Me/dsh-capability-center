@@ -6,6 +6,7 @@ import { ID, OFFICIAL_PREFIX, pluginDescriptor } from '../protocol/index.js'
 import { readCapabilityUpload } from '../publisher/index.js'
 import { validateCatalog } from '../../apps/dsh-plugin/core/lib/manifest.js'
 import { packDescriptor, zipFiles } from './pack.js'
+import { importExternalCapability } from './import.js'
 
 const USAGE = [
   'Usage:',
@@ -14,6 +15,7 @@ const USAGE = [
   '  dsh-cc validate <package.json|capability.json>',
   '  dsh-cc pack <capability.json> <output.zip>',
   '  dsh-cc inspect <upload.zip>',
+  '  dsh-cc import <skillDir|skill.zip|pluginDir|plugin.tgz> [--id <id>] [--name <title>] [--version <semver>] [--description <desc>] [--category mcp] [--dsh-range <range>] [--changelog <text>] [--out <file.upload.zip>] [--force] [--dry-run]',
 ].join('\n')
 
 function assertValidId(id) {
@@ -173,6 +175,48 @@ async function validateFile(targetPath) {
   return { kind: 'plugin-package', valid: true, ...descriptor }
 }
 
+function parseImportArgs(argv) {
+  const options = {}
+  let source = null
+  const valueFlags = new Map([
+    ['--id', 'id'],
+    ['--name', 'name'],
+    ['--version', 'version'],
+    ['--description', 'description'],
+    ['--category', 'category'],
+    ['--dsh-range', 'dshRange'],
+    ['--changelog', 'changelog'],
+    ['--out', 'out'],
+    ['-o', 'out'],
+  ])
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]
+    if (token === '--force' || token === '-f') {
+      options.force = true
+    } else if (token === '--dry-run') {
+      options.dryRun = true
+    } else if (valueFlags.has(token)) {
+      const next = argv[i + 1]
+      if (!next || next.startsWith('-')) throw new Error(`参数 ${token} 缺少值`)
+      options[valueFlags.get(token)] = next
+      i += 1
+    } else if (token.startsWith('--') && token.includes('=')) {
+      const idx = token.indexOf('=')
+      const flag = token.slice(0, idx)
+      const val = token.slice(idx + 1)
+      if (!valueFlags.has(flag)) throw new Error(`未知参数：${flag}`)
+      options[valueFlags.get(flag)] = val
+    } else if (token.startsWith('-')) {
+      throw new Error(`未知参数：${token}`)
+    } else if (!source) {
+      source = token
+    } else {
+      throw new Error(`多余的位置参数：${token}`)
+    }
+  }
+  return { source, options }
+}
+
 const [command, arg1, arg2, arg3] = process.argv.slice(2)
 try {
   if (command === 'init') {
@@ -192,6 +236,14 @@ try {
         runtimeAssetCount: parsed.blobs.length,
         runtimeAssets: parsed.blobs.map(blob => ({ path: blob.path, bytes: blob.body.length })),
       },
+    }, null, 2))
+  } else if (command === 'import') {
+    const { source, options } = parseImportArgs(process.argv.slice(3))
+    const result = await importExternalCapability(source, options)
+    const { item, ...summary } = result
+    console.log(JSON.stringify({
+      ...summary,
+      ...(options.dryRun ? { item } : {}),
     }, null, 2))
   } else {
     throw new Error(USAGE)
