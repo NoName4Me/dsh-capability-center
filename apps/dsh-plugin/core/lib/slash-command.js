@@ -112,7 +112,12 @@ export async function runFindCapabilityCommand(service, rawInput, signal) {
 }
 
 export function registerFindCapabilityCommand(ctx, service) {
-  const commands = typeof ctx?.get === 'function' ? (ctx.get('commands') ?? ctx.commands) : ctx?.commands
+  let commands
+  try {
+    commands = typeof ctx?.get === 'function' ? ctx.get('commands') : ctx?.commands
+  } catch {
+    return undefined
+  }
   if (typeof commands?.register !== 'function') return undefined
   return ctx.effect(() => commands.register({
     name: 'find-capability',

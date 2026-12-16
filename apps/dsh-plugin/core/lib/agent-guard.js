@@ -75,27 +75,37 @@ export class RunningAgentTracker {
   }
 
   attach() {
-    if (typeof this.ctx?.on !== 'function') return
-    const offStatus = this.ctx.on('agent/status', function onAgentStatus(payload) {
-      const id = agentIdOf(this) ?? (typeof payload?.agentId === 'string' ? payload.agentId : undefined)
-      const status = typeof payload === 'string'
-        ? payload.toLowerCase()
-        : typeof payload?.status === 'string'
-          ? payload.status.toLowerCase()
-          : typeof payload?.phase === 'string'
-            ? payload.phase.toLowerCase()
-            : undefined
-      if (id === undefined || status === undefined) return
-      if (RUNNING_STATUSES.has(status)) this.runningIds.add(id)
-      else if (IDLE_STATUSES.has(status)) this.runningIds.delete(id)
-    }.bind(this))
-    if (typeof offStatus === 'function') this.disposers.push(offStatus)
+    let on
+    try {
+      on = typeof this.ctx?.on === 'function' ? this.ctx.on.bind(this.ctx) : undefined
+    } catch {
+      return
+    }
+    if (typeof on !== 'function') return
+    try {
+      const offStatus = on('agent/status', (payload) => {
+        const id = agentIdOf(payload) ?? (typeof payload?.agentId === 'string' ? payload.agentId : undefined)
+        const status = typeof payload === 'string'
+          ? payload.toLowerCase()
+          : typeof payload?.status === 'string'
+            ? payload.status.toLowerCase()
+            : typeof payload?.phase === 'string'
+              ? payload.phase.toLowerCase()
+              : undefined
+        if (id === undefined || status === undefined) return
+        if (RUNNING_STATUSES.has(status)) this.runningIds.add(id)
+        else if (IDLE_STATUSES.has(status)) this.runningIds.delete(id)
+      })
+      if (typeof offStatus === 'function') this.disposers.push(offStatus)
 
-    const offDisposed = this.ctx.on('agent/disposed', (agent) => {
-      const id = agentIdOf(agent)
-      if (id !== undefined) this.runningIds.delete(id)
-    })
-    if (typeof offDisposed === 'function') this.disposers.push(offDisposed)
+      const offDisposed = on('agent/disposed', (agent) => {
+        const id = agentIdOf(agent)
+        if (id !== undefined) this.runningIds.delete(id)
+      })
+      if (typeof offDisposed === 'function') this.disposers.push(offDisposed)
+    } catch {
+      // Ignore strict Cordis contexts without event bus access.
+    }
   }
 
   listRunning() {
@@ -113,10 +123,12 @@ export class RunningAgentTracker {
               active.add(id ?? 'active-agent')
             }
           }
-          for (const trackedId of [...this.runningIds]) {
-            if (!liveIds.has(trackedId)) {
-              this.runningIds.delete(trackedId)
-              active.delete(trackedId)
+          if (listed.length > 0) {
+            for (const trackedId of [...this.runningIds]) {
+              if (!liveIds.has(trackedId)) {
+                this.runningIds.delete(trackedId)
+                active.delete(trackedId)
+              }
             }
           }
         }
