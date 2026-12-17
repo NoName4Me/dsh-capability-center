@@ -6,7 +6,9 @@ import { ID, OFFICIAL_PREFIX, pluginDescriptor } from '../protocol/index.js'
 import { readCapabilityUpload } from '../publisher/index.js'
 import { validateCatalog } from '../../apps/dsh-plugin/core/lib/manifest.js'
 import { packDescriptor, zipFiles } from './pack.js'
-import { importExternalCapability } from './import.js'
+import { importExternalCapability, prepareExternalCapability } from './import.js'
+import { runInteractiveImportWizard } from './prompt.js'
+import { startImportUi } from './import-ui.js'
 
 const USAGE = [
   'Usage:',
@@ -15,7 +17,8 @@ const USAGE = [
   '  dsh-cc validate <package.json|capability.json>',
   '  dsh-cc pack <capability.json> <output.zip>',
   '  dsh-cc inspect <upload.zip>',
-  '  dsh-cc import <skillDir|skill.zip|pluginDir|plugin.tgz> [--id <id>] [--name <title>] [--version <semver>] [--description <desc>] [--category mcp] [--dsh-range <range>] [--changelog <text>] [--out <file.upload.zip>] [--force] [--dry-run]',
+  '  dsh-cc import [source: dir|zip|tgz|npm-pkg|url|github] [--id <id>] [--name <title>] [--version <semver>] [--description <desc>] [--category mcp] [--dsh-range <range>] [--changelog <text>] [--out <file.upload.zip>] [--force] [--yes|-y] [--dry-run]',
+  '  dsh-cc import-ui [--port <4319>] [--no-open]',
 ].join('\n')
 
 function assertValidId(id) {
@@ -195,6 +198,8 @@ function parseImportArgs(argv) {
       options.force = true
     } else if (token === '--dry-run') {
       options.dryRun = true
+    } else if (token === '--yes' || token === '-y') {
+      options.yes = true
     } else if (valueFlags.has(token)) {
       const next = argv[i + 1]
       if (!next || next.startsWith('-')) throw new Error(`参数 ${token} 缺少值`)
@@ -239,12 +244,36 @@ try {
     }, null, 2))
   } else if (command === 'import') {
     const { source, options } = parseImportArgs(process.argv.slice(3))
-    const result = await importExternalCapability(source, options)
-    const { item, ...summary } = result
-    console.log(JSON.stringify({
-      ...summary,
-      ...(options.dryRun ? { item } : {}),
-    }, null, 2))
+    const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY && !options.yes && !options.dryRun)
+    if (interactive) {
+      await runInteractiveImportWizard(source, options, { prepareExternalCapability })
+    } else {
+      const result = await importExternalCapability(source, {
+        ...options,
+        onStatus: msg => process.stderr.write(`${msg}\n`),
+      })
+      const { item, ...summary } = result
+      console.log(JSON.stringify({
+        ...summary,
+        ...(options.dryRun ? { item } : {}),
+      }, null, 2))
+    }
+  } else if (command === 'import-ui') {
+    const argv = process.argv.slice(3)
+    const uiOpts = { port: Number(process.env.PORT || 4319), noOpen: false }
+    for (let i = 0; i < argv.length; i += 1) {
+      if (argv[i] === '--port' || argv[i] === '-p') {
+        uiOpts.port = Number(argv[i + 1])
+        i += 1
+      } else if (argv[i].startsWith('--port=')) {
+        uiOpts.port = Number(argv[i].slice('--port='.length))
+      } else if (argv[i] === '--no-open') {
+        uiOpts.noOpen = true
+      } else {
+        throw new Error(`未知参数：${argv[i]}`)
+      }
+    }
+    await startImportUi(uiOpts)
   } else {
     throw new Error(USAGE)
   }

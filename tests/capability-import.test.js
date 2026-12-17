@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import test from 'node:test'
 import { readCapabilityUpload } from '../packages/publisher/index.js'
 import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
 import { zipFiles } from '../packages/capability-sdk/pack.js'
-import { importExternalCapability, packNpmTarballFromFiles } from '../packages/capability-sdk/import.js'
+import { importExternalCapability, packNpmTarballFromFiles, prepareExternalCapability } from '../packages/capability-sdk/import.js'
+import { classifySource } from '../packages/capability-sdk/resolve-source.js'
+import { runInteractiveImportWizard } from '../packages/capability-sdk/prompt.js'
 
 async function withTempDir(fn) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-cc-import-'))
@@ -16,6 +20,21 @@ async function withTempDir(fn) {
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('classifySource distinguishes local paths, npm specs, GitHub URLs, and direct download URLs', () => {
+  assert.equal(classifySource('./my-skill').kind, 'local')
+  assert.equal(classifySource('/tmp/demo.zip').kind, 'local')
+  assert.equal(classifySource('@dsh-market/weather@1.2.0').kind, 'npm')
+  assert.equal(classifySource('npm:dsh-plugin-foo').value, 'dsh-plugin-foo')
+  const ghTreeUrl = ['https:', '', 'github.com', 'org', 'skills', 'tree', 'main', 'skills', 'ppt'].join('/')
+  const gh = classifySource(ghTreeUrl)
+  assert.equal(gh.kind, 'github')
+  assert.deepEqual(gh.github, { owner: 'org', repo: 'skills', ref: 'main', subpath: 'skills/ppt' })
+  const directTgz = ['https:', '', 'registry.local', 'releases', 'plugin-1.0.0.tgz'].join('/')
+  const ghReleaseZip = ['https:', '', 'github.com', 'org', 'repo', 'releases', 'download', 'v1.0.0', 'skill.zip'].join('/')
+  assert.equal(classifySource(directTgz).kind, 'url')
+  assert.equal(classifySource(ghReleaseZip).kind, 'url')
+})
 
 test('importExternalCapability converts an external skill directory and normalizes SKILL.md frontmatter', async () => {
   await withTempDir(async dir => {
@@ -82,6 +101,252 @@ test('importExternalCapability converts a wrapped external skill .zip while stri
   })
 })
 
+test('importExternalCapability downloads and converts skill .zip and plugin .tgz from HTTP URLs', async () => {
+  await withTempDir(async dir => {
+    const skillZip = zipFiles(new Map([
+      ['remote-skill/SKILL.md', Buffer.from('---\nname: remote-skill\ndescription: 远程下载的技能\n---\n\n# Remote\n')],
+    ]))
+    const pluginTgz = packNpmTarballFromFiles(new Map([
+      ['package.json', Buffer.from(JSON.stringify({
+        name: 'remote-plugin',
+        version: '0.4.0',
+        type: 'module',
+        description: '远程下载的插件',
+        engines: { dsh: '>=0.2.1-rc.2 <1.0.0' },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        bundleDependencies: [],
+      }))],
+      ['cordis.patch.yml', Buffer.from('plugins:\n  ./index.js:\n    enabled: true\n')],
+      ['index.js', Buffer.from('export const name = "remote-plugin"\nexport function apply() {}\n')],
+    ]))
+
+    const server = createServer((req, res) => {
+      if (req.url === '/skill.zip') {
+        res.writeHead(200, { 'content-type': 'application/zip' })
+        res.end(skillZip)
+      } else if (req.url === '/plugin.tgz') {
+        res.writeHead(200, { 'content-type': 'application/gzip' })
+        res.end(pluginTgz)
+      } else {
+        res.writeHead(404).end('not found')
+      }
+    })
+    await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+    const { port } = server.address()
+    try {
+      const skillOut = join(dir, 'remote-skill.upload.zip')
+      const skillRes = await importExternalCapability(`http://127.0.0.1:${port}/skill.zip`, { out: skillOut })
+      assert.equal(skillRes.kind, 'skill')
+      assert.equal(skillRes.id, 'remote-skill')
+      assert.equal(readCapabilityUpload(await readFile(skillOut)).item.id, 'remote-skill')
+
+      const pluginOut = join(dir, 'remote-plugin.upload.zip')
+      const pluginRes = await importExternalCapability(`http://127.0.0.1:${port}/plugin.tgz`, { out: pluginOut })
+      assert.equal(pluginRes.kind, 'plugin')
+      assert.equal(pluginRes.id, 'remote-plugin')
+      assert.equal(readCapabilityUpload(await readFile(pluginOut)).item.install.packageName, 'remote-plugin')
+    } finally {
+      server.close()
+    }
+  })
+})
+
+test('runInteractiveImportWizard preserves upstream id/version by default, shows manifest check, and prompts only for missing fields', async () => {
+  await withTempDir(async dir => {
+    const skillDir = join(dir, 'wizard-skill')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(join(skillDir, 'SKILL.md'), '---\nname: wizard-skill\nversion: 1.4.0\ndescription: 默认简介\n---\n')
+
+    const outZip = join(dir, 'wizard-skill-1.4.0.upload.zip')
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const logs = []
+    let printed = ''
+    let answerIdx = 0
+
+    // Upstream id (wizard-skill) and version (1.4.0) are valid, so wizard preserves them without prompting!
+    // Wizard asks: 1. source, 2. name, 3. description, 4. dshRange, 5. changelog, 6. out, 7. confirm checklist
+    const answers = [
+      skillDir,
+      '交互式向导技能',
+      '通过交互式提问生成的简介',
+      '',
+      '首次交互导入',
+      outZip,
+      'y',
+    ]
+    output.on('data', chunk => {
+      const text = chunk.toString('utf8')
+      printed += text
+      if (text.includes(': ') && answerIdx < answers.length) {
+        const nextLine = answers[answerIdx++]
+        queueMicrotask(() => input.write(`${nextLine}\n`))
+      }
+    })
+
+    const result = await runInteractiveImportWizard(
+      null,
+      {},
+      { prepareExternalCapability },
+      { input, output, log: line => logs.push(line) },
+    )
+
+    assert.equal(result.id, 'wizard-skill')
+    assert.equal(result.name, '交互式向导技能')
+    assert.equal(result.version, '1.4.0')
+    assert.equal(result.item.changelog, '首次交互导入')
+    assert.equal(printed.includes('能力 ID'), false)
+    assert.equal(printed.includes('版本号'), false)
+    assert.ok(logs.some(line => line.includes('即将生效的能力清单 Check')))
+
+    const parsed = readCapabilityUpload(await readFile(outZip))
+    assert.equal(parsed.item.id, 'wizard-skill')
+    assert.equal(parsed.item.version, '1.4.0')
+  })
+})
+
+test('createImportUiServer inspects uploaded skill .zip and local plugin dir and builds downloadable .upload.zip', async () => {
+  const { createImportUiServer } = await import('../packages/capability-sdk/import-ui.js')
+  await withTempDir(async dir => {
+    const ui = await createImportUiServer({ port: 0 })
+    try {
+      const htmlRes = await fetch(`${ui.url}/`)
+      assert.equal(htmlRes.status, 200)
+      const html = await htmlRes.text()
+      assert.match(html, /外部能力导入工作台/)
+
+      // 1. Upload skill .zip via /api/inspect-file -> /api/build
+      const rawSkillZip = zipFiles(new Map([
+        ['demo-skill/SKILL.md', Buffer.from('---\nname: demo-skill\nversion: 0.9.0\ndescription: 本地工作台测试技能\n---\n\n# Demo\n')],
+      ]))
+      const inspectRes = await fetch(`${ui.url}/api/inspect-file`, {
+        method: 'POST',
+        headers: { 'x-file-name': encodeURIComponent('demo-skill.zip') },
+        body: rawSkillZip,
+      })
+      assert.equal(inspectRes.status, 200)
+      const inspected = await inspectRes.json()
+      assert.equal(inspected.defaults.kind, 'skill')
+      assert.equal(inspected.defaults.id, 'demo-skill')
+      assert.equal(inspected.defaults.version, '0.9.0')
+      assert.equal(inspected.defaults.idValid, true)
+      assert.equal(inspected.defaults.hasUpstreamVersion, true)
+
+      const buildRes = await fetch(`${ui.url}/api/build`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: inspected.sessionId,
+          id: inspected.defaults.id,
+          version: inspected.defaults.version,
+          name: '工作台技能',
+          description: inspected.defaults.description,
+          dshRange: inspected.defaults.dshRange,
+        }),
+      })
+      assert.equal(buildRes.status, 200)
+      assert.equal(buildRes.headers.get('x-capability-id'), 'demo-skill')
+      assert.equal(buildRes.headers.get('x-capability-version'), '0.9.0')
+      const zipBuf = Buffer.from(await buildRes.arrayBuffer())
+      const parsed = readCapabilityUpload(zipBuf)
+      assert.equal(parsed.item.id, 'demo-skill')
+      assert.equal(parsed.item.name, '工作台技能')
+
+      // 2. Inspect plugin dir via /api/inspect-source -> /api/build
+      const pluginDir = join(dir, 'ui-plugin')
+      await mkdir(pluginDir, { recursive: true })
+      await writeFile(join(pluginDir, 'package.json'), JSON.stringify({
+        name: '@ext/ui-tool',
+        version: '1.1.0',
+        type: 'module',
+        description: '工作台测试插件',
+        engines: { dsh: '>=0.2.1-rc.2 <1.0.0' },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        bundleDependencies: [],
+      }))
+      await writeFile(join(pluginDir, 'cordis.patch.yml'), 'plugins:\n  ./index.js:\n    enabled: true\n')
+      await writeFile(join(pluginDir, 'index.js'), 'export function apply() {}\n')
+
+      const pInspect = await fetch(`${ui.url}/api/inspect-source`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ source: pluginDir }),
+      })
+      assert.equal(pInspect.status, 200)
+      const pData = await pInspect.json()
+      assert.equal(pData.defaults.kind, 'plugin')
+      assert.equal(pData.defaults.id, 'ui-tool')
+      assert.equal(pData.defaults.packageName, '@ext/ui-tool')
+
+      const pBuild = await fetch(`${ui.url}/api/build`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: pData.sessionId,
+          id: pData.defaults.id,
+          version: pData.defaults.version,
+          name: '工作台 MCP 插件',
+          description: pData.defaults.description,
+          dshRange: pData.defaults.dshRange,
+          category: 'mcp',
+        }),
+      })
+      assert.equal(pBuild.status, 200)
+      const pParsed = readCapabilityUpload(Buffer.from(await pBuild.arrayBuffer()))
+      assert.equal(pParsed.item.id, 'ui-tool')
+      assert.equal(pParsed.item.category, 'mcp')
+    } finally {
+      await ui.close()
+    }
+  })
+})
+
+test('importExternalCapability reads localized meta.title and meta.description from plugin locale/zh.json', async () => {
+  await withTempDir(async dir => {
+    const tgzBytes = packNpmTarballFromFiles(new Map([
+      ['package.json', Buffer.from(JSON.stringify({
+        name: '@jonge/dsh-sidechat',
+        version: '0.2.0',
+        type: 'module',
+        description: 'Side Chat English description',
+        engines: { dsh: '>=0.2.1-rc.2 <0.3.1-0' },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        peerDependencies: {
+          '@deepseek-ai/dsh-client-ui-chat': '>=0.2.1-rc.2 <0.3.1-0',
+          react: '^18.2.0',
+          'react-dom': '^18.2.0',
+        },
+        bundleDependencies: [],
+      }))],
+      ['cordis.patch.yml', Buffer.from('plugins:\n  ./index.js:\n    enabled: true\n')],
+      ['index.js', Buffer.from('export function apply() {}\n')],
+      ['locale/zh.json', Buffer.from(JSON.stringify({
+        meta: {
+          title: '旁敲侧击',
+          description: '在主对话的原文旁开启独立的侧边聊。',
+        },
+      }))],
+    ]))
+    const tgzPath = join(dir, 'dsh-sidechat-0.2.0.tgz')
+    await writeFile(tgzPath, tgzBytes)
+
+    const prepared = await prepareExternalCapability(tgzPath)
+    try {
+      assert.equal(prepared.defaults.id, 'dsh-sidechat')
+      assert.equal(prepared.defaults.name, '旁敲侧击')
+      assert.equal(prepared.defaults.description, '在主对话的原文旁开启独立的侧边聊。')
+      const outZip = join(dir, 'dsh-sidechat-0.2.0.upload.zip')
+      const result = await prepared.finalize({ out: outZip })
+      assert.equal(result.name, '旁敲侧击')
+      const parsed = readCapabilityUpload(await readFile(outZip))
+      assert.equal(parsed.item.name, '旁敲侧击')
+      assert.equal(parsed.item.description, '在主对话的原文旁开启独立的侧边聊。')
+    } finally {
+      await prepared.cleanup()
+    }
+  })
+})
+
 test('importExternalCapability packs an external plugin directory with bundled dependencies into a valid .upload.zip', async () => {
   await withTempDir(async dir => {
     const pluginDir = join(dir, 'ext-plugin')
@@ -114,32 +379,8 @@ test('importExternalCapability packs an external plugin directory with bundled d
   })
 })
 
-test('importExternalCapability converts a pre-packed plugin .tgz and rejects plugins missing bundled deps', async () => {
+test('importExternalCapability rejects plugins missing bundled deps, reserved official prefix, and multi-skill directories', async () => {
   await withTempDir(async dir => {
-    const tgzBytes = packNpmTarballFromFiles(new Map([
-      ['package.json', Buffer.from(JSON.stringify({
-        name: 'community-ping',
-        version: '1.0.0',
-        type: 'module',
-        description: '简单探活插件',
-        engines: { dsh: '>=0.2.1-rc.2 <1.0.0' },
-        dsh: { bundle: { patch: './cordis.patch.yml' } },
-        bundleDependencies: [],
-      }))],
-      ['cordis.patch.yml', Buffer.from('plugins:\n  ./plugin.js:\n    enabled: true\n')],
-      ['plugin.js', Buffer.from('export const name = "community-ping"\nexport function apply() {}\n')],
-    ]))
-    const tgzPath = join(dir, 'community-ping-1.0.0.tgz')
-    await writeFile(tgzPath, tgzBytes)
-
-    const outZip = join(dir, 'community-ping.upload.zip')
-    const result = await importExternalCapability(tgzPath, { out: outZip })
-    assert.equal(result.kind, 'plugin')
-    assert.equal(result.id, 'community-ping')
-    const parsed = readCapabilityUpload(await readFile(outZip))
-    assert.equal(parsed.item.install.packageName, 'community-ping')
-
-    // Missing bundled dependency in plugin directory should fail offline validation
     const brokenDir = join(dir, 'broken-plugin')
     await mkdir(brokenDir, { recursive: true })
     await writeFile(join(brokenDir, 'package.json'), JSON.stringify({
@@ -157,11 +398,7 @@ test('importExternalCapability converts a pre-packed plugin .tgz and rejects plu
       () => importExternalCapability(brokenDir, { out: join(dir, 'broken.upload.zip') }),
       /缺少 npm 传递依赖：missing-dep/,
     )
-  })
-})
 
-test('importExternalCapability rejects reserved official prefix and multi-skill directories', async () => {
-  await withTempDir(async dir => {
     const multiDir = join(dir, 'skills-repo')
     await mkdir(join(multiDir, 'skill-a'), { recursive: true })
     await mkdir(join(multiDir, 'skill-b'), { recursive: true })

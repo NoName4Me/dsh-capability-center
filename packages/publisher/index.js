@@ -57,7 +57,7 @@ export function validateBundle(bytes,item){
   }
   for(const [name,range] of Object.entries(pkg.peerDependencies??{})){
    if(!PACKAGE_NAME.test(name)||typeof range!=='string'||!/^[0-9A-Za-z~^<>=*xX .|+-]+$/u.test(range))throw Error('不安全 peer 依赖')
-   if(name.startsWith('@deepseek-ai/'))continue // DSH host-provided peer, verified on actual activation.
+   if(name.startsWith('@deepseek-ai/')||name==='react'||name==='react-dom')continue // DSH host-provided peer, verified on actual activation.
    if(pkg.peerDependenciesMeta?.[name]?.optional===true)continue
    let parent=dir,found
    while(parent){const path=parent+'/node_modules/'+name;if(files.has(path+'/package.json')){found=path;break}const i=parent.lastIndexOf('/node_modules/');if(i<0)break;parent=parent.slice(0,i)}

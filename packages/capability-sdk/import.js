@@ -1,10 +1,11 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix, resolve } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { ID, OFFICIAL_PREFIX, PACKAGE_NAME, VERSION, pluginDescriptor, sha256 } from '../protocol/index.js'
 import { readCapabilityUpload, readNpmManifest } from '../publisher/index.js'
 import { readZip, safeRelativePath } from '../../apps/dsh-plugin/core/lib/archive.js'
 import { makeCapabilityZip, zipFiles } from './pack.js'
+import { resolveExternalSource } from './resolve-source.js'
 
 const DEFAULT_DSH_RANGE = '>=0.2.1-rc.2 <1.0.0'
 const DEFAULT_VERSION = '0.1.0'
@@ -28,6 +29,10 @@ export function slugifyCapabilityId(raw) {
     .slice(0, 64)
     .replace(/-+$/g, '')
   return normalized
+}
+
+export function isValidCapabilityId(id) {
+  return Boolean(id && ID.test(id) && !id.startsWith(OFFICIAL_PREFIX))
 }
 
 function assertValidCapabilityId(id) {
@@ -236,6 +241,145 @@ export function packNpmTarballFromFiles(filesMap) {
   return gzipSync(Buffer.concat(chunks))
 }
 
+function extractSkillDefaults(files, sourceName) {
+  const located = locateSkillRoot(files)
+  if (!located) throw new Error('未在源目录或压缩包中找到 SKILL.md')
+  const rawSkillMd = files.get(located.skillMdPath).toString('utf8')
+  const parsed = parseSkillFrontmatter(rawSkillMd)
+  const rawName = parsed.fields.name || sourceName
+  const id = slugifyCapabilityId(rawName)
+  const name = (parsed.fields.title ?? parsed.fields.name ?? id).trim() || id
+  const rawVersion = (parsed.fields.version ?? '').trim()
+  const hasUpstreamVersion = Boolean(rawVersion && VERSION.test(rawVersion))
+  const version = hasUpstreamVersion ? rawVersion : DEFAULT_VERSION
+  const description = (
+    parsed.fields.description
+    || firstBodyParagraph(parsed.body)
+    || `${name} 外部导入技能。`
+  ).trim()
+
+  const autoFixes = []
+  if (!parsed.hasFrontmatter) autoFixes.push('原 SKILL.md 缺少 frontmatter，打包时将自动补全 name 与 description')
+  else if (parsed.fields.name && parsed.fields.name !== id) {
+    autoFixes.push(`SKILL.md frontmatter name ("${parsed.fields.name}") 将规范化为 "${id}"`)
+  }
+  if (located.prefix) autoFixes.push(`已自动剥离外层包裹目录 "${located.prefix}"`)
+
+  const fileList = [...files.keys()]
+    .filter(rel => !located.prefix || rel.startsWith(located.prefix))
+    .map(rel => (located.prefix ? rel.slice(located.prefix.length) : rel))
+    .filter(Boolean)
+
+  return {
+    kind: 'skill',
+    id,
+    idValid: isValidCapabilityId(id),
+    rawName,
+    name,
+    version,
+    hasUpstreamVersion,
+    description,
+    dshRange: DEFAULT_DSH_RANGE,
+    category: '',
+    changelog: '',
+    packageName: null,
+    fileCount: fileList.length,
+    dependencies: [],
+    autoFixes,
+  }
+}
+
+function readTarGzEntries(tgzBytes) {
+  const tar = gunzipSync(tgzBytes)
+  const files = new Map()
+  for (let offset = 0; offset + 512 <= tar.length;) {
+    const header = tar.subarray(offset, offset + 512)
+    if (header.every(x => x === 0)) break
+    const field = (a, b) => header.subarray(a, b).toString('utf8').split('\0')[0]
+    const name = field(0, 100)
+    const prefix = field(345, 500)
+    const path = prefix ? `${prefix}/${name}` : name
+    const rawSize = field(124, 136).trim()
+    const size = /^[0-7]+$/.test(rawSize) ? parseInt(rawSize, 8) : 0
+    const type = field(156, 157)
+    const start = offset + 512
+    if (type !== '5' && path) {
+      files.set(path.replace(/^package\//, ''), tar.subarray(start, start + size))
+    }
+    offset = start + Math.ceil(size / 512) * 512
+  }
+  return files
+}
+
+function extractPluginLocaleMeta(files) {
+  if (!files) return { title: '', description: '' }
+  const lowerMap = new Map()
+  for (const [k, v] of files) lowerMap.set(k.toLowerCase(), v)
+  const candidates = ['locale/zh.json', 'locale/zh-cn.json', 'locale/zh-hans.json', 'locale/en.json']
+  let title = ''
+  let description = ''
+  for (const rel of candidates) {
+    const buf = lowerMap.get(rel)
+    if (!buf) continue
+    try {
+      const parsed = JSON.parse(buf.toString('utf8'))
+      const t = (parsed?.meta?.title ?? parsed?.title ?? '').trim()
+      const d = (parsed?.meta?.description ?? parsed?.description ?? '').trim()
+      if (!title && t) title = t
+      if (!description && d) description = d
+      if (title && description) break
+    } catch {
+      // ignore malformed locale file
+    }
+  }
+  return { title, description }
+}
+
+function extractPluginDefaults(manifest, options = {}) {
+  const { isDir = false, files = null } = options
+  const meta = manifest.capability ?? {}
+  const localeMeta = extractPluginLocaleMeta(files)
+  const rawName = meta.id ?? manifest.name?.split('/').at(-1) ?? ''
+  const derivedId = slugifyCapabilityId(rawName)
+  const name = (meta.title ?? meta.name ?? localeMeta.title ?? manifest.displayName ?? manifest.name ?? derivedId).trim()
+  const hasUpstreamVersion = Boolean(manifest.version && VERSION.test(manifest.version))
+  const version = hasUpstreamVersion ? manifest.version : DEFAULT_VERSION
+  const description = (meta.description ?? localeMeta.description ?? manifest.description ?? `${name} 外部导入插件。`).trim()
+  const requiredDeps = Object.keys({ ...(manifest.dependencies ?? {}), ...(manifest.optionalDependencies ?? {}) })
+
+  const autoFixes = []
+  if (isDir) {
+    if (!manifest.engines?.dsh) autoFixes.push(`原 package.json 缺少 engines.dsh，打包时将自动补全为 "${DEFAULT_DSH_RANGE}"`)
+    if (!manifest.dsh?.bundle?.patch && files?.has('cordis.patch.yml')) {
+      autoFixes.push('原 package.json 缺少 dsh.bundle.patch，打包时将自动绑定根目录 cordis.patch.yml')
+    }
+    if (requiredDeps.length > 0) {
+      const existingBundled = manifest.bundleDependencies ?? manifest.bundledDependencies
+      if (existingBundled !== true && (!Array.isArray(existingBundled) || requiredDeps.some(dep => !existingBundled.includes(dep)))) {
+        autoFixes.push(`将自动补全 bundleDependencies（${requiredDeps.join(', ')}）以满足离线安装校验`)
+      }
+    }
+  }
+
+  return {
+    kind: 'plugin',
+    id: derivedId,
+    idValid: isValidCapabilityId(derivedId),
+    rawName: manifest.name ?? rawName,
+    name,
+    version,
+    hasUpstreamVersion,
+    description,
+    dshRange: manifest.engines?.dsh || DEFAULT_DSH_RANGE,
+    category: meta.category === 'mcp' ? 'mcp' : '',
+    changelog: typeof meta.changelog === 'string' ? meta.changelog : '',
+    packageName: manifest.name ?? null,
+    fileCount: files ? files.size : null,
+    dependencies: requiredDeps,
+    autoFixes,
+  }
+}
+
 function buildSkillUpload(files, sourceName, options = {}) {
   const located = locateSkillRoot(files)
   if (!located) throw new Error('未在源目录或压缩包中找到 SKILL.md')
@@ -310,10 +454,13 @@ function buildSkillUpload(files, sourceName, options = {}) {
 
 function buildPluginUploadFromTarball(tarballBytes, options = {}) {
   const manifest = readNpmManifest(tarballBytes)
+  const localeMeta = extractPluginLocaleMeta(readTarGzEntries(tarballBytes))
   const overlay = {}
   if (options.id) overlay.id = options.id.trim()
-  if (options.name) overlay.title = options.name.trim()
-  if (options.description) overlay.description = options.description.trim()
+  const resolvedTitle = options.name?.trim() || manifest.capability?.title || manifest.capability?.name || localeMeta.title || manifest.displayName
+  if (resolvedTitle) overlay.title = resolvedTitle.trim()
+  const resolvedDesc = options.description?.trim() || manifest.capability?.description || localeMeta.description
+  if (resolvedDesc) overlay.description = resolvedDesc.trim()
   if (options.category === 'mcp') overlay.category = 'mcp'
   if (options.changelog) overlay.changelog = options.changelog
 
@@ -384,72 +531,155 @@ async function buildPluginUploadFromDir(dirPath, options = {}) {
   return result
 }
 
-export async function importExternalCapability(sourceArg, options = {}) {
-  if (!sourceArg) throw new Error('请指定外部能力源路径（技能目录 / 技能 .zip / 插件目录 / 插件 .tgz）')
-  const sourcePath = resolve(sourceArg)
-  const info = await stat(sourcePath)
-  let built
-
-  if (info.isDirectory()) {
-    const files = await collectDirectoryFiles(sourcePath, { includeNodeModules: false })
-    if (files.has('package.json')) {
-      const pkg = JSON.parse(files.get('package.json').toString('utf8'))
-      const looksLikePlugin = Boolean(pkg.dsh?.bundle?.patch || files.has('cordis.patch.yml'))
-      if (looksLikePlugin) {
-        built = await buildPluginUploadFromDir(sourcePath, options)
-      } else if (locateSkillRoot(files)) {
-        built = buildSkillUpload(files, basename(sourcePath), options)
-      } else {
-        throw new Error('该目录包含 package.json，但既不是 DSH 插件（缺少 dsh.bundle.patch / cordis.patch.yml），也不包含 SKILL.md')
-      }
-    } else if (locateSkillRoot(files)) {
-      built = buildSkillUpload(files, basename(sourcePath), options)
-    } else {
-      throw new Error('无法识别目录类型：未找到 SKILL.md（技能）或 package.json（DSH 插件）')
-    }
-  } else if (info.isFile()) {
-    const lower = sourcePath.toLowerCase()
-    const rawBytes = await readFile(sourcePath)
-    if (lower.endsWith('.tgz') || lower.endsWith('.tar.gz')) {
-      built = buildPluginUploadFromTarball(rawBytes, options)
-    } else if (lower.endsWith('.zip')) {
-      const zipEntries = filterExternalArchiveFiles(readZip(rawBytes))
-      if (zipEntries.has('capability.json')) {
-        const parsed = readCapabilityUpload(rawBytes)
-        return {
-          kind: parsed.item.type,
-          alreadyUploadZip: true,
-          id: parsed.item.id,
-          version: parsed.item.version,
-          outputPath: sourcePath,
-          bytes: rawBytes.length,
-          sha256: sha256(rawBytes),
-          notes: ['输入文件本身已是符合协议的能力上传包（.upload.zip），无需转换'],
-        }
-      }
-      built = buildSkillUpload(zipEntries, basename(sourcePath, extname(sourcePath)), options)
-    } else {
-      throw new Error(`不支持的文件格式：${basename(sourcePath)}（仅支持目录、.zip 技能包或 .tgz/.tar.gz 插件包）`)
-    }
-  } else {
-    throw new Error(`不支持的源路径类型：${sourcePath}`)
-  }
-
+async function writeUploadResult(built, options = {}) {
   const outPath = resolve(options.out || `${built.item.id}-${built.item.version}.upload.zip`)
-  if (!options.dryRun) {
+  if (!options.dryRun && !options.inMemory) {
     await mkdir(dirname(outPath), { recursive: true })
     await writeFile(outPath, built.upload, { flag: options.force ? 'w' : 'wx' })
   }
-
   return {
     kind: built.kind,
     id: built.item.id,
     name: built.item.name,
     version: built.item.version,
-    outputPath: options.dryRun ? null : outPath,
+    outputPath: (options.dryRun || options.inMemory) ? null : outPath,
     bytes: built.upload.length,
     sha256: sha256(built.upload),
     notes: built.notes,
     item: built.item,
+    ...(options.inMemory ? { upload: built.upload } : {}),
+  }
+}
+
+export async function prepareExternalCapability(sourceArg, options = {}) {
+  const resolved = await resolveExternalSource(sourceArg, { onStatus: options.onStatus })
+  try {
+    const sourcePath = resolved.localPath
+    const info = await stat(sourcePath)
+
+    if (info.isDirectory()) {
+      const files = await collectDirectoryFiles(sourcePath, { includeNodeModules: false })
+      if (files.has('package.json')) {
+        const pkg = JSON.parse(files.get('package.json').toString('utf8'))
+        const looksLikePlugin = Boolean(pkg.dsh?.bundle?.patch || files.has('cordis.patch.yml'))
+        if (looksLikePlugin) {
+          return {
+            sourceKind: resolved.sourceKind,
+            alreadyUploadZip: false,
+            isTarball: false,
+            defaults: extractPluginDefaults(pkg, { isDir: true, files }),
+            cleanup: resolved.cleanup,
+            finalize: async finalOpts => writeUploadResult(await buildPluginUploadFromDir(sourcePath, finalOpts), finalOpts),
+          }
+        }
+        if (locateSkillRoot(files)) {
+          const sourceName = basename(sourcePath)
+          return {
+            sourceKind: resolved.sourceKind,
+            alreadyUploadZip: false,
+            isTarball: false,
+            defaults: extractSkillDefaults(files, sourceName),
+            cleanup: resolved.cleanup,
+            finalize: async finalOpts => writeUploadResult(buildSkillUpload(files, sourceName, finalOpts), finalOpts),
+          }
+        }
+        throw new Error('该目录包含 package.json，但既不是 DSH 插件（缺少 dsh.bundle.patch / cordis.patch.yml），也不包含 SKILL.md')
+      }
+      if (locateSkillRoot(files)) {
+        const sourceName = basename(sourcePath)
+        return {
+          sourceKind: resolved.sourceKind,
+          alreadyUploadZip: false,
+          isTarball: false,
+          defaults: extractSkillDefaults(files, sourceName),
+          cleanup: resolved.cleanup,
+          finalize: async finalOpts => writeUploadResult(buildSkillUpload(files, sourceName, finalOpts), finalOpts),
+        }
+      }
+      throw new Error('无法识别目录类型：未找到 SKILL.md（技能）或 package.json（DSH 插件）')
+    }
+
+    if (info.isFile()) {
+      const lower = sourcePath.toLowerCase()
+      const rawBytes = await readFile(sourcePath)
+      if (lower.endsWith('.tgz') || lower.endsWith('.tar.gz')) {
+        const manifest = readNpmManifest(rawBytes)
+        const tarFiles = readTarGzEntries(rawBytes)
+        return {
+          sourceKind: resolved.sourceKind,
+          alreadyUploadZip: false,
+          isTarball: true,
+          defaults: extractPluginDefaults(manifest, { isDir: false, files: tarFiles }),
+          cleanup: resolved.cleanup,
+          finalize: async finalOpts => writeUploadResult(buildPluginUploadFromTarball(rawBytes, finalOpts), finalOpts),
+        }
+      }
+      if (lower.endsWith('.zip')) {
+        const zipEntries = filterExternalArchiveFiles(readZip(rawBytes))
+        if (zipEntries.has('capability.json')) {
+          const parsed = readCapabilityUpload(rawBytes)
+          return {
+            sourceKind: resolved.sourceKind,
+            alreadyUploadZip: true,
+            isTarball: false,
+            defaults: {
+              kind: parsed.item.type,
+              id: parsed.item.id,
+              idValid: true,
+              rawName: parsed.item.id,
+              name: parsed.item.name,
+              version: parsed.item.version,
+              hasUpstreamVersion: true,
+              description: parsed.item.description,
+              dshRange: parsed.item.compatibility?.dsh ?? DEFAULT_DSH_RANGE,
+              category: parsed.item.category ?? '',
+              changelog: parsed.item.changelog ?? '',
+              packageName: parsed.item.install?.packageName ?? null,
+              fileCount: zipEntries.size,
+              dependencies: [],
+              autoFixes: [],
+            },
+            cleanup: resolved.cleanup,
+            finalize: async finalOpts => ({
+              kind: parsed.item.type,
+              alreadyUploadZip: true,
+              id: parsed.item.id,
+              name: parsed.item.name,
+              version: parsed.item.version,
+              outputPath: finalOpts?.inMemory ? null : sourcePath,
+              bytes: rawBytes.length,
+              sha256: sha256(rawBytes),
+              notes: ['输入文件本身已是符合协议的能力上传包（.upload.zip），无需转换'],
+              item: parsed.item,
+              ...(finalOpts?.inMemory ? { upload: rawBytes } : {}),
+            }),
+          }
+        }
+        const sourceName = basename(sourcePath, extname(sourcePath))
+        return {
+          sourceKind: resolved.sourceKind,
+          alreadyUploadZip: false,
+          isTarball: false,
+          defaults: extractSkillDefaults(zipEntries, sourceName),
+          cleanup: resolved.cleanup,
+          finalize: async finalOpts => writeUploadResult(buildSkillUpload(zipEntries, sourceName, finalOpts), finalOpts),
+        }
+      }
+      throw new Error(`不支持的文件格式：${basename(sourcePath)}（仅支持目录、.zip 技能包或 .tgz/.tar.gz 插件包）`)
+    }
+
+    throw new Error(`不支持的源路径类型：${sourcePath}`)
+  } catch (error) {
+    await resolved.cleanup()
+    throw error
+  }
+}
+
+export async function importExternalCapability(sourceArg, options = {}) {
+  const prepared = await prepareExternalCapability(sourceArg, options)
+  try {
+    return await prepared.finalize(options)
+  } finally {
+    await prepared.cleanup()
   }
 }
