@@ -6,7 +6,7 @@
 
 | 发布场景 | 构建机命令 | 交付产物 | 内网服务端操作 | 服务端停服 | 终端动作 |
 | --- | --- | --- | --- | --- | --- |
-| **首次发布（从 0 到 1）** | `pnpm keygen` + `pnpm build center` + `pnpm build all` + `pnpm build:deploy` | `dist/deploy/` | 启动加固后登录管理台，上传并发布 `uploads/*.upload.zip` | 首次启动 | 执行一次 `dsh plugin --profile web add --offline <bootstrap URL>` |
+| **首次发布（从 0 到 1）** | `pnpm keygen` + `pnpm build:deploy` | `dist/deploy/` | 启动加固后登录管理台，上传并发布 `uploads/*.upload.zip` | 首次启动 | 在 DSH 桌面端插件管理中填入引导包 URL 安装一次 |
 | **增量发能力（官方）** | 升能力版本号 → `pnpm build <目标>` | `dist/capabilities/<目标>/<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
 | **增量发能力（第三方）** | `pnpm import:ui` / `import:tui`（或 `cap:init` + `cap:pack`）→ `pnpm cap:inspect` | `<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
 | **增量发管理台 / 服务端** | `pnpm build:deploy --no-uploads` | `dist/deploy/` | 先在线备份 → 停服 → **保留 `data/` 与私钥/脚本配置**，整目录替换 `app/` → 启动 | 短暂重启 | **无感知** |
@@ -25,19 +25,15 @@
 # 1) 生成 Ed25519 目录签名密钥对（仅首次；无需系统安装 OpenSSL）
 pnpm keygen ./keys
 
-# 2) 构建能力中心核心与首次引导包，并把终端实际访问地址写进引导包
+# 2) 一键全量构建核心、引导包、全部官方能力，并生成 Linux 免依赖服务端部署包
+#    自动带入 uploads/*.upload.zip 与 data/bootstrap/dsh-cc-bootstrap-<版本>.tgz
 CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
   CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE="$PWD/keys/catalog-public.pem" \
-  pnpm build center
-
-# 3) 构建需要分发的官方能力（构建期依赖优先命中 .cache/deps/，首次无缓存时按需拉取并校验哈希）
-pnpm build all
-
-# 4) 生成 Linux 免依赖服务端部署包（自动带入 uploads/*.upload.zip 与 data/bootstrap/*.tgz）
-pnpm build:deploy         # 输出在 dist/deploy/
+  pnpm build:deploy         # 输出在 dist/deploy/
 ```
 
-> - 引导包生成在 `dist/capabilities/center/packages/dsh-cc-bootstrap-<版本>.tgz`，已自动拷入部署包的 `data/bootstrap/`。
+> - 引导包生成在 `dist/capabilities/center/dsh-cc-bootstrap-<版本>.tgz`，已自动拷入部署包的 `data/bootstrap/`。
+> - 若只需单独升级管理台服务端（不重打能力），可使用 `pnpm build:deploy --no-uploads`；若需复用已有 `dist/capabilities/` 产物，可加 `--skip-build`。
 > - 如需在首次上线时一并带上第三方能力，可提前用 `pnpm import:ui` 或 `pnpm import:tui` 打好 `.upload.zip` 放入部署包的 `uploads/` 目录。
 
 ### 2. 拷贝到内网 Linux 服务器启动并加固
@@ -121,7 +117,7 @@ dsh plugin --profile web add --offline https://capabilities.intranet.example/boo
 - **场景 B：引导壳变更或刷新新机装机包（改了 `apps/dsh-plugin/bootstrap/` 或需更新默认内置地址/公钥）**
   1. 在 `apps/dsh-plugin/bootstrap/package.json`（及按需同步 `core/manifest.json`）递增版本；
   2. 携带 `CAPABILITY_CENTER_CATALOG_URL`（及可选公钥/反馈邮箱环境变量）运行 `pnpm build center`；
-  3. 登录管理台「概览」页，在引导包卡片点击 **「上传新引导包 (.tgz)」**，上传 `dist/capabilities/center/packages/dsh-cc-bootstrap-<版本>.tgz`；
+  3. 登录管理台「概览」页，在引导包卡片点击 **「上传新引导包 (.tgz)」**，上传 `dist/capabilities/center/dsh-cc-bootstrap-<版本>.tgz`；
   4. **新接入终端**直接通过 `/bootstrap/dsh-cc-bootstrap-<版本>.tgz` 安装最新版；**存量终端**仅在确实需要引导壳本身的新宿主特性时，才需重新执行一次 `dsh plugin --profile web add --offline https://capabilities.intranet.example/bootstrap/dsh-cc-bootstrap-<版本>.tgz`（已有核心状态与本地账本保留）。
 
 ---

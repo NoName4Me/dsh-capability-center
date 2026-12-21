@@ -30,9 +30,12 @@ async function previewFeedbackEmail() {
 
 const { version } = JSON.parse(await readProjectFile('../apps/dsh-plugin/core/manifest.json'))
 const core = { activeVersion: version, version }
-const pages = readZip(await readProjectFile(
-  `../dist/capabilities/center/core/dsh-cc-core-${version}.zip`,
+const uploadEntries = readZip(await readProjectFile(
+  `../dist/capabilities/center/dsh-cc-core-${version}.upload.zip`,
 ))
+const coreZipBytes = uploadEntries.get(`payload/dsh-cc-core-${version}.zip`)
+if (!coreZipBytes) throw new Error(`上传包中缺少 payload/dsh-cc-core-${version}.zip`)
+const pages = readZip(coreZipBytes)
 const catalogBase = normalizeServerUrl(process.env.CAPABILITY_CENTER_CATALOG_URL || 'http://127.0.0.1:8780/')
 const catalogUrl = new URL('catalog.json', catalogBase)
 const feedbackEmail = await previewFeedbackEmail()

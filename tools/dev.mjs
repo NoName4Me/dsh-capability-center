@@ -219,7 +219,7 @@ export function releaseLock(path = lockPath, pid = process.pid) {
 }
 
 async function contentAddressedBootstrap(version) {
-  const source = join(root, 'dist', 'capabilities', 'center', 'packages', `dsh-cc-bootstrap-${version}.tgz`)
+  const source = join(root, 'dist', 'capabilities', 'center', `dsh-cc-bootstrap-${version}.tgz`)
   const bytes = await readFile(source)
   const hash = createHash('sha256').update(bytes).digest('hex')
   await mkdir(packagesRoot, { recursive: true })
@@ -459,7 +459,7 @@ async function main() {
       await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'package.json'), 'utf8'),
     ).version
     const bootstrapFilename = `dsh-cc-bootstrap-${bootstrapVersion}.tgz`
-    const bootstrapSourcePath = join(root, 'dist', 'capabilities', 'center', 'packages', bootstrapFilename)
+    const bootstrapSourcePath = join(root, 'dist', 'capabilities', 'center', bootstrapFilename)
     const bootstrapPath = await contentAddressedBootstrap(bootstrapVersion)
     if (shuttingDown) return
 

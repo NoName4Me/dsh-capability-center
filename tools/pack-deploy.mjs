@@ -11,8 +11,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const builtins = new Set(builtinModules)
 const args = process.argv.slice(2)
 
-// 默认带上上传包，便于一台机器完成"分发 + 上传发布"；用 --no-uploads 可只打运行时。
+// 默认先执行全量构建并附带上传包与引导包，一键产出最新部署包；
+// 用 --no-uploads 仅打管理台服务端运行时，用 --skip-build 复用已有 dist/capabilities/ 产物。
 const withUploads = !args.includes('--no-uploads')
+const skipBuild = args.includes('--skip-build')
 const skipCheck = args.includes('--skip-check')
 const launcher = 'start.sh'
 
@@ -48,6 +50,13 @@ function buildAdmin() {
     vite, 'build', '--config', join(root, 'vite.config.mjs'),
   ], { cwd: root, env: { ...process.env, VITE_TARGET: 'admin' }, encoding: 'utf8', stdio: 'inherit' })
   if (result.status !== 0) throw new Error('管理台前端构建失败')
+}
+
+function buildAllCapabilities() {
+  const result = spawnSync(process.execPath, [
+    join(root, 'tools', 'build.mjs'), 'all',
+  ], { cwd: root, env: process.env, encoding: 'utf8', stdio: 'inherit' })
+  if (result.status !== 0) throw new Error('能力与引导包全量构建失败')
 }
 
 async function bundleEntry(entryPoint, outfile) {
@@ -102,12 +111,10 @@ function readme({ files, uploads }) {
     uploads ? '  本包已附带 uploads/ 目录，可直接上传其中的 ZIP。' : '  上传包请单独复制到本机。',
     '',
     '四、终端安装',
-    '  引导插件已放在 data/bootstrap/，可直接通过 URL 安装，无需拷贝文件：',
-    '    dsh plugin --profile web add --offline http://<本机IP>:8780/bootstrap/dsh-cc-bootstrap-<版本>.tgz',
+    '  引导插件已放在 data/bootstrap/，启动后可直接在 DSH 桌面端插件管理中填入以下 URL 安装：',
+    '    http://<本机IP>:8780/bootstrap/dsh-cc-bootstrap-<版本>.tgz',
+    '  也可在管理台「概览」页一键复制插件地址或下载 .tgz 本地导入。',
     '  可访问 /bootstrap-index.json 查看当前可用的引导包版本。',
-    '  若目标机无法访问该地址，再退回到本地拷贝方式：',
-    '    dsh plugin --profile web add --offline <绝对路径>/dsh-cc-bootstrap-<版本>.tgz',
-    '  首次以 URL 方式安装时应断网并清空 pnpm 缓存，确认不会回源公网。',
     '  DSH 运行时不需要管理员令牌。',
     '',
     '五、本包的安全边界（内网联调用途）',
@@ -173,7 +180,12 @@ async function selfCheck(dir) {
 
 async function main() {
   console.log('目标平台：linux')
-  buildAdmin()
+  if (withUploads && !skipBuild) {
+    console.log('正在全量构建能力、核心与引导包...')
+    buildAllCapabilities()
+  } else {
+    buildAdmin()
+  }
 
   const outRoot = join(root, 'dist', 'deploy')
   const appRoot = join(outRoot, 'app')
@@ -244,7 +256,7 @@ async function copyUploads(outRoot) {
 }
 
 async function copyBootstrap(outRoot) {
-  const source = join(root, 'dist', 'capabilities', 'center', 'packages')
+  const source = join(root, 'dist', 'capabilities', 'center')
   if (!existsSync(source)) return false
   const name = (await readdir(source)).find(file => /^dsh-cc-bootstrap-.*\.tgz$/u.test(file))
   if (!name) return false

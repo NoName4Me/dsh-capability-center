@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "exec node --env-file-if-exists=.env tools/dev.mjs",
     "build": "node --env-file-if-exists=.env tools/build.mjs",
-    "build:deploy": "node tools/pack-deploy.mjs",
+    "build:deploy": "node --env-file-if-exists=.env tools/pack-deploy.mjs",
     "import:ui": "node tools/cli/cli.js import-ui",
     "import:tui": "node tools/cli/cli.js import",
     "keygen": "node tools/cli/cli.js keygen",

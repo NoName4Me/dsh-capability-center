@@ -87,15 +87,18 @@ function targetPaths(name) {
       dist,
       packages: join(dist, 'packages'),
       coreDirectory: join(dist, 'core'),
+      bootstrapDir: join(dist, 'packages'),
       work: join(root, '.cache', 'build', 'fixtures'),
     }
   }
   const dist = join(independentBase, name)
+  const work = join(workBase, name)
   return {
     dist,
-    packages: join(dist, 'packages'),
-    coreDirectory: join(dist, 'core'),
-    work: join(workBase, name),
+    packages: join(work, 'packages'),
+    coreDirectory: join(work, 'core'),
+    bootstrapDir: dist,
+    work,
   }
 }
 
@@ -182,6 +185,7 @@ async function prepareTarget(ctx) {
   await rm(ctx.work, { recursive: true, force: true })
   await mkdir(ctx.work, { recursive: true })
   await rm(ctx.dist, { recursive: true, force: true })
+  await mkdir(ctx.dist, { recursive: true })
   await mkdir(ctx.packages, { recursive: true })
   await mkdir(ctx.coreDirectory, { recursive: true })
 }
@@ -276,12 +280,12 @@ async function buildCenter(ctx) {
     const catalogUrl = normalizeServerUrl(configuredCatalogUrl)
     await writeFile(join(bootstrapPack, 'catalog-config.json'), JSON.stringify({ catalogUrl }) + '\n')
   }
-  const packedBootstrap = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', ctx.packages], {
+  const packedBootstrap = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', ctx.bootstrapDir], {
     cwd: bootstrapPack,
   }))[0]
   if (typeof packedBootstrap?.filename !== 'string') throw new Error('Bootstrap npm pack returned no filename')
 
-  return { coreZip, packedBootstrap }
+  return { coreZip, packedBootstrap, bootstrapPath: join(ctx.bootstrapDir, packedBootstrap.filename) }
 }
 
 async function buildPluginCapability(ctx, entry) {
@@ -427,6 +431,7 @@ if (!fixtures) {
     await prepareTarget(ctx)
     if (name === 'center') {
       const result = await buildCenter(ctx)
+      console.log('引导插件包：' + result.bootstrapPath)
       const item = { id: 'dsh-cc-core', type: 'core', version, artifact: {} }
       await uploadZip(ctx, item, [[item.artifact, result.coreZip]])
     } else {
