@@ -386,7 +386,6 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       console.log(`能力中心插件包地址: ${bootstrapUrl}`)
       if(lan)console.log(`本机插件包地址: ${localBootstrapUrl}`)
       console.log(`能力中心插件包文件: ${bootstrapFile}`)
-      console.log(`终端命令行安装: dsh plugin --profile web add --offline ${bootstrapUrl}`)
     }else{
       console.log(`提示: 未在 ${join(dataRoot,'bootstrap')} 下发现 dsh-cc-bootstrap-*.tgz 引导插件包`)
     }

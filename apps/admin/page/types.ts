@@ -37,20 +37,47 @@ export interface DownloadStats {
   byVersion: { id: string; version: string; count: number; last_at: string }[]
 }
 
+export interface DailyTelemetryPoint {
+  date: string
+  calls: number
+  errors: number
+  sessions?: number
+  activeTerminals: number
+}
+
 export interface TelemetryOverview {
   totalTerminals: number
+  activeTerminals24h?: number
   activeTerminals7d: number
   activeTerminals30d: number
+  newTerminals7d?: number
   recoveryRequiredCount: number
+  callsToday?: number
+  errorsToday?: number
   totalCalls7d: number
   totalErrors7d: number
+  totalSessions7d?: number
+  totalCallsPrev7d?: number
   totalCalls30d: number
   totalErrors30d: number
+  totalSessions30d?: number
+  totalFailures7d?: number
+  installationSummary?: {
+    totalInstalls: number
+    enabledInstalls: number
+    healthyInstalls: number
+    disabledInstalls: number
+    unhealthyInstalls: number
+    avgInstallsPerTerminal: number
+  }
+  unhealthyByCapability?: { itemId: string; terminals: number; restartRequired: number }[]
   platforms: { key: string; count: number }[]
   dshVersions: { version: string; count: number }[]
   coreVersions: { version: string; count: number }[]
+  bootstrapVersions?: { version: string; count: number }[]
   topFailures7d: { itemId: string; action: string; code: string; count: number; terminals: number }[]
-  dailyCalls: { date: string; calls: number; errors: number; activeTerminals: number }[]
+  dailyCalls: DailyTelemetryPoint[]
+  dailyCalls30d?: DailyTelemetryPoint[]
   generatedAt: string
 }
 

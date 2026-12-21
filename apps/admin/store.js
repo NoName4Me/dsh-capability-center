@@ -393,19 +393,26 @@ export class Store {
     return result
   }
   telemetryOverview({ now = Date.now() } = {}){
+    const since24hIso=isoDaysAgo(1,now)
     const since7dIso=isoDaysAgo(7,now)
     const since30dIso=isoDaysAgo(30,now)
+    const todayDate=dateDaysAgo(0,now)
     const since7dDate=dateDaysAgo(6,now)
-    const since14dDate=dateDaysAgo(13,now)
+    const prev7dStartDate=dateDaysAgo(13,now)
     const since30dDate=dateDaysAgo(29,now)
 
     const totalTerminals=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals').get()?.c??0)
+    const activeTerminals24h=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE last_seen>=?').get(since24hIso)?.c??0)
     const activeTerminals7d=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE last_seen>=?').get(since7dIso)?.c??0)
     const activeTerminals30d=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE last_seen>=?').get(since30dIso)?.c??0)
+    const newTerminals7d=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE first_seen>=?').get(since7dIso)?.c??0)
     const recoveryRequiredCount=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminals WHERE recovery_required=1 AND last_seen>=?').get(since30dIso)?.c??0)
 
-    const usage7d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors FROM usage_daily WHERE date>=?').get(since7dDate)
-    const usage30d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors FROM usage_daily WHERE date>=?').get(since30dDate)
+    const usageToday=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors, COALESCE(SUM(sessions),0) AS sessions FROM usage_daily WHERE date=?').get(todayDate)
+    const usage7d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors, COALESCE(SUM(sessions),0) AS sessions FROM usage_daily WHERE date>=?').get(since7dDate)
+    const usagePrev7d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors, COALESCE(SUM(sessions),0) AS sessions FROM usage_daily WHERE date>=? AND date<?').get(prev7dStartDate,since7dDate)
+    const usage30d=this.db.prepare('SELECT COALESCE(SUM(calls),0) AS calls, COALESCE(SUM(errors),0) AS errors, COALESCE(SUM(sessions),0) AS sessions FROM usage_daily WHERE date>=?').get(since30dDate)
+    const totalFailures7d=Number(this.db.prepare('SELECT COUNT(*) AS c FROM terminal_failures WHERE at>=?').get(since7dIso)?.c??0)
 
     const platforms=this.db.prepare(
       "SELECT platform || '/' || arch AS key, COUNT(*) AS count FROM terminals WHERE last_seen>=? GROUP BY platform, arch ORDER BY count DESC, key ASC",
@@ -419,6 +426,45 @@ export class Store {
       'SELECT core AS version, COUNT(*) AS count FROM terminals WHERE last_seen>=? GROUP BY core ORDER BY count DESC, core DESC',
     ).all(since30dIso).map(r=>({version:r.version,count:Number(r.count)}))
 
+    const bootstrapVersions=this.db.prepare(
+      'SELECT bootstrap AS version, COUNT(*) AS count FROM terminals WHERE last_seen>=? GROUP BY bootstrap ORDER BY count DESC, bootstrap DESC',
+    ).all(since30dIso).map(r=>({version:r.version,count:Number(r.count)}))
+
+    const installAgg=this.db.prepare(
+      `SELECT COUNT(*) AS totalInstalls,
+              COALESCE(SUM(CASE WHEN ti.enabled=1 THEN 1 ELSE 0 END),0) AS enabledInstalls,
+              COALESCE(SUM(CASE WHEN ti.enabled=1 AND ti.health='ready' THEN 1 ELSE 0 END),0) AS healthyInstalls,
+              COALESCE(SUM(CASE WHEN ti.enabled=0 OR ti.health='disabled' THEN 1 ELSE 0 END),0) AS disabledInstalls,
+              COALESCE(SUM(CASE WHEN ti.enabled=1 AND ti.health NOT IN ('ready','disabled') THEN 1 ELSE 0 END),0) AS unhealthyInstalls
+       FROM terminal_items ti
+       JOIN terminals t ON t.id = ti.terminal_id
+       WHERE t.last_seen>=?`,
+    ).get(since30dIso)
+    const totalInstalls=Number(installAgg?.totalInstalls??0)
+    const installationSummary={
+      totalInstalls,
+      enabledInstalls:Number(installAgg?.enabledInstalls??0),
+      healthyInstalls:Number(installAgg?.healthyInstalls??0),
+      disabledInstalls:Number(installAgg?.disabledInstalls??0),
+      unhealthyInstalls:Number(installAgg?.unhealthyInstalls??0),
+      avgInstallsPerTerminal:activeTerminals30d>0?Number((totalInstalls/activeTerminals30d).toFixed(1)):0,
+    }
+
+    const unhealthyByCapability=this.db.prepare(
+      `SELECT ti.item_id AS itemId,
+              COUNT(DISTINCT ti.terminal_id) AS terminals,
+              COALESCE(SUM(CASE WHEN ti.health='restart-required' THEN 1 ELSE 0 END),0) AS restartRequired
+       FROM terminal_items ti
+       JOIN terminals t ON t.id = ti.terminal_id
+       WHERE t.last_seen>=? AND ti.enabled=1 AND ti.health NOT IN ('ready','disabled')
+       GROUP BY ti.item_id
+       ORDER BY terminals DESC, ti.item_id ASC LIMIT 6`,
+    ).all(since30dIso).map(r=>({
+      itemId:r.itemId,
+      terminals:Number(r.terminals??0),
+      restartRequired:Number(r.restartRequired??0),
+    }))
+
     const topFailures7d=this.db.prepare(
       `SELECT item_id AS itemId, action, code, COUNT(*) AS count, COUNT(DISTINCT terminal_id) AS terminals
        FROM terminal_failures WHERE at>=?
@@ -428,31 +474,50 @@ export class Store {
 
     const dailyMap=new Map()
     for(const row of this.db.prepare(
-      `SELECT date, SUM(calls) AS calls, SUM(errors) AS errors, COUNT(DISTINCT terminal_id) AS activeTerminals
+      `SELECT date, SUM(calls) AS calls, SUM(errors) AS errors, SUM(sessions) AS sessions, COUNT(DISTINCT terminal_id) AS activeTerminals
        FROM usage_daily WHERE date>=? GROUP BY date ORDER BY date ASC`,
-    ).all(since14dDate)){
-      dailyMap.set(row.date,{date:row.date,calls:Number(row.calls??0),errors:Number(row.errors??0),activeTerminals:Number(row.activeTerminals??0)})
+    ).all(since30dDate)){
+      dailyMap.set(row.date,{
+        date:row.date,
+        calls:Number(row.calls??0),
+        errors:Number(row.errors??0),
+        sessions:Number(row.sessions??0),
+        activeTerminals:Number(row.activeTerminals??0),
+      })
     }
-    const dailyCalls=[]
-    for(let offset=13;offset>=0;offset-=1){
+    const dailyCalls30d=[]
+    for(let offset=29;offset>=0;offset-=1){
       const date=dateDaysAgo(offset,now)
-      dailyCalls.push(dailyMap.get(date)??{date,calls:0,errors:0,activeTerminals:0})
+      dailyCalls30d.push(dailyMap.get(date)??{date,calls:0,errors:0,sessions:0,activeTerminals:0})
     }
+    const dailyCalls=dailyCalls30d.slice(-14)
 
     return {
       totalTerminals,
+      activeTerminals24h,
       activeTerminals7d,
       activeTerminals30d,
+      newTerminals7d,
       recoveryRequiredCount,
+      callsToday:Number(usageToday?.calls??0),
+      errorsToday:Number(usageToday?.errors??0),
       totalCalls7d:Number(usage7d?.calls??0),
       totalErrors7d:Number(usage7d?.errors??0),
+      totalSessions7d:Number(usage7d?.sessions??0),
+      totalCallsPrev7d:Number(usagePrev7d?.calls??0),
       totalCalls30d:Number(usage30d?.calls??0),
       totalErrors30d:Number(usage30d?.errors??0),
+      totalSessions30d:Number(usage30d?.sessions??0),
+      totalFailures7d,
+      installationSummary,
+      unhealthyByCapability,
       platforms,
       dshVersions,
       coreVersions,
+      bootstrapVersions,
       topFailures7d,
       dailyCalls,
+      dailyCalls30d,
       generatedAt:new Date(now).toISOString(),
     }
   }
