@@ -497,7 +497,7 @@
     .architecture-map {
       display: block;
       width: 100%;
-      min-width: 760px;
+      min-width: 820px;
       height: auto;
       background:
         linear-gradient(var(--border) 1px, transparent 1px),
@@ -506,16 +506,36 @@
       background-position: -1px -1px;
     }
     .arch-zone { fill: color-mix(in srgb, var(--surface-2) 78%, transparent); stroke: var(--border); }
-    .arch-label { fill: var(--muted); font: 10px var(--font); font-weight: 650; letter-spacing: .04em; }
-    .arch-edge { fill: none; stroke: var(--border-strong); stroke-width: 1.4; marker-end: url(#arrow); }
-    .arch-edge.return { stroke-dasharray: 5 5; marker-end: none; }
-    .arch-edge-label { fill: var(--muted); font: 9px var(--font); }
+    .arch-legend { fill: color-mix(in srgb, var(--surface) 88%, var(--surface-2)); stroke: var(--border); stroke-dasharray: 4 3; }
+    .arch-note-strip { fill: color-mix(in srgb, var(--surface) 82%, transparent); stroke: var(--border); stroke-dasharray: 3 3; }
+    .arch-label { fill: var(--muted); font: 650 10.5px var(--font); letter-spacing: .04em; }
+    .arch-edge {
+      fill: none;
+      stroke: color-mix(in srgb, var(--muted) 72%, var(--border-strong));
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .arch-edge.optional { stroke-dasharray: 4 4; }
+    .arch-edge-dot { fill: color-mix(in srgb, var(--muted) 72%, var(--border-strong)); }
+    .arch-edge-label {
+      fill: var(--text-2);
+      font: 500 9.5px var(--font);
+      paint-order: stroke;
+      stroke: var(--surface);
+      stroke-width: 4px;
+      stroke-linejoin: round;
+    }
     .arch-node { cursor: pointer; outline: none; }
-    .arch-node rect { fill: var(--surface); stroke: var(--border-strong); transition: fill .16s, stroke .16s; }
+    .arch-node rect { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.1; transition: fill .16s, stroke .16s; }
     .arch-node:hover rect, .arch-node:focus-visible rect { stroke: var(--primary); }
-    .arch-node.is-selected rect { fill: var(--primary-soft); stroke: var(--primary); stroke-width: 1.6; }
-    .arch-node-title { fill: var(--text); font: 650 11px var(--font); pointer-events: none; }
-    .arch-node-sub { fill: var(--muted); font: 8.5px var(--font); pointer-events: none; }
+    .arch-node.is-selected rect { fill: var(--primary-soft); stroke: var(--primary); stroke-width: 1.7; }
+    .arch-node-title { fill: var(--text); font: 650 12px var(--font); pointer-events: none; }
+    .arch-node-cmd { fill: var(--primary); font: 500 9.5px var(--mono); pointer-events: none; }
+    .arch-node-sub { fill: var(--muted); font: 9.5px var(--font); pointer-events: none; }
+    .arch-legend-text { fill: var(--text-2); font: 9.5px var(--font); }
+    .arch-legend-muted { fill: var(--muted); font: 9.5px var(--font); }
+    .arch-divider { stroke: var(--border); stroke-width: 1; }
     .detail-card { display: flex; min-height: 100%; flex-direction: column; }
     .detail-card .card-body { flex: 1; }
     .detail-icon {
@@ -1356,83 +1376,133 @@
             <article class="card architecture-card">
               <div class="card-head"><strong>一体部署拓扑</strong><span class="tag blue">HTTP(S)</span></div>
               <div class="diagram-scroll">
-                <svg class="architecture-map" viewBox="0 0 920 500" role="img" aria-label="能力中心一体部署架构图">
+                <svg class="architecture-map" viewBox="0 0 1020 508" role="img" aria-label="能力中心一体部署架构图">
                   <defs>
-                    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--border-strong)"></path>
+                    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="color-mix(in srgb, var(--muted) 72%, var(--border-strong))"></path>
                     </marker>
                   </defs>
 
-                  <rect class="arch-zone" x="20" y="28" width="250" height="442" rx="14"></rect>
-                  <rect class="arch-zone" x="318" y="28" width="270" height="442" rx="14"></rect>
-                  <rect class="arch-zone" x="636" y="28" width="264" height="442" rx="14"></rect>
-                  <text class="arch-label" x="36" y="50">界面与客户端</text>
-                  <text class="arch-label" x="334" y="50">一体服务</text>
-                  <text class="arch-label" x="652" y="50">终端运行时</text>
+                  <!-- Zones -->
+                  <rect class="arch-zone" x="16" y="16" width="208" height="262" rx="14"></rect>
+                  <text class="arch-label" x="32" y="40">01 能力生产 · 构建机</text>
 
-                  <path class="arch-edge" d="M150 120 V146"></path>
-                  <path class="arch-edge" d="M245 150 H350"></path>
-                  <path class="arch-edge" d="M245 282 H335"></path>
-                  <path class="arch-edge" d="M545 150 H600 V190 H670"></path>
-                  <path class="arch-edge" d="M588 282 H670"></path>
-                  <path class="arch-edge return" d="M670 336 H600 V310 H545"></path>
-                  <path class="arch-edge" d="M790 250 V282"></path>
-                  <text class="arch-edge-label" x="158" y="137">生成 ZIP</text>
-                  <text class="arch-edge-label" x="276" y="142">上传 ZIP</text>
-                  <text class="arch-edge-label" x="276" y="274">读取目录</text>
-                  <text class="arch-edge-label" x="552" y="140">生成目录</text>
-                  <text class="arch-edge-label" x="600" y="274">下载制品</text>
+                  <rect class="arch-legend" x="16" y="294" width="208" height="198" rx="14"></rect>
+                  <text class="arch-label" x="32" y="318">图例与交付约定</text>
+                  <path class="arch-edge" d="M 32 342 H 66" marker-end="url(#arrow)"></path>
+                  <text class="arch-legend-text" x="74" y="345">主数据与发布链路</text>
+                  <path class="arch-edge optional" d="M 32 368 H 66" marker-end="url(#arrow)"></path>
+                  <text class="arch-legend-text" x="74" y="371">按需调用（显式触发）</text>
+                  <line class="arch-divider" x1="32" y1="390" x2="208" y2="390"></line>
+                  <text class="arch-legend-muted" x="32" y="413">• 自研与第三方导入统一产出</text>
+                  <text class="arch-legend-muted" x="42" y="429">标准离线 .upload.zip 上传包</text>
+                  <text class="arch-legend-muted" x="32" y="454">• 构建期闭合全部运行依赖，</text>
+                  <text class="arch-legend-muted" x="42" y="470">内网终端零私服访问</text>
 
-                  <g class="arch-node" data-node="importer" tabindex="0" role="button" aria-label="导入工具链">
-                    <rect x="55" y="62" width="190" height="58" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="87">导入工具链 TUI / GUI</text>
-                    <text class="arch-node-sub" x="75" y="106">import:ui / import:tui</text>
+                  <rect class="arch-zone" x="328" y="16" width="328" height="476" rx="14"></rect>
+                  <text class="arch-label" x="344" y="40">02 一体服务 · 内网服务器</text>
+                  <rect class="arch-note-strip" x="344" y="428" width="296" height="44" rx="9"></rect>
+                  <text class="arch-legend-text" x="492" y="446" text-anchor="middle">单进程同源托管 · 零外部运行时依赖</text>
+                  <text class="arch-legend-muted" x="492" y="462" text-anchor="middle">生产由前置反向代理提供 HTTPS 与访问控制</text>
+
+                  <rect class="arch-zone" x="760" y="16" width="244" height="476" rx="14"></rect>
+                  <text class="arch-label" x="776" y="40">03 内网 DSH 终端</text>
+
+                  <!-- Edges (strictly aligned to node boundaries & centers) -->
+                  <!-- 1. builder + importer -> admin -->
+                  <path class="arch-edge" d="M 208 96 H 367" marker-end="url(#arrow)"></path>
+                  <path class="arch-edge" d="M 208 218 H 244 V 96"></path>
+                  <circle class="arch-edge-dot" cx="244" cy="96" r="3"></circle>
+                  <text class="arch-edge-label" x="286" y="86" text-anchor="middle">上传 .upload.zip</text>
+
+                  <!-- 2. admin -> service -->
+                  <path class="arch-edge" d="M 492 136 V 187" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="502" y="165">管理 API</text>
+
+                  <!-- 3. service <-> store & service -> catalog -->
+                  <path class="arch-edge" d="M 415 265 V 321" marker-start="url(#arrow)" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="405" y="297" text-anchor="end">读写数据</text>
+
+                  <path class="arch-edge" d="M 569 264 V 321" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="579" y="297">签发目录</text>
+
+                  <!-- 4. service -> core (artifacts) & catalog -> core (signed catalog) -->
+                  <path class="arch-edge" d="M 616 226 H 680 V 318 H 779" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="690" y="276">下载制品</text>
+
+                  <path class="arch-edge" d="M 640 364 H 779" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="708" y="354" text-anchor="middle">同步签名目录</text>
+
+                  <!-- 5. DSH terminal internal flows -->
+                  <path class="arch-edge optional" d="M 882 166 V 119" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="892" y="146">按需 AI 筛选</text>
+
+                  <path class="arch-edge" d="M 882 237 V 297" marker-start="url(#arrow)" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="892" y="271">浏览 / 安装 / 回退</text>
+
+                  <path class="arch-edge" d="M 882 384 V 421" marker-end="url(#arrow)"></path>
+                  <text class="arch-edge-label" x="892" y="406">宿主安装与激活</text>
+
+                  <!-- Nodes: Zone 1 -->
+                  <g class="arch-node" data-node="builder" tabindex="0" role="button" aria-label="自研与官方构建">
+                    <rect x="32" y="56" width="176" height="80" rx="9"></rect>
+                    <text class="arch-node-title" x="120" y="81" text-anchor="middle">自研与官方构建</text>
+                    <text class="arch-node-cmd" x="120" y="100" text-anchor="middle">pnpm build / cap:pack</text>
+                    <text class="arch-node-sub" x="120" y="118" text-anchor="middle">官方能力、自研包、核心包</text>
                   </g>
+                  <g class="arch-node" data-node="importer" tabindex="0" role="button" aria-label="第三方能力导入">
+                    <rect x="32" y="178" width="176" height="80" rx="9"></rect>
+                    <text class="arch-node-title" x="120" y="203" text-anchor="middle">第三方能力导入</text>
+                    <text class="arch-node-cmd" x="120" y="222" text-anchor="middle">import:ui / import:tui</text>
+                    <text class="arch-node-sub" x="120" y="240" text-anchor="middle">外部包转离线 .upload.zip</text>
+                  </g>
+
+                  <!-- Nodes: Zone 2 -->
                   <g class="arch-node" data-node="admin" tabindex="0" role="button" aria-label="管理台">
-                    <rect x="55" y="146" width="190" height="64" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="173">管理台</text>
-                    <text class="arch-node-sub" x="75" y="193">上传、检查、发布、撤回</text>
+                    <rect x="368" y="56" width="248" height="80" rx="9"></rect>
+                    <text class="arch-node-title" x="492" y="89" text-anchor="middle">管理台</text>
+                    <text class="arch-node-sub" x="492" y="110" text-anchor="middle">上传、校验、发布、下架、删除草稿</text>
+                  </g>
+                  <g class="arch-node is-selected" data-node="service" tabindex="0" role="button" aria-label="Node 一体服务">
+                    <rect x="368" y="188" width="248" height="76" rx="9"></rect>
+                    <text class="arch-node-title" x="492" y="219" text-anchor="middle">Node 一体服务</text>
+                    <text class="arch-node-sub" x="492" y="240" text-anchor="middle">管理 API、公开目录、制品下载</text>
+                  </g>
+                  <g class="arch-node" data-node="store" tabindex="0" role="button" aria-label="SQLite + 本地文件">
+                    <rect x="344" y="322" width="142" height="84" rx="9"></rect>
+                    <text class="arch-node-title" x="415" y="350" text-anchor="middle">SQLite + 本地文件</text>
+                    <text class="arch-node-sub" x="415" y="371" text-anchor="middle">状态、上传原件</text>
+                    <text class="arch-node-sub" x="415" y="388" text-anchor="middle">不可变制品与备份</text>
+                  </g>
+                  <g class="arch-node" data-node="catalog" tabindex="0" role="button" aria-label="目录与签名">
+                    <rect x="498" y="322" width="142" height="84" rx="9"></rect>
+                    <text class="arch-node-title" x="569" y="350" text-anchor="middle">目录与签名</text>
+                    <text class="arch-node-sub" x="569" y="371" text-anchor="middle">revision / SHA-256</text>
+                    <text class="arch-node-sub" x="569" y="388" text-anchor="middle">Ed25519 签名索引</text>
+                  </g>
+
+                  <!-- Nodes: Zone 3 -->
+                  <g class="arch-node" data-node="llm" tabindex="0" role="button" aria-label="DSH 默认模型">
+                    <rect x="780" y="56" width="204" height="62" rx="9"></rect>
+                    <text class="arch-node-title" x="882" y="82" text-anchor="middle">DSH 默认模型</text>
+                    <text class="arch-node-sub" x="882" y="102" text-anchor="middle">仅 AI 筛选显式提交时调用</text>
                   </g>
                   <g class="arch-node" data-node="center" tabindex="0" role="button" aria-label="能力中心页面">
-                    <rect x="55" y="254" width="190" height="66" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="281">能力中心页面</text>
-                    <text class="arch-node-sub" x="75" y="301">发现、安装、AI 筛选</text>
-                  </g>
-
-                  <g class="arch-node is-selected" data-node="service" tabindex="0" role="button" aria-label="一体服务">
-                    <rect x="350" y="80" width="190" height="72" rx="9"></rect>
-                    <text class="arch-node-title" x="370" y="108">Node 一体服务</text>
-                    <text class="arch-node-sub" x="370" y="128">管理 API、目录、制品下载</text>
-                  </g>
-                  <g class="arch-node" data-node="store" tabindex="0" role="button" aria-label="持久数据">
-                    <rect x="350" y="245" width="190" height="72" rx="9"></rect>
-                    <text class="arch-node-title" x="370" y="273">SQLite + 本地文件</text>
-                    <text class="arch-node-sub" x="370" y="293">状态、上传原件、不可变制品</text>
-                  </g>
-
-                  <g class="arch-node" data-node="catalog" tabindex="0" role="button" aria-label="目录与签名">
-                    <rect x="680" y="190" width="180" height="72" rx="9"></rect>
-                    <text class="arch-node-title" x="700" y="218">目录与签名</text>
-                    <text class="arch-node-sub" x="700" y="238">revision、SHA-256、Ed25519</text>
+                    <rect x="780" y="166" width="204" height="70" rx="9"></rect>
+                    <text class="arch-node-title" x="882" y="195" text-anchor="middle">能力中心页面</text>
+                    <text class="arch-node-sub" x="882" y="216" text-anchor="middle">发现、安装、升级、AI 筛选</text>
                   </g>
                   <g class="arch-node" data-node="core" tabindex="0" role="button" aria-label="DSH 终端核心">
-                    <rect x="680" y="315" width="180" height="72" rx="9"></rect>
-                    <text class="arch-node-title" x="700" y="343">DSH 终端核心</text>
-                    <text class="arch-node-sub" x="700" y="363">同步、校验、安装与回滚</text>
+                    <rect x="780" y="298" width="204" height="86" rx="9"></rect>
+                    <text class="arch-node-title" x="882" y="326" text-anchor="middle">DSH 终端核心</text>
+                    <text class="arch-node-sub" x="882" y="347" text-anchor="middle">同步目录、校验摘要与签名</text>
+                    <text class="arch-node-sub" x="882" y="365" text-anchor="middle">下载安装、热更新与回滚</text>
                   </g>
-                  <g class="arch-node" data-node="host" tabindex="0" role="button" aria-label="DSH 宿主">
-                    <rect x="680" y="405" width="180" height="54" rx="9"></rect>
-                    <text class="arch-node-title" x="700" y="430">DSH 宿主与运行时</text>
-                    <text class="arch-node-sub" x="700" y="447">pluginManager、Skill、venv</text>
+                  <g class="arch-node" data-node="host" tabindex="0" role="button" aria-label="DSH 宿主与运行时">
+                    <rect x="780" y="422" width="204" height="54" rx="9"></rect>
+                    <text class="arch-node-title" x="882" y="445" text-anchor="middle">DSH 宿主与运行时</text>
+                    <text class="arch-node-sub" x="882" y="463" text-anchor="middle">pluginManager、Skill、venv</text>
                   </g>
-                  <path class="arch-edge" d="M770 387 V405"></path>
-
-                  <g class="arch-node" data-node="llm" tabindex="0" role="button" aria-label="DSH 默认模型">
-                    <rect x="55" y="378" width="190" height="62" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="404">DSH 默认模型</text>
-                    <text class="arch-node-sub" x="75" y="422">仅 AI 筛选显式提交时调用</text>
-                  </g>
-                  <path class="arch-edge return" d="M150 320 V378"></path>
                 </svg>
               </div>
             </article>
@@ -2155,13 +2225,14 @@ pnpm cap:inspect my-skill-0.1.0.upload.zip</pre></div>
       $("#printButton").addEventListener("click", () => print());
 
       const archData = {
-        importer: { role: "能力转换", title: "导入工具链 TUI / GUI", text: "内部打包与转换工具（pnpm import:tui 与 pnpm import:ui），把外部来源或自研能力规范化打包为统一的离线 .upload.zip。", points: ["支持本地目录、.zip/.tgz、npm 包、GitHub 与 HTTP URL。", "提供 TUI 交互向导与本地 Web GUI 两种核对表单形态。", "自动检验 bundleDependencies、禁止安装钩子与保留前缀，并写入真实 SHA-256。"] },
-        admin: { role: "发布入口", title: "管理台", text: "管理员在这里上传构建产物或引导包、检查草稿（支持安全删除未发布草稿）、提升修订号与触发一致性备份。", points: ["管理令牌只保护管理与发布 API。", "上传包由 worker_threads 异步校验，不阻塞目录分发。", "能力详情展示版本历史、下载计数和文件路径。"] },
-        center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装、回退和检查本机能力，支持安全清理过期缓存、导出脱敏诊断与重置目录缓存。", points: ["普通搜索在本地即时执行。", "AI 筛选只在显式发送时调用默认模型。", "设置入口支持空间 GC、诊断报告与缓存重置。"] },
-        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理接口、公开目录、核心索引、引导包分发和制品 Range/ETag/Gzip 下载，零外部运行时依赖。", points: ["通过 build:deploy 一键打出免 pnpm Linux 服务端部署包。", "支持零隐私累计下载统计（download_stats）。", "提供 HTTP，生产由外部反向代理提供 HTTPS 与访问控制。"] },
+        builder: { role: "自研构建", title: "自研与官方构建", text: "使用 pnpm build 构建仓库内官方插件、Skill、组合与核心更新包，或用 cap:init / cap:validate / cap:pack 规范开发并打包自研能力，统一输出标准离线 .upload.zip。", points: ["官方能力在构建机通过 .cache/deps 自动闭合 npm 与 Python wheelhouse 依赖。", "核心更新包与普通能力共用同一 .upload.zip 上传协议。", "产出的 dist/*.upload.zip 直接上传至管理台校验与发布。"] },
+        importer: { role: "外部转换", title: "第三方能力导入", text: "通过 pnpm import:ui（本地 Web GUI）或 pnpm import:tui（终端交互向导），将外部第三方 Skill 或 Plugin 规范化转换为离线 .upload.zip。", points: ["支持本地目录、.zip/.tgz、npm 包、GitHub 与 HTTP URL 等外部来源。", "自动检验 bundleDependencies、禁止安装钩子与保留前缀，并写入真实 SHA-256。", "转换后的上传包与自研包走完全一致的管理台审核与发布链路。"] },
+        admin: { role: "发布入口", title: "管理台", text: "由一体服务同源托管，管理员在这里上传自研或第三方 .upload.zip 及引导包、检查草稿、发布、一键下架、删除未发布草稿与触发一致性备份。", points: ["管理令牌只保护管理与发布 API，终端无需管理令牌。", "上传包由 worker_threads 异步校验，不阻塞目录分发。", "默认隐藏已下架能力（可切换筛选查看），已装终端仍可正常使用或卸载。"] },
+        center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装、升级、回退和检查本机能力，支持安全清理过期缓存、导出脱敏诊断与重置目录缓存。", points: ["普通搜索在本地目录快照上即时执行。", "AI 筛选只在显式发送时调用 DSH 默认模型。", "已下架能力对未装终端不可见，已装终端在列表与详情中明确提示。"] },
+        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理台与管理 API、公开目录、核心索引、引导包分发和制品 Range/ETag/Gzip 下载，零外部运行时依赖。", points: ["通过 pnpm build:deploy 一键打出免 pnpm Linux 服务端部署包。", "支持零隐私累计下载统计（download_stats）。", "提供 HTTP，生产由外部反向代理提供 HTTPS 与访问控制。"] },
         store: { role: "持久数据", title: "SQLite 与本地文件", text: "SQLite 保存版本状态、上传回执、下载统计、时间戳下限单调 revision 和审计；文件系统保存原件、制品、引导包与快照备份。", points: ["上传原件与发布制品分开保存。", "未发布草稿可安全删除，已发布版本不可覆盖。", "管理台支持 SQLite VACUUM INTO 在线一致性备份。"] },
-        catalog: { role: "分发事实", title: "目录与签名", text: "发布后生成普通能力目录与独立核心索引，并记录制品大小、SHA-256 和 revision。", points: ["生产环境启用 Ed25519 签名。", "终端保留最近一次可信目录快照。", "旧引导包仍可继续读取相同协议。"] },
-        core: { role: "终端编排", title: "DSH 终端核心", text: "同步目录、校验制品、调用宿主安装，并把真实结果写回账本。不是另起包管理器。", points: ["下载后校验站内来源、字节数与摘要。", "磁盘变更前写操作日志和回滚意图。", "运行态结果以 DSH 返回为准。"] },
+        catalog: { role: "分发事实", title: "目录与签名", text: "发布或下架后生成普通能力目录与独立核心索引，并记录制品大小、SHA-256 和单调递增 revision。", points: ["生产环境启用 Ed25519 签名。", "终端保留最近一次可信目录快照。", "旧引导包仍可继续读取相同协议。"] },
+        core: { role: "终端编排", title: "DSH 终端核心", text: "同步签名目录、下载并校验不可变制品、调用宿主安装，并把真实结果写回账本。不是另起包管理器。", points: ["下载后校验站内来源、字节数、SHA-256 与 Ed25519 签名。", "磁盘变更前写操作日志和回滚意图。", "运行态结果以 DSH 返回为准。"] },
         host: { role: "宿主运行时", title: "DSH 宿主与运行时", text: "插件交给 pluginManager，Skill 注册到技能表，Python 依赖进入独立 venv。", points: ["文件安装与运行态生效分开判断。", "普通插件优先提示刷新。", "只有 DSH 明确返回 restart-required 才提示重启。"] },
         llm: { role: "AI 筛选", title: "DSH 默认模型", text: "仅在用户发送 AI 筛选时调用当前 DSH 默认模型，对精简能力清单进行相关性排序。", points: ["请求包含用户问题和公开能力元数据。", "不接受目录中不存在的返回 ID。", "失败时展示真实错误，不自动回退并冒充 AI 结果。"] }
       };
