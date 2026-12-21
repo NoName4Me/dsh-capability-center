@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { CoreService } from '../apps/dsh-plugin/core/service.js'
 import { EngineSupervisor } from '../apps/dsh-plugin/bootstrap/lib/supervisor.js'
+import { apply as applyBootstrap } from '../apps/dsh-plugin/bootstrap/index.js'
 import { detectHostDshVersion } from '../packages/protocol/host-env.js'
 import { collectGarbage, inspectStorageUsage } from '../apps/dsh-plugin/core/lib/storage-gc.js'
 import { downloadArtifact } from '../apps/dsh-plugin/core/lib/installers.js'
@@ -563,6 +564,147 @@ test('服务器迁移/降修订号时自动防回滚仍生效，且经二次确�
   } finally {
     await service.dispose()
     await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('CoreService 在 DSH 0.3.0-rc.4 下按真实宿主版本校验兼容范围', async () => {
+  const home = await tempRoot('dsh-host-030-')
+  const compatPath = join(home, 'fixtures', 'compat-1.0.0.zip')
+  const legacyPath = join(home, 'fixtures', 'legacy-1.0.0.zip')
+  await createSkillArchive(compatPath, 'compat-skill', '1.0.0', 'compat-body')
+  await createSkillArchive(legacyPath, 'legacy-skill', '1.0.0', 'legacy-body')
+  const compatBytes = await readFile(compatPath)
+  const legacyBytes = await readFile(legacyPath)
+  const compatItem = skillItem('compat-skill', '1.0.0', 'packages/compat-skill/1.0.0/skill.zip', compatBytes)
+  compatItem.compatibility.dsh = '>=0.2.1-rc.2 <0.4.0'
+  const legacyItem = skillItem('legacy-skill', '1.0.0', 'packages/legacy-skill/1.0.0/skill.zip', legacyBytes)
+  legacyItem.compatibility.dsh = '>=0.2.1-rc.2 <0.2.3'
+
+  const server = await startFileServer(new Map([
+    ['/catalog.json', catalog([compatItem, legacyItem])],
+    [`/${compatItem.artifact.path}`, compatBytes],
+    [`/${legacyItem.artifact.path}`, legacyBytes],
+  ]))
+  const service = new CoreService(fakeContext({ skills: runtimeSkills() }), {
+    version: '1.0.4',
+    hostVersion: '0.3.0-rc.4',
+    dataRoot: join(home, 'dsh-cc'),
+    http: { readBoundedUrl, requestBounded },
+    dshHome: home,
+    defaultCatalogUrl: server.base,
+  })
+  try {
+    await service.initialize()
+    const inspected = await service.inspect(server.base)
+    assert.equal(inspected.host.version, '0.3.0-rc.4')
+    assert.equal(inspected.core.targetDsh, '0.3.0-rc.4')
+
+    const okRes = await handleRequest(service, '/api/actions/install', {
+      method: 'POST',
+      body: { serverUrl: server.base, itemId: 'compat-skill' },
+    })
+    assert.equal(okRes.status, 202)
+    await service.operations.get(okRes.json.operation.id).done
+    assert.equal(service.operations.get(okRes.json.operation.id).status, 'ready')
+
+    const failRes = await handleRequest(service, '/api/actions/install', {
+      method: 'POST',
+      body: { serverUrl: server.base, itemId: 'legacy-skill' },
+    })
+    assert.equal(failRes.status, 202)
+    await service.operations.get(failRes.json.operation.id).done
+    assert.equal(service.operations.get(failRes.json.operation.id).status, 'failed')
+    assert.match(service.operations.get(failRes.json.operation.id).error ?? '', /0\.3\.0-rc\.4/u)
+  } finally {
+    await service.dispose()
+    await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('bootstrap HTTP 路由同时兼容 DSH 0.2.x connection.requestRejection 与 DSH 0.3.x webServer peer 鉴权', async () => {
+  const home = await tempRoot('dsh-bootstrap-auth-')
+  const cleanups = []
+  try {
+    await withEnv('DSH_HOME', home, async () => {
+      // 1) DSH 0.3.x: connection 不再提供 requestRejection，webServer 以 auth: 'required' 先行鉴权并传入 peer
+      let route030
+      const ctx030 = {
+        webServer: {
+          register(route) {
+            route030 = route
+            return () => {}
+          },
+        },
+        connection: {
+          admit: () => ({ kind: 'deny', status: 401 }),
+        },
+        effect(fn) {
+          const cleanup = fn()
+          if (typeof cleanup === 'function') cleanups.push(cleanup)
+          return cleanup
+        },
+        get() { return undefined },
+      }
+      applyBootstrap(ctx030)
+      assert.equal(route030.auth, 'required')
+
+      const makeRes = () => {
+        const headers = new Map()
+        return {
+          statusCode: 0,
+          body: null,
+          headers,
+          setHeader(k, v) { headers.set(String(k).toLowerCase(), v) },
+          end(chunk) { this.body = chunk ?? null },
+        }
+      }
+
+      // Admitted peer -> 200 OK for /dsh-cc/icon.svg (must NOT throw / 400)
+      const okRes = makeRes()
+      await route030.handler({ method: 'GET', url: '/dsh-cc/icon.svg', headers: {} }, okRes, { principal: { kind: 'owner' } })
+      assert.equal(okRes.statusCode, 200)
+      assert.match(String(okRes.headers.get('content-type') ?? ''), /image\/svg\+xml/u)
+
+      // Missing peer -> falls back to connection.admit -> 401
+      const deniedRes = makeRes()
+      await route030.handler({ method: 'GET', url: '/dsh-cc/icon.svg', headers: {} }, deniedRes, undefined)
+      assert.equal(deniedRes.statusCode, 401)
+
+      // 2) DSH 0.2.x: connection.requestRejection 照常生效
+      let route021
+      let rejectionValue = 403
+      const ctx021 = {
+        webServer: {
+          register(route) {
+            route021 = route
+            return () => {}
+          },
+        },
+        connection: {
+          requestRejection: () => rejectionValue,
+        },
+        effect(fn) {
+          const cleanup = fn()
+          if (typeof cleanup === 'function') cleanups.push(cleanup)
+          return cleanup
+        },
+        get() { return undefined },
+      }
+      applyBootstrap(ctx021)
+
+      const rejRes = makeRes()
+      await route021.handler({ method: 'GET', url: '/dsh-cc/icon.svg', headers: {} }, rejRes)
+      assert.equal(rejRes.statusCode, 403)
+
+      rejectionValue = undefined
+      const allowRes = makeRes()
+      await route021.handler({ method: 'GET', url: '/dsh-cc/icon.svg', headers: {} }, allowRes)
+      assert.equal(allowRes.statusCode, 200)
+    })
+  } finally {
+    for (const cleanup of cleanups.reverse()) await cleanup?.()
     await rm(home, { recursive: true, force: true })
   }
 })

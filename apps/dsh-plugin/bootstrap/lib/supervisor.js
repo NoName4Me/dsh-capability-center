@@ -57,6 +57,13 @@ function detectHostVersion(ctx) {
     || undefined
 }
 
+function hostDshVersion(ctx) {
+  const detected = detectHostVersion(ctx)
+  return typeof detected === 'string' && parseVersion(detected.trim()) !== null
+    ? detected.trim()
+    : TARGET_DSH_VERSION
+}
+
 export function normalizeServerUrl(raw) {
   const value = String(raw ?? '').trim()
   let url
@@ -98,7 +105,7 @@ export function normalizeDevDistributionUrl(raw) {
   return url.href
 }
 
-export function validateCoreManifest(manifest) {
+export function validateCoreManifest(manifest, hostVersion = TARGET_DSH_VERSION) {
   if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) return false
   if (manifest.schemaVersion !== 1
     || manifest.name !== CORE_PACKAGE_NAME
@@ -109,7 +116,7 @@ export function validateCoreManifest(manifest) {
     || typeof manifest.compatibility !== 'object'
     || manifest.compatibility === null
     || typeof manifest.compatibility.dsh !== 'string'
-    || !satisfies(TARGET_DSH_VERSION, manifest.compatibility.dsh)
+    || !satisfies(hostVersion, manifest.compatibility.dsh)
     || !Array.isArray(manifest.compatibility.os)
     || !Array.isArray(manifest.compatibility.arch)
     || !manifest.compatibility.os.includes(process.platform)
@@ -160,17 +167,17 @@ async function loadReleaseIndex(serverUrl) {
   }
 }
 
-function newestCompatible(releases) {
+function newestCompatible(releases, hostVersion = TARGET_DSH_VERSION) {
   return releases
     .filter(release => release.compatibility === undefined
       || (typeof release.compatibility === 'object'
-        && satisfies(TARGET_DSH_VERSION, release.compatibility.dsh ?? TARGET_DSH_VERSION)
+        && satisfies(hostVersion, release.compatibility.dsh ?? hostVersion)
         && (release.compatibility.os === undefined || release.compatibility.os.includes(process.platform))
         && (release.compatibility.arch === undefined || release.compatibility.arch.includes(process.arch))))
     .sort((left, right) => compareVersions(right.version, left.version))[0]
 }
 
-async function safeExtractCore(bytes, target) {
+async function safeExtractCore(bytes, target, hostVersion = TARGET_DSH_VERSION) {
   const files = readZip(bytes)
   const manifestBytes = files.get('manifest.json')
   if (manifestBytes === undefined) {
@@ -182,8 +189,8 @@ async function safeExtractCore(bytes, target) {
   } catch {
     throw Object.assign(new Error('核心清单不是有效 JSON。'), { code: 'invalid-core-archive' })
   }
-  if (!validateCoreManifest(manifest)) {
-    throw Object.assign(new Error('核心清单版本、协议或 rc.2 兼容条件不符。'), { code: 'incompatible-core' })
+  if (!validateCoreManifest(manifest, hostVersion)) {
+    throw Object.assign(new Error(`核心清单版本、协议或当前 DSH（${hostVersion}）兼容条件不符。`), { code: 'incompatible-core' })
   }
   const required = ['package.json', 'engine/index.js', 'page/index.html', 'page/app.js', 'page/styles.css']
   for (const name of required) {
@@ -255,10 +262,14 @@ export class EngineSupervisor {
     return value
   }
 
+  hostVersion() {
+    return hostDshVersion(this.ctx)
+  }
+
   async ensureSeed() {
     const source = join(this.packageRoot, 'engine-seed')
     const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'))
-    if (!validateCoreManifest(manifest)) throw new Error('内置核心种子清单无效。')
+    if (!validateCoreManifest(manifest, this.hostVersion())) throw new Error('内置核心种子清单无效。')
     if (this.devSeed) return manifest
     const target = join(this.releasesRoot, manifest.version)
     try {
@@ -441,7 +452,7 @@ export class EngineSupervisor {
     }
     try {
       const manifest = JSON.parse(await readFile(join(releaseRoot, 'manifest.json'), 'utf8'))
-      if (!validateCoreManifest(manifest) || manifest.version !== entry.version) {
+      if (!validateCoreManifest(manifest, this.hostVersion()) || manifest.version !== entry.version) {
         return { ok: false, error: `核心 ${entry.version} 的清单无效。` }
       }
       const moduleUrl = pathToFileURL(modulePath)
@@ -627,14 +638,15 @@ export class EngineSupervisor {
     const index = await loadReleaseIndex(serverUrl)
     const state = await this.state()
     const currentVersion = this.engine?.version ?? state.current?.version ?? '0.0.0'
-    const release = newestCompatible(index.releases)
+    const hostVersion = this.hostVersion()
+    const release = newestCompatible(index.releases, hostVersion)
     return {
       currentVersion,
       latestVersion: release?.version ?? null,
       updateAvailable: release !== undefined && compareVersions(release.version, currentVersion) > 0,
       pendingVersion: state.pending?.version ?? null,
       protocolVersion: CORE_PROTOCOL_VERSION,
-      targetDsh: TARGET_DSH_VERSION,
+      targetDsh: hostVersion,
     }
   }
 
@@ -649,7 +661,8 @@ export class EngineSupervisor {
     const index = await loadReleaseIndex(serverUrl)
     const state = await this.state()
     const currentVersion = this.engine?.version ?? state.current?.version ?? '0.0.0'
-    const release = newestCompatible(index.releases)
+    const hostVersion = this.hostVersion()
+    const release = newestCompatible(index.releases, hostVersion)
     if (release === undefined) {
       throw Object.assign(new Error('内网服务器没有兼容当前 DSH 的核心版本。'), { code: 'incompatible-core' })
     }
@@ -678,7 +691,7 @@ export class EngineSupervisor {
     const staging = join(this.releasesRoot, `.staging-${randomUUID()}`)
     let manifest
     try {
-      manifest = await safeExtractCore(bytes, staging)
+      manifest = await safeExtractCore(bytes, staging, hostVersion)
       if (manifest.version !== release.version) {
         throw Object.assign(new Error('ZIP 内版本与版本索引不一致。'), { code: 'version-mismatch' })
       }
@@ -762,7 +775,7 @@ export class EngineSupervisor {
   async validateCandidateDirectory(version) {
     const root = join(this.releasesRoot, version)
     const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
-    if (!validateCoreManifest(manifest) || manifest.version !== version) {
+    if (!validateCoreManifest(manifest, this.hostVersion()) || manifest.version !== version) {
       throw new Error('候选核心清单无效。')
     }
     for (const path of ['engine/index.js', 'page/index.html', 'page/app.js', 'page/styles.css']) {
@@ -779,7 +792,7 @@ export class EngineSupervisor {
       activeVersion: this.engine?.version ?? null,
       ready: this.engine !== undefined,
       protocolVersion: CORE_PROTOCOL_VERSION,
-      targetDsh: TARGET_DSH_VERSION,
+      targetDsh: this.hostVersion(),
     }
   }
 

@@ -5,7 +5,7 @@
   "version": "1.0.2",
   "description": "为本地文件夹建立离线全文索引，跨 Word/Excel/PPT/PDF/OFD/EML/TXT 检索关键词并给出文件与页码/工作表位置；也可生成文件清单、解包 .eml 邮件附件。",
   "compatibility": {
-    "dsh": ">=0.2.1-rc.2 <0.2.3",
+    "dsh": ">=0.2.1-rc.2 <0.4.0",
     "python": ">=3.11.0 <3.13.0",
     "os": ["win32", "darwin", "linux"],
     "arch": ["x64", "arm64"]

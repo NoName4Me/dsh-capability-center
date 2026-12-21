@@ -5,7 +5,7 @@
   "version": "1.0.2",
   "description": "离线读取 OFD（GB/T 33190）版式文件：查看结构、提取正文与内嵌附件，识别 OFD 电子发票字段，并可把多张发票汇总为带重复发票号提示的 Excel 表。",
   "compatibility": {
-    "dsh": ">=0.2.1-rc.2 <0.2.3",
+    "dsh": ">=0.2.1-rc.2 <0.4.0",
     "python": ">=3.11.0 <3.13.0",
     "os": ["win32", "darwin", "linux"],
     "arch": ["x64", "arm64"]

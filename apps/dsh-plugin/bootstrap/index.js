@@ -66,19 +66,54 @@ function sameOriginMutation(req, res) {
 
 export function apply(ctx) {
   const supervisor = new EngineSupervisor(ctx, { packageRoot: PACKAGE_ROOT })
-  const reject = (req, res) => {
-    const rejection = ctx.connection.requestRejection(req)
-    if (rejection === undefined) return false
-    res.statusCode = rejection
-    res.end()
-    return true
+  const reject = (req, res, peer) => {
+    // DSH 0.2.x: connection.requestRejection(req) enforces Host/Origin and session auth.
+    if (typeof ctx.connection?.requestRejection === 'function') {
+      const rejection = ctx.connection.requestRejection(req)
+      if (rejection === undefined) return false
+      res.statusCode = rejection
+      res.end()
+      return true
+    }
+    // DSH 0.3.x+: webServer runs webserver/authorize (auth: 'required') before invoking handler
+    // and passes the admitted Peer as the third argument.
+    if (peer !== undefined) return false
+    if (typeof ctx.connection?.admit === 'function') {
+      const admission = ctx.connection.admit({
+        headers: req.headers,
+        method: req.method,
+        url: String(req.url ?? '/'),
+        transport: 'http',
+        socket: req.socket,
+      })
+      if (admission?.kind === 'allow') return false
+      res.statusCode = typeof admission?.status === 'number' ? admission.status : 403
+      res.end()
+      return true
+    }
+    if (typeof ctx.connection?.isTrustedRequest === 'function') {
+      const trusted = ctx.connection.isTrustedRequest({
+        headers: req.headers,
+        method: req.method,
+        url: String(req.url ?? '/'),
+        transport: 'http',
+        socket: req.socket,
+      })
+      if (!trusted) {
+        res.statusCode = 403
+        res.end()
+        return true
+      }
+    }
+    return false
   }
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: PREFIX,
-    handler: async (req, res) => {
-      if (reject(req, res)) return
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (reject(req, res, peer)) return
       const url = new URL(String(req.url), 'http://localhost')
       const route = url.pathname.slice(PREFIX.length) || '/'
       try {

@@ -7,13 +7,14 @@ import { validateGraph } from '../../../../packages/protocol/graph.js'
 import { canonical, trustedPayload, assertTrustedSource } from '../../../../packages/protocol/signature.js'
 
 const FRESH=15*60*1000
-const visible=item=>!item.hidden && !compatibilityError({...item,compatibility:{...item.compatibility,python:undefined}})
+const visible=(item,dsh)=>!item.hidden && !compatibilityError({...item,compatibility:{...item.compatibility,python:undefined}}, dsh ? { dsh } : undefined)
 const key=base=>createHash('sha256').update(base).digest('hex')
 export class CatalogSync {
-  constructor(root,http,{now=Date.now, defaultCatalogUrl}={}) {
+  constructor(root,http,{now=Date.now, defaultCatalogUrl, hostVersion}={}) {
     this.root=join(root,'catalog-cache');this.http=http;this.now=now;this.entries=new Map()
     this.downloadStatsCache=new Map()
     this.defaultCatalogUrl=defaultCatalogUrl
+    this.hostVersion=hostVersion
     this.source='';this.selection=Promise.resolve();this.disposed=false
   }
   async initialize(){
@@ -39,7 +40,7 @@ export class CatalogSync {
         const entry={base,path,record:persisted,catalog:undefined,pending:null,failed:false,retryAt:0,failures:0}
         if(persisted){
           const payload=await trustedPayload(persisted.raw)
-          entry.catalog=validateCatalog(payload,base)
+          entry.catalog=validateCatalog(payload,base,this.hostVersion ? { dsh: this.hostVersion } : undefined)
           validateGraph(entry.catalog)
         }
         return entry
@@ -66,10 +67,10 @@ export class CatalogSync {
       const raw=response.status===304?e.record?.raw:JSON.parse(response.body.toString('utf8'))
       if(!raw)throw new Error('304 响应没有本地目录。')
       const payload=await trustedPayload(raw)
-      const catalog=validateCatalog(payload,e.base);validateGraph(catalog)
+      const catalog=validateCatalog(payload,e.base,this.hostVersion ? { dsh: this.hostVersion } : undefined);validateGraph(catalog)
       if(e.catalog?.revision!==undefined && (catalog.revision===undefined || catalog.revision<e.catalog.revision ||
         (catalog.revision===e.catalog.revision && canonical(raw)!==canonical(e.record.raw))))throw new Error('拒绝旧目录或同修订号内容变化。')
-      const current=catalog.items.filter(visible).map(x=>x.id)
+      const current=catalog.items.filter(item=>visible(item,this.hostVersion)).map(x=>x.id)
       const known=new Set(e.record?.seen??current)
       const unread=new Set(e.record?.unread??[])
       if(e.record)for(const id of current)if(!known.has(id))unread.add(id)

@@ -224,7 +224,7 @@ function validateItem(item, index, base) {
   })
 }
 
-export function validateCatalog(value, base) {
+export function validateCatalog(value, base, { dsh = detectHostDshVersion().version } = {}) {
   if (
     typeof value !== 'object' || value === null || Array.isArray(value)
     || value.schemaVersion !== CATALOG_SCHEMA_VERSION
@@ -265,7 +265,7 @@ export function validateCatalog(value, base) {
         throw new CapabilityError('invalid-catalog', '目录版本缺失。')
       }
       const compatible = list.filter(
-        v => compatibilityError({ ...v, compatibility: { ...v.compatibility, python: undefined } }, { dsh: detectHostDshVersion().version }) === undefined,
+        v => compatibilityError({ ...v, compatibility: { ...v.compatibility, python: undefined } }, { dsh }) === undefined,
       )
       const stable = compatible.filter(v => parseVersion(v.version).prerelease.length === 0)
       return (stable.length ? stable : compatible).sort((a, b) => compareVersions(b.version, a.version))[0] ?? item

@@ -133,7 +133,11 @@ export class CoreService {
     this.home = runtime.dshHome ?? dshHome()
     this.ledger = new LocalLedger(this.dataRoot)
     this.defaultCatalogUrl = runtime.defaultCatalogUrl
-    this.catalogSync = new CatalogSync(this.dataRoot, runtime.http, { defaultCatalogUrl: this.defaultCatalogUrl })
+    this.hostEnv = detectHostDshVersion(ctx, runtime.hostVersion)
+    this.catalogSync = new CatalogSync(this.dataRoot, runtime.http, {
+      defaultCatalogUrl: this.defaultCatalogUrl,
+      hostVersion: this.hostEnv.version,
+    })
     this.coreUpdateCache = new Map()
     this.syncTimer = undefined
     this.operations = new Map()
@@ -145,7 +149,6 @@ export class CoreService {
     this.recoveryRequired = false
     this.recoveryMessages = []
     this.legacyManagerEnabled = false
-    this.hostEnv = detectHostDshVersion(ctx, runtime.hostVersion)
     this.faultInjection = runtime.faultInjection
     this.devDistributionUrl = runtime.devDistributionUrl
     this.acceptingWork = true
@@ -819,7 +822,10 @@ export class CoreService {
     this.transition(operation, 'running', '检查安装环境', { progress: 0.08 })
     const pythonRuntime = needsPython ? await this.workspaceDependencies() : undefined
     for (const [index, item] of plan.order.entries()) {
-      const incompatibility = compatibilityError(item, { pythonVersion: pythonRuntime?.version })
+      const incompatibility = compatibilityError(item, {
+        dsh: this.hostEnv.version,
+        pythonVersion: pythonRuntime?.version,
+      })
       if (incompatibility !== undefined) {
         throw new CapabilityError('incompatible-capability', `${item.name} 不兼容：${incompatibility}`)
       }
@@ -2001,7 +2007,7 @@ export class CoreService {
       activeVersion: this.version,
       ready: true,
       protocolVersion: 1,
-      targetDsh: '0.2.1-rc.2',
+      targetDsh: this.hostEnv.version,
       recoveryRequired: this.recoveryRequired,
       recoveryMessages: this.recoveryMessages,
       refreshBridge: this.runtime.refreshBridge,
@@ -2052,7 +2058,7 @@ export class CoreService {
           const candidate = online.items.find(item => item.id === entry.id)
           if (candidate === undefined) continue
           const local = localDisplayItem(entry)
-          if (candidate.hidden === true || local.hidden === true || compatibilityError({...candidate,compatibility:{...candidate.compatibility,python:undefined}})) continue
+          if (candidate.hidden === true || local.hidden === true || compatibilityError({ ...candidate, compatibility: { ...candidate.compatibility, python: undefined } }, { dsh: this.hostEnv.version })) continue
           const updateAvailable = compareVersions(candidate.version, entry.version) > 0
           if (!updateAvailable) continue
           items[entry.id] = {

@@ -5,7 +5,7 @@
   "protocolVersion": 1,
   "entry": "engine/index.js",
   "compatibility": {
-    "dsh": ">=0.2.1-rc.2 <0.2.3",
+    "dsh": ">=0.2.1-rc.2 <0.4.0",
     "os": [
       "win32",
       "darwin",

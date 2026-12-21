@@ -36,7 +36,7 @@ export function fixtureCatalog({
         compatibility: {
           os: ['win32', 'darwin', 'linux'],
           arch: ['x64', 'arm64'],
-          dsh: '>=0.2.1-rc.2 <0.2.3',
+          dsh: '>=0.2.1-rc.2 <0.4.0',
           python: '>=3.11.0 <3.13.0',
         },
         artifact: artifacts.officeSkill,
