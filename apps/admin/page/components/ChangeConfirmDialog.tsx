@@ -1,6 +1,6 @@
 import { AlertTriangle, ShieldAlert } from "lucide-react"
-import { Alert, AlertDescription, AlertTitle } from "../../../web/components/ui/alert"
-import { Button } from "../../../web/components/ui/button"
+import { Alert, AlertDescription, AlertTitle } from "@ui/components/ui/alert"
+import { Button } from "@ui/components/ui/button"
 import {
   Dialog,
   DialogContent,
@@ -8,9 +8,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../../web/components/ui/dialog"
-import { Input } from "../../../web/components/ui/input"
-import { Label } from "../../../web/components/ui/label"
+} from "@ui/components/ui/dialog"
+import { Input } from "@ui/components/ui/input"
+import { Label } from "@ui/components/ui/label"
 import { type ChangeAction, type VersionRecord, actionLabels } from "../types"
 import { displayNameOf } from "../utils"
 

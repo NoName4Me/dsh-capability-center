@@ -1,43 +1,54 @@
 # 部署与运维手册
 
-本文档是内网部署、上线加固、日常运维及目标机验收的唯一权威说明。
+本文档是内网部署、首次发布、后续增量发布、上线加固及目标机验收的唯一权威说明。
 
-## 一、生产推荐：零依赖离线部署包（`pack:deploy`）
+## 发布场景速查
 
-目标内网服务器**不需要安装 pnpm、Git 或克隆源码**，只需安装 **Node.js ≥ 22**。
+| 发布场景 | 构建机命令 | 交付产物 | 内网服务端操作 | 服务端停服 | 终端动作 |
+| --- | --- | --- | --- | --- | --- |
+| **首次发布（从 0 到 1）** | `pnpm keygen` + `pnpm build center` + `pnpm build all` + `pnpm build:deploy` | `dist/deploy/` | 启动加固后登录管理台，上传并发布 `uploads/*.upload.zip` | 首次启动 | 执行一次 `dsh plugin --profile web add --offline <bootstrap URL>` |
+| **增量发能力（官方）** | 升能力版本号 → `pnpm build <目标>` | `dist/capabilities/<目标>/<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
+| **增量发能力（第三方）** | `pnpm import:ui` / `import:tui`（或 `cap:init` + `cap:pack`）→ `pnpm cap:inspect` | `<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
+| **增量发管理台 / 服务端** | `pnpm build:deploy --no-uploads` | `dist/deploy/` | 先在线备份 → 停服 → **保留 `data/` 与私钥/脚本配置**，整目录替换 `app/` → 启动 | 短暂重启 | **无感知** |
+| **增量发终端（核心热更新）** | 升 `core/manifest.json` 版本 → `pnpm build center` | `dsh-cc-core-<ver>.upload.zip` | 管理台「上传版本」拖入发布 | **不停服** | **免重装**：页面检测新核心并热切换（失败自动回退） |
+| **增量发终端（引导壳）** | 升 `bootstrap/package.json` 版本 → `pnpm build center` | `dsh-cc-bootstrap-<ver>.tgz` | 管理台「概览」点击「上传新引导包 (.tgz)」 | **不停服** | 新机直接装新包；存量机仅改引导壳时重跑一次 `dsh plugin add` |
+
+---
+
+## 一、首次发布（从 0 到 1 上线）
+
+目标内网 Linux 服务器**不需要安装 pnpm、Git 或克隆源码**，只需安装 **Node.js ≥ 22**。
 
 ### 1. 在构建机（或有网打包环境）生成产物
 
 ```sh
 # 1) 生成 Ed25519 目录签名密钥对（仅首次；无需系统安装 OpenSSL）
-pnpm capability:keygen ./keys
+pnpm keygen ./keys
 
 # 2) 构建能力中心核心与首次引导包，并把终端实际访问地址写进引导包
 CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
   CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE="$PWD/keys/catalog-public.pem" \
-  pnpm pack:target center
+  pnpm build center
 
-# 3) 构建需要分发的官方能力（或用 pnpm pack:all 全部构建）
-pnpm pack:all
+# 3) 构建需要分发的官方能力（构建期依赖优先命中 .cache/deps/，首次无缓存时按需拉取并校验哈希）
+pnpm build all
 
-# 4) 生成目标服务器的免依赖部署包（自动带入 uploads/*.upload.zip 与 data/bootstrap/*.tgz）
-pnpm pack:deploy:win      # 目标服务器为 Windows → 输出在 dist-deploy/win32/
-# 或
-pnpm pack:deploy:linux    # 目标服务器为 Linux   → 输出在 dist-deploy/linux/
+# 4) 生成 Linux 免依赖服务端部署包（自动带入 uploads/*.upload.zip 与 data/bootstrap/*.tgz）
+pnpm build:deploy         # 输出在 dist/deploy/
 ```
 
-> - 只更新服务端程序时可追加 `--no-uploads`，避免重复复制上传包。
-> - 引导包生成在 `dist-independent/center/packages/dsh-cc-bootstrap-<版本>.tgz`，已自动拷入部署包的 `data/bootstrap/`。
+> - 引导包生成在 `dist/capabilities/center/packages/dsh-cc-bootstrap-<版本>.tgz`，已自动拷入部署包的 `data/bootstrap/`。
+> - 如需在首次上线时一并带上第三方能力，可提前用 `pnpm import:ui` 或 `pnpm import:tui` 打好 `.upload.zip` 放入部署包的 `uploads/` 目录。
 
-### 2. 拷贝到内网服务器启动并加固
+### 2. 拷贝到内网 Linux 服务器启动并加固
 
-1. 将整份 `dist-deploy/<platform>/` 拷贝至内网服务器并放入 `./keys/catalog-private.pem`（权限 `0600`）。
-2. 默认 `start.cmd` / `start.sh` 以**内网联调模式**（允许未签名目录、`CAPABILITY_CENTER_ADMIN_HOST=127.0.0.1`）启动；生产环境上线前请改为：
+1. 将整份 `dist/deploy/` 拷贝至内网 Linux 服务器并放入 `./keys/catalog-private.pem`（权限 `0600`）。
+2. 默认 `start.sh` 以**内网联调模式**（允许未签名目录、`CAPABILITY_CENTER_ADMIN_HOST=127.0.0.1`）启动；生产环境上线前请改为：
    - 设置强随机 `CAPABILITY_CENTER_ADMIN_TOKEN`（至少 24 字符）；
    - **删除** `CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG=1`；
    - 设置 `CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE` 指向 `catalog-private.pem`；
-   - 外层挂接 Nginx / IIS / Caddy 提供内网 HTTPS 反向代理，并在代理层限制管理接口 `/api/admin/*` 与管理首页 `/` 的访问来源，对外只放开只读目录、核心索引、引导包与制品路由（`/catalog.json`、`/core-release-index.json`、`/bootstrap-index.json`、`/bootstrap/*`、`/packages/*`、`/core/*`、`/healthz`）。
-3. 启动服务：Windows 运行 `start.cmd`，Linux 运行 `sh start.sh`。首次默认会在 `data/token.txt` 生成管理员令牌。
+   - 外层挂接 Nginx / Caddy 提供内网 HTTPS 反向代理，并在代理层限制管理接口 `/api/admin/*` 与管理首页 `/` 的访问来源，对外只放开只读目录、核心索引、引导包与制品路由（`/catalog.json`、`/core-release-index.json`、`/bootstrap-index.json`、`/bootstrap/*`、`/packages/*`、`/core/*`、`/healthz`）。
+3. 运行 `sh start.sh` 启动服务。首次默认会在 `data/token.txt` 生成管理员令牌。
 4. 浏览器打开管理台，使用令牌登录后进入「上传版本」，把 `uploads/` 下所有 `*.upload.zip` 拖入批量校验（后台在 `worker_threads` 工作线程校验，不阻塞终端拉取目录），在概览或能力详情核对草稿并发布。
 
 ### 3. 内网终端首次接入
@@ -50,13 +61,74 @@ dsh plugin --profile web add --offline https://capabilities.intranet.example/boo
 
 - 终端通过环境变量 `CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE` 信任发布方公钥；在 DSH 运行时若额外设置 `CAPABILITY_CENTER_CATALOG_URL` 会覆盖并锁定分发地址。
 - 首次以 URL 安装时建议断公网并清空 pnpm 缓存验证无外网回源；如终端暂时无法通过 HTTP 访问服务，再退回拷贝 `.tgz` 使用本地绝对路径离线安装。
-- 已有老版本引导包的终端，后续更新能力中心本身只需在管理台上传发布 `dsh-cc-core-<版本>.upload.zip`，终端支持在线热更新与失败自动回退。
 
 ---
 
-## 二、源码联调与本地运行
+## 二、后续增量发布（按变更对象操作）
 
-适合本机开发或源码部署机使用（`pnpm dev`、`pnpm start:admin`、`pnpm pack:target` 与 `pnpm dev:preview` 会自动读取仓库根目录 `.env`，变量模板见 [.env.example](../../.env.example)）：
+首次上线后，能力、管理台服务端和终端能力中心**各自独立演进和发布**，互不强制捆绑重启。
+
+### 2.1 增量发能力（官方能力升级 / 第三方与外部能力导入）
+
+- **官方能力升级**：修改 `capabilities/<目标>/` 源码并递增版本号（`capability.meta.json` 或 `package.json`），执行：
+  ```sh
+  pnpm build <目标>   # 输出至 dist/capabilities/<目标>/<id>-<version>.upload.zip
+  ```
+- **第三方 / 外部能力转制品**（内网终端不直接拉取 npm/GitHub/外网资源，须先在构建机转为标准 `.upload.zip`）：
+  - **已有外部能力**（支持本地目录、`.zip`、`.tgz`、npm 包名、GitHub URL 或 HTTP(S) URL）：
+    ```sh
+    # 启动本地可视化导入工作台
+    pnpm import:ui
+
+    # 或终端交互向导模式（自动识别并仅提示补齐缺失字段；加 --yes 可非交互，--dry-run 仅预检）
+    pnpm import:tui <来源>
+    ```
+  - **从零新建能力**：
+    ```sh
+    pnpm cap:init <skill|plugin|composite> <id> [targetDir]
+    # 编辑源码与 capability.json / package.json 后校验并打包
+    pnpm cap:validate <capability.json|package.json>
+    pnpm cap:pack <capability.json> <output.upload.zip>
+    ```
+- **预检与上线（不停服、终端免重装）**：
+  1. 执行 `pnpm cap:inspect <output.upload.zip>` 核对声明字段、兼容矩阵、制品摘要与随包运行资源；
+  2. 将 `.upload.zip` 拷入内网，在管理台「上传版本」页拖入校验（生成草稿，**不可覆盖已发布的同 ID 同版本**）；
+  3. 核对草稿后点击发布，服务端单调推进 `revision`，所有终端自动同步目录并可一键安装/更新。
+
+### 2.2 增量发管理台 / 分发服务端
+
+仅修改了 `apps/admin/`、`packages/protocol/`、`packages/publisher/`、`packages/ui/` 或服务端工具时，**不需要重发能力和重装终端**：
+
+1. **在构建机打纯运行时包**（追加 `--no-uploads` 跳过重复复制能力上传包）：
+   ```sh
+   pnpm build:deploy --no-uploads
+   ```
+2. **在内网服务器升级**：
+   - 先做在线一致性备份：在管理台「概览」页点击 **「立即备份」**，或运行 `node app/backup.js`；
+   - 停止当前管理台进程；
+   - **严格保留现有 `data/` 目录（含 `catalog.sqlite`、`packages/`、`uploads/`、`bootstrap/`、`token.txt`）以及生产私钥/反向代理配置与定制后的 `start.sh`**，仅用新包中的 `app/` 整目录替换旧 `app/`；
+   - 重新启动服务，检查 `GET /healthz` 返回正常及管理台首页可打开。升级期间已发布的目录与制品保持不变，终端无感知。
+
+### 2.3 增量发终端能力中心（核心热更新 vs 引导壳升级）
+
+终端能力中心拆为**可热更新的核心（`dsh-cc-core`）**和**极少变更的引导壳（`dsh-cc-bootstrap`）**：
+
+- **场景 A：常规终端能力中心升级（只改了 `apps/dsh-plugin/core/`、UI 页面或安装器逻辑）**
+  1. 在 `apps/dsh-plugin/core/manifest.json` 中递增 `version`；
+  2. 运行 `pnpm build center`，生成 `dist/capabilities/center/dsh-cc-core-<版本>.upload.zip`；
+  3. 登录管理台「上传版本」上传并发布该核心 ZIP（**服务端不停服**）；
+  4. 已接入终端轮询或手动检查后自动拉取核心并热切换，按页面提示刷新即可生效；若新核心启动或自检失败，会**自动隔离并回退到上一可用核心**，无需重跑 `dsh plugin add`。
+- **场景 B：引导壳变更或刷新新机装机包（改了 `apps/dsh-plugin/bootstrap/` 或需更新默认内置地址/公钥）**
+  1. 在 `apps/dsh-plugin/bootstrap/package.json`（及按需同步 `core/manifest.json`）递增版本；
+  2. 携带 `CAPABILITY_CENTER_CATALOG_URL`（及可选公钥/反馈邮箱环境变量）运行 `pnpm build center`；
+  3. 登录管理台「概览」页，在引导包卡片点击 **「上传新引导包 (.tgz)」**，上传 `dist/capabilities/center/packages/dsh-cc-bootstrap-<版本>.tgz`；
+  4. **新接入终端**直接通过 `/bootstrap/dsh-cc-bootstrap-<版本>.tgz` 安装最新版；**存量终端**仅在确实需要引导壳本身的新宿主特性时，才需重新执行一次 `dsh plugin --profile web add --offline https://capabilities.intranet.example/bootstrap/dsh-cc-bootstrap-<版本>.tgz`（已有核心状态与本地账本保留）。
+
+---
+
+## 三、源码联调与本地运行
+
+适合本机开发或源码部署机使用（`pnpm dev`、`pnpm build` 与 `node tools/preview.mjs` 会自动读取仓库根目录 `.env`，变量模板见 [.env.example](../../.env.example)）：
 
 ```sh
 cp .env.example .env
@@ -65,12 +137,12 @@ pnpm dev
 ```
 
 - **本地开发（`pnpm dev`）**：`CAPABILITY_CENTER_CATALOG_URL` 留空即可，启动器会自动拉起管理台并注入当前局域网地址，将管理台与 DSH Web 地址写入 `.dev/runtime.json`。只允许本机访问使用 `pnpm dev --host 127.0.0.1`，不自动开浏览器使用 `pnpm dev --no-open`。
-- **源码直跑生产/预览（`pnpm start:admin`）**：构建管理台前端并运行 `apps/admin/server.js`。
-- **持久化隔离**：已发布版本与原件存储在 `.admin-data/`（由 `CAPABILITY_CENTER_ADMIN_DATA` 控制）；`.dev/` 与 `.build*` 可随时删除重建。
+- **源码直跑预览（`node tools/preview.mjs`）**：离线预览已构建的核心前端页面。
+- **持久化隔离**：已发布版本与原件存储在 `.admin-data/`（由 `CAPABILITY_CENTER_ADMIN_DATA` 控制）；`.dev/`、`.cache/` 与 `dist/` 可随时删除重建（删除 `.cache/deps/` 后下次构建将重新拉取运行依赖）。
 
 ---
 
-## 三、环境变量参考
+## 四、环境变量参考
 
 | 变量 | 用途 |
 | --- | --- |
@@ -87,7 +159,7 @@ pnpm dev
 
 ---
 
-## 四、服务端数据目录与上传存储布局
+## 五、服务端数据目录与上传存储布局
 
 以下路径均相对于 `CAPABILITY_CENTER_ADMIN_DATA`：
 
@@ -104,11 +176,11 @@ pnpm dev
 
 ---
 
-## 五、日常运维、备份、迁移与终端自救
+## 六、日常运维、备份、迁移与终端自救
 
 1. **在线一致性备份**
    - Web 方式：登录管理台「概览」页，在「存储与制品完整性」卡片点击 **「立即备份」**，服务端自动执行 SQLite 在线快照（`VACUUM INTO`）并整套拷贝制品与引导包至 `backups/`。
-   - 定时任务方式：直接调度 `pnpm admin:backup` 或 `node tools/backup-admin.mjs --data <数据目录> --out <备份输出目录>`，无需停服。
+   - 定时任务方式：直接在部署机器调度 `node app/backup.js --data <数据目录> --out <备份输出目录>`，无需停服。
 2. **引导包更新与无用草稿清理**
    - 新的 `dsh-cc-bootstrap-*.tgz` 可直接在管理台「概览」页点击「上传新引导包 (.tgz)」上线；
    - 仅上传检查但**从未发布过**的草稿版本，可在能力详情页点击「删除草稿」释放磁盘空间（已发布/已下架/已撤回版本禁止物理删除，保证审计可追溯）。
@@ -123,14 +195,14 @@ pnpm dev
 
 ---
 
-## 六、目标机实机验收清单
+## 七、目标机实机验收清单
 
 自动化测试通过不能替代目标机实机结论。上线前必须按以下环境与顺序在**断公网 + 空 pnpm 缓存 + 干净 DSH profile** 下实机验证：
 
 - **目标终端基线**：Windows 10 x64（`deepseek-harness-0.2.1-rc.2`）、Windows 7 x64（`deepseek-harness-0.2.1-rc.5-win7`）、macOS（如适用）。
 - **验证顺序**：
-  1. 无外部依赖插件（如 `auto-continue`「对话守护」）安装、激活、提示刷新与卸载；
-  2. 带随包 npm 与原生运行资产插件（如 `offline-ocr`、`drawio`、`genui`、`univer-office`）；
+  1. 纯静态或无外部依赖插件安装、激活、提示刷新与卸载；
+  2. 带随包 npm 与原生运行资产插件（如 `offline-ocr`）；
   3. 带独立 Python wheelhouse 技能（`office-enhancement`、`ofd-tools`、`doc-search`）与宿主内置 Office/WPS 调用；
   4. 组合能力依赖安装、共享所有权保护与卸载；
   5. 核心包（`dsh-cc-core`）在线热更新、失败回退与重启恢复；

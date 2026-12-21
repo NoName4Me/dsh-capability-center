@@ -1,10 +1,22 @@
-import { ArrowLeft, Clipboard, PackageOpen, Trash2, Upload } from "lucide-react"
+import { useState } from "react"
+import { ArrowLeft, Clipboard, EyeOff, PackageOpen, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
-import { Badge } from "../../../web/components/ui/badge"
-import { Button } from "../../../web/components/ui/button"
-import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
-import { copyText } from "../../../web/lib/copy"
-import { formatBytes, formatDate } from "../../../web/lib/format"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui/components/ui/alert-dialog"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
+import { Tabs, TabsList, TabsTrigger } from "@ui/components/ui/tabs"
+import { copyText } from "@ui/lib/copy"
+import { formatBytes, formatDate } from "@ui/lib/format"
 import { StateBadge, TypeGlyph } from "../components/Shared"
 import {
   type AdminRoute,
@@ -32,6 +44,7 @@ interface DetailViewProps {
   onSelectDeclaration: (record: VersionRecord) => void
   onOpenChangeModal: (record: VersionRecord, action: ChangeAction) => void
   onDeleteDraft: (record: VersionRecord) => void
+  onDelistCapability: (group: CapabilityGroup) => Promise<void>
 }
 
 export function DetailView({
@@ -47,7 +60,9 @@ export function DetailView({
   onSelectDeclaration,
   onOpenChangeModal,
   onDeleteDraft,
+  onDelistCapability,
 }: DetailViewProps) {
+  const [delistBusy, setDelistBusy] = useState(false)
   if (!selectedCapability) {
     return (
       <section className="dsh-surface grid min-h-64 place-items-center px-6 py-10 text-center">
@@ -67,6 +82,7 @@ export function DetailView({
   const latestDeps = selectedCapability.latest.item.dependencies ?? []
   const detailVersions = selectedCapability.versions
   const currentPublished = selectedCapability.published
+  const publishedVersions = detailVersions.filter(record => record.state === "published")
 
   return (
     <div className="space-y-4">
@@ -115,10 +131,42 @@ export function DetailView({
               </p>
             </div>
           </div>
-          <Button variant="outline" onClick={() => onNavigate({ view: "upload" })}>
-            <Upload />
-            上传新版本
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {publishedVersions.length > 0 && (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="outline" disabled={delistBusy}>
+                    <EyeOff />
+                    下架该能力
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>下架 {selectedCapability.displayName}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      将把当前全部已发布版本（{publishedVersions.map(record => `v${record.version}`).join("、")}）设为已下架并从目录移除。未安装该能力的终端将不再展示；已安装的终端仍可正常使用或卸载，后续也可随时重新发布恢复。
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={delistBusy}>取消</AlertDialogCancel>
+                    <AlertDialogAction
+                      disabled={delistBusy}
+                      onClick={() => {
+                        setDelistBusy(true)
+                        void onDelistCapability(selectedCapability).finally(() => setDelistBusy(false))
+                      }}
+                    >
+                      {delistBusy ? "正在下架…" : "确认下架"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
+            <Button variant="outline" onClick={() => onNavigate({ view: "upload" })}>
+              <Upload />
+              上传新版本
+            </Button>
+          </div>
         </div>
 
         <dl className="mt-5 grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2 xl:grid-cols-4">

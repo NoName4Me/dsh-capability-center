@@ -1,8 +1,9 @@
 import { Search } from "lucide-react"
-import { Input } from "../../../web/components/ui/input"
-import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
+import { Input } from "@ui/components/ui/input"
+import { Tabs, TabsList, TabsTrigger } from "@ui/components/ui/tabs"
 import { CapabilityRow } from "../components/Shared"
 import type { AdminRoute, CapabilityGroup, CapabilityTelemetrySummary } from "../types"
+import { groupNeedsAttention } from "../utils"
 
 interface CapabilitiesViewProps {
   query: string
@@ -42,10 +43,10 @@ export function CapabilitiesView({
         </div>
         <Tabs value={stateFilter} onValueChange={onStateFilterChange}>
           <TabsList className="h-auto w-full flex-wrap justify-start md:w-auto">
-            <TabsTrigger value="all" className="h-8">全部 ({capabilities.length})</TabsTrigger>
-            <TabsTrigger value="draft" className="h-8">有草稿 ({capabilities.filter(g => g.versions.some(r => r.state === "draft")).length})</TabsTrigger>
+            <TabsTrigger value="active" className="h-8">正常 ({capabilities.filter(g => !groupNeedsAttention(g)).length})</TabsTrigger>
             <TabsTrigger value="published" className="h-8">已发布 ({capabilities.filter(g => g.published !== null).length})</TabsTrigger>
-            <TabsTrigger value="attention" className="h-8">需关注 ({attentionCount})</TabsTrigger>
+            <TabsTrigger value="draft" className="h-8">有草稿 ({capabilities.filter(g => g.versions.some(r => r.state === "draft")).length})</TabsTrigger>
+            <TabsTrigger value="delisted" className="h-8">已下架 ({attentionCount})</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -64,7 +65,11 @@ export function CapabilitiesView({
               <Search className="mx-auto mb-3 size-7 text-[var(--tertiary-foreground)]" />
               <div className="font-medium">{capabilities.length === 0 ? "还没有登记的能力" : "没有匹配的能力"}</div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {capabilities.length === 0 ? "前往上传页面导入能力 ZIP 包。" : "请清空搜索词或切换右侧状态筛选。"}
+                {capabilities.length === 0
+                  ? "前往上传页面导入能力 ZIP 包。"
+                  : stateFilter === "active" && !query.trim() && attentionCount > 0
+                    ? "当前没有在架或待发布的能力，可切换至「已下架」查看或恢复发布。"
+                    : "请清空搜索词或切换右侧状态筛选。"}
               </p>
             </div>
           </div>

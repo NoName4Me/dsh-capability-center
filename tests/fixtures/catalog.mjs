@@ -1,10 +1,6 @@
 export function fixtureCatalog({
   artifacts,
-  autoContinueManifest,
   ocrManifest,
-  drawioManifest,
-  genuiManifest,
-  univerManifest,
   officeWheelSha256,
 }) {
   return {
@@ -12,74 +8,6 @@ export function fixtureCatalog({
     name: 'DSH rc.2 内网能力目录',
     generatedFor: 'dsh-v0.2.1-rc.2',
     items: [
-      {
-        id: 'auto-continue',
-        type: 'plugin',
-        name: '对话守护',
-        version: autoContinueManifest.version,
-        description: '遇到可恢复中断、承诺继续却提前结束、工具连续报错或复读死循环时自动续跑或纠偏。可在 DSH 插件页设置次数、暂停会话并查看记录。',
-        compatibility: {
-          os: ['win32', 'darwin', 'linux'],
-          arch: ['x64', 'arm64'],
-        },
-        artifact: {
-          path: artifacts.autoContinue.path,
-          sha256: artifacts.autoContinue.sha256,
-          bytes: artifacts.autoContinue.bytes,
-        },
-        dependencies: [],
-        install: { packageName: 'dsh-cc-auto-continue' },
-        checks: [{ type: 'plugin-bundle' }],
-        usage: {
-          steps: [
-            '点击“安装”后，DSH 会启用插件。',
-            '如果状态显示“刷新生效”，请刷新页面；只有宿主明确要求重启时才重启 DSH。',
-            '在 DSH“插件 → 对话守护”中调整次数或查看记录。',
-          ],
-          inputs: '安装后新产生的人类输入、DSH 回合事件与实时输出流。',
-          output: '遇到可恢复中断或循环卡死时，按设置的次数上限自动续跑或纠偏。',
-          example: '安装并激活后正常运行任务；遇到中断、提前结束或连续重复报错/复读时，插件按宿主事件决定是否自动续跑或跳出循环。',
-        },
-        trial: {
-          prompt: '对话守护是宿主插件，不会通过试用自动发送消息或触发续跑。请查看本条目说明，并在需要时手动点击“安装”。',
-        },
-      },
-      {
-        id: 'drawio',
-        type: 'plugin',
-        name: 'draw.io 画布',
-        version: drawioManifest.version,
-        description: '在原生会话左侧持续显示同源离线 draw.io，右侧复用原聊天和输入框；模型可按选区 ID 更新原图，支持样式与结构编辑。',
-        compatibility: {
-          os: ['win32', 'darwin', 'linux'],
-          arch: ['x64', 'arm64'],
-          dsh: '0.2.1-rc.2',
-        },
-        artifact: {
-          path: artifacts.drawio.path,
-          sha256: artifacts.drawio.sha256,
-          bytes: artifacts.drawio.bytes,
-        },
-        dependencies: [],
-        install: { packageName: 'dsh-cc-drawio' },
-        checks: [{ type: 'plugin-bundle' }],
-        usage: {
-          steps: [
-            '安装后在对话中让模型调用 drawio_create 创建画板。',
-            '创建时自动进入画布。左侧使用中文编辑器，右侧继续使用原会话和输入框。',
-            '完成后点击回复下方卡片的“打开画布”重开该图，也可从会话头部进入当前画布。',
-            '框选图元后在右侧直接描述样式或流程变更。',
-            '框选后可直接在右侧输入并发送；宿主会先等待精确选区写入，再通过 plugin context 把绑定的画板、revision 和图元 ID 交给模型。',
-            '需要独立文件时，在画布顶部点击“导出 .drawio”；服务端持久化仍是 DSH_HOME 下的原子 JSON 记录。',
-          ],
-          inputs: '节点的稳定 ID、标签、坐标、尺寸和样式，连线端点，以及 draw.io 当前选区。',
-          output: '会话绑定的同源 draw.io 画板、修订号、精确选区与原子更新结果。',
-          example: '框选两个节点并输入“把这两个改蓝，并把第三步移到它们之间”，模型读取选区后更新样式和连线。',
-        },
-        trial: {
-          prompt: 'draw.io 画布是宿主插件。安装并重启 DSH 后，在普通对话中让模型创建一张包含三个步骤的流程图，再通过消息卡片进入画布检查。不要建议公网 draw.io 或联网加载资源。',
-        },
-      },
       {
         id: 'offline-ocr',
         type: 'plugin',
@@ -98,64 +26,6 @@ export function fixtureCatalog({
           example: '请用离线文字识别读取这张截图，并把识别结果存为 UTF-8 文本。',
         },
         trial: { prompt: '请用 offline-ocr 技能识别我指定的本地图片。如果我还没提供文件，请先提示我添加一张 PNG 或 JPEG。' },
-      },
-      {
-        id: 'genui',
-        type: 'plugin',
-        name: 'GenUI 交互式回复',
-        version: genuiManifest.version,
-        description: '在 DSH 回复中显示可交互的图表、表格和表单。此版本供内网试用，Win10 和 Win7 桌面端待实机验收。',
-        compatibility: {
-          os: ['win32', 'darwin', 'linux'],
-          arch: ['x64', 'arm64'],
-          dsh: '0.2.1-rc.2 || 0.2.1-rc.5 || 0.2.1-rc.5-win7 || 0.2.2-rc.3',
-        },
-        artifact: artifacts.genui,
-        dependencies: [],
-        install: { packageName: genuiManifest.name },
-        checks: [{ type: 'plugin-bundle' }],
-        usage: {
-          steps: [
-            '从能力中心安装。若提示“刷新生效”，请刷新页面；只有宿主明确要求重启时才重启 DSH。',
-            '在新对话中让模型用 GenUI 展示表格、图表或表单。',
-            '图表可用会话中的数据本地渲染。内网试用请使用本地媒体，地图默认没有街道底图。',
-          ],
-          inputs: '会话中的数据和需要用户选择或填写的项目。',
-          output: '回复内的交互组件。点击表单提交后，选择结果回到当前会话。',
-          example: '用虚构数据画一张三个月销量图，再给我一个选择月份的表单。',
-        },
-        trial: {
-          prompt: '请用 GenUI 在回复中展示一张三个月销量趋势图，使用虚构数据。再给我一个选择月份并提交的表单。请只使用本地组件，不加载任何外部资源。',
-        },
-      },
-      {
-        id: 'univer-office',
-        type: 'plugin',
-        name: 'Univer Office',
-        version: univerManifest.version,
-        description: '在原生会话左侧直接打开 Univer 文档，右侧保留原聊天和输入框；支持可拖动分栏、实时修改预览与审阅卡片。',
-        compatibility: {
-          os: ['win32'],
-          arch: ['x64'],
-          dsh: '>=0.2.1-rc.2 <0.2.3',
-        },
-        artifact: artifacts.univer,
-        dependencies: [],
-        install: { packageName: univerManifest.name },
-        checks: [{ type: 'plugin-bundle' }],
-        usage: {
-          steps: [
-            '从文件树、对话审阅卡片或 Agent 修改事件打开 `.univer` 文件。',
-            '左侧直接显示 Univer 文档，右侧继续使用原会话记录和输入框。',
-            '拖动中间分隔条调整宽度，需要时点击“返回聊天”退出分栏。',
-          ],
-          inputs: 'DSH 会话工作区中的 `.univer` 文件，以及对该文件的模型修改请求。',
-          output: '左侧持续更新的 Univer 文档、修改审阅与右侧同一会话的对话结果。',
-          example: '在右侧要求模型修改左侧表格的公式和格式，确认后直接检查分栏中的结果。',
-        },
-        trial: {
-          prompt: 'Univer Office 是宿主插件。安装并刷新 DSH 后，新建一个 `.univer` 表格，确认左侧出现 Univer 文档且右侧仍是当前会话，再尝试拖动分栏。',
-        },
       },
       {
         id: 'office-enhancement',

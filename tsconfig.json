@@ -4,6 +4,10 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "baseUrl": ".",
+    "paths": {
+      "@ui/*": ["packages/ui/*"]
+    },
     "jsx": "react-jsx",
     "types": ["vite/client"],
     "strict": true,
@@ -18,8 +22,9 @@
     "apps/admin/page/**/*.tsx",
     "apps/dsh-plugin/core/page/**/*.ts",
     "apps/dsh-plugin/core/page/**/*.tsx",
-    "apps/web/**/*.ts",
-    "apps/web/**/*.tsx",
-    "vite.*.config.mjs"
+    "packages/ui/**/*.ts",
+    "packages/ui/**/*.tsx",
+    "packages/protocol/*.d.ts",
+    "vite.config.mjs"
   ]
 }

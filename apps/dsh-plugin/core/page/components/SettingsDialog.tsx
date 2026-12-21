@@ -1,6 +1,6 @@
 import { useRef } from "react"
 import { Clipboard, Download, RefreshCw, Server, Trash2, Upload } from "lucide-react"
-import { Button } from "../../../../web/components/ui/button"
+import { Button } from "@ui/components/ui/button"
 import {
   Dialog,
   DialogContent,
@@ -8,11 +8,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../../../web/components/ui/dialog"
-import { Input } from "../../../../web/components/ui/input"
-import { Label } from "../../../../web/components/ui/label"
-import { formatBytes } from "../../../../web/lib/format"
-import { cn } from "../../../../web/lib/utils"
+} from "@ui/components/ui/dialog"
+import { Input } from "@ui/components/ui/input"
+import { Label } from "@ui/components/ui/label"
+import { formatBytes } from "@ui/lib/format"
+import { cn } from "@ui/lib/utils"
 import type { StorageUsage } from "../types"
 
 interface SettingsDialogProps {

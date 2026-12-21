@@ -1,6 +1,7 @@
 packages:
-  - apps/*
+  - apps/admin
   - apps/dsh-plugin/bootstrap
   - apps/dsh-plugin/core
-  - packages/*
-  - capabilities/*
+  - packages/protocol
+  - packages/publisher
+  - capabilities/offline-ocr

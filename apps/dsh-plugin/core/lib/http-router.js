@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MAX_IMPORT_ZIP_BYTES } from './external-skills.js'
-import { CapabilityError, normalizeServerUrl } from './manifest.js'
+import { CapabilityError, normalizeServerUrl } from '../../../../packages/protocol/manifest.js'
 
 const ENGINE_LIB_ROOT = dirname(fileURLToPath(import.meta.url))
 const PACKAGED_PAGE_ROOT = join(dirname(dirname(ENGINE_LIB_ROOT)), 'page')

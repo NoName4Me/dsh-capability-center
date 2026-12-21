@@ -1,4 +1,4 @@
-import { CapabilityError } from './manifest.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 
 export const PROFILE_BACKUP_SCHEMA_VERSION = 1
 export const PROFILE_BACKUP_KIND = 'dsh-cc-profile-backup'

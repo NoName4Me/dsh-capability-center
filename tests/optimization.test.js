@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { deflateRawSync, crc32 as nativeCrc32 } from 'node:zlib'
-import { readZip as readCoreZip } from '../apps/dsh-plugin/core/lib/archive.js'
-import { readZip as readBootstrapZip, zipFingerprint } from '../apps/dsh-plugin/bootstrap/lib/archive.js'
+import { readZip as readCoreZip, zipFingerprint } from '../packages/protocol/archive.js'
+const readBootstrapZip = readCoreZip
 import { CoreService } from '../apps/dsh-plugin/core/service.js'
-import { zipFiles } from '../packages/capability-sdk/pack.js'
+import { zipFiles } from '../packages/publisher/pack.js'
 
 function buildRawZipWithDuplicateCaseEntries() {
   const names = ['Foo.txt', 'foo.txt']

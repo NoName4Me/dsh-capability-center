@@ -1,4 +1,4 @@
-import { CapabilityError } from './manifest.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 
 export const MAX_AI_QUERY_LENGTH = 1_000
 export const MAX_AI_CONTEXT_CHARS = 48 * 1024

@@ -1,6 +1,7 @@
 /dist/
-/.build/
+/.cache/
 /.dev/
+/.admin-data/
 /docs/verification/
 node_modules/
 __pycache__/
@@ -14,9 +15,4 @@ Desktop.ini
 .env
 .env.*
 !.env.example
-
-/dist-independent/
-/dist-deploy/
-/.build-independent/
-/.admin-data/
 .env.local

@@ -1,4 +1,4 @@
-import { compareVersions } from "../../web/lib/semver"
+import { compareVersions } from "@ui/lib/semver"
 import {
   type AdminRoute,
   type AdminView,

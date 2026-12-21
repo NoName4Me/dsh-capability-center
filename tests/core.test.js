@@ -15,7 +15,7 @@ import {
   EngineSupervisor,
   normalizeDevDistributionUrl,
 } from '../apps/dsh-plugin/bootstrap/lib/supervisor.js'
-import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
+import { readZip } from '../packages/protocol/archive.js'
 import { readBoundedUrl } from '../apps/dsh-plugin/bootstrap/lib/http-transport.js'
 import {
   createZip,

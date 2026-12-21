@@ -25,20 +25,20 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "../../../web/components/ui/alert-dialog"
-import { Button } from "../../../web/components/ui/button"
-import { Input } from "../../../web/components/ui/input"
-import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
+} from "@ui/components/ui/alert-dialog"
+import { Button } from "@ui/components/ui/button"
+import { Input } from "@ui/components/ui/input"
+import { Tabs, TabsList, TabsTrigger } from "@ui/components/ui/tabs"
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from "../../../web/components/ui/tooltip"
-import { copyText } from "../../../web/lib/copy"
-import { compareVersions } from "../../../web/lib/semver"
-import { cn } from "../../../web/lib/utils"
-import "../../../web/styles.css"
+} from "@ui/components/ui/tooltip"
+import { copyText } from "@ui/lib/copy"
+import { compareVersions } from "@ui/lib/semver"
+import { cn } from "@ui/lib/utils"
+import "@ui/styles.css"
 
 import { CapabilityCard } from "./components/CapabilityCard"
 import { CapabilityDetailDialog } from "./components/CapabilityDetailDialog"
@@ -81,7 +81,7 @@ import {
   type TypeFilter,
   type UpdateSummary,
 } from "./types"
-import { formatBytes } from "../../../web/lib/format"
+import { formatBytes } from "@ui/lib/format"
 import {
   buildFeedbackTemplate,
   devDistributionUrl,

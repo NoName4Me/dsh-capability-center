@@ -10,7 +10,7 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { readJson } from './lib/atomic.js'
-import { planCapabilities, validateGraph } from './lib/graph.js'
+import { planCapabilities, validateGraph } from '../../../packages/protocol/graph.js'
 import {
   CapabilityError,
   compatibilityError,
@@ -18,8 +18,8 @@ import {
   normalizeServerUrl,
   serializableItem,
   validateCatalog,
-} from './lib/manifest.js'
-import { compareVersions } from './lib/semver.js'
+} from '../../../packages/protocol/manifest.js'
+import { compareVersions } from '../../../packages/protocol/semver.js'
 import { LocalLedger } from './lib/ledger.js'
 import { CatalogSync } from './lib/catalog-sync.js'
 import { prepareRuntime, removeRuntime } from './lib/runtime.js'
@@ -60,7 +60,7 @@ import {
   workspaceDependencies as checksWorkspaceDependencies,
 } from './lib/checks.js'
 import { bodyJson as routerBodyJson, routeCoreRequest, sendJson as routerSendJson } from './lib/http-router.js'
-import { detectHostDshVersion } from './lib/host-env.js'
+import { detectHostDshVersion } from '../../../packages/protocol/host-env.js'
 import { collectGarbage, inspectStorageUsage } from './lib/storage-gc.js'
 import { buildDiagnosticsReport } from './lib/diagnostics.js'
 import { TelemetryManager } from './lib/telemetry.js'
@@ -82,7 +82,6 @@ const TERMINAL = new Set(['ready', 'restart-required', 'failed'])
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,96}$/u
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u
 const FEEDBACK_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u
-const AUTO_CONTINUE_ID = 'auto-continue'
 const MAX_OPERATIONS = 200
 const MAX_CORE_UPDATE_CACHE = 32
 
@@ -565,8 +564,7 @@ export class CoreService {
           currentVersion: this.ledger.get(item.id)?.version ?? null,
           availableVersions: versionsById.get(item.id) ?? [item.version],
           permissions: summarizeCapabilityPermissions(item, catalogById),
-          // The existing auto-continue catalog prompt is guidance, not a trial.
-          trialAvailable: item.id !== AUTO_CONTINUE_ID,
+      trialAvailable: typeof item.trial?.prompt === 'string' && item.trial.prompt.trim() !== '',
           delisted: online !== undefined && !online.items.some(candidate => candidate.id === item.id),
           revoked: summary.revoked.some(candidate => candidate.id === item.id),
           artifact: item.artifact === undefined ? undefined : {
@@ -1854,9 +1852,6 @@ export class CoreService {
         'component-only',
         '隐藏组件不能单独试用。',
       )
-    }
-    if (item.id === AUTO_CONTINUE_ID) {
-      throw new CapabilityError('trial-unavailable', '对话守护会在实际会话中生效。')
     }
     const entry = this.ledger.get(itemId)
     const state = await this.quickState(item, entry)

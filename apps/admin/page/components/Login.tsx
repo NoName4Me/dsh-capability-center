@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { Eye, EyeOff, Moon, Package, Sun } from "lucide-react"
-import { Alert, AlertDescription, AlertTitle } from "../../../web/components/ui/alert"
-import { Button } from "../../../web/components/ui/button"
-import { Input } from "../../../web/components/ui/input"
-import { Label } from "../../../web/components/ui/label"
+import { Alert, AlertDescription, AlertTitle } from "@ui/components/ui/alert"
+import { Button } from "@ui/components/ui/button"
+import { Input } from "@ui/components/ui/input"
+import { Label } from "@ui/components/ui/label"
 
 export function Login({
   onLogin,

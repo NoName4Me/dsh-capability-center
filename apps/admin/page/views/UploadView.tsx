@@ -1,10 +1,10 @@
 import { useState } from "react"
 import { FileArchive, Trash2, Upload } from "lucide-react"
-import { Badge } from "../../../web/components/ui/badge"
-import { Button } from "../../../web/components/ui/button"
-import { Progress } from "../../../web/components/ui/progress"
-import { formatBytes } from "../../../web/lib/format"
-import { cn } from "../../../web/lib/utils"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
+import { Progress } from "@ui/components/ui/progress"
+import { formatBytes } from "@ui/lib/format"
+import { cn } from "@ui/lib/utils"
 import { stateLabels, type AdminRoute, type UploadQueueItem } from "../types"
 
 interface UploadViewProps {

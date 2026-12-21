@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { CoreService } from '../apps/dsh-plugin/core/service.js'
-import { zipFiles } from '../packages/capability-sdk/pack.js'
+import { zipFiles } from '../packages/publisher/pack.js'
 import { fakeContext, tempRoot } from './helpers.js'
 
 async function writeSkillDir(root, dirName, content) {
@@ -32,12 +32,12 @@ test('external skills discovery excludes managed skills and classifies manual, d
         invocation: { modelInvocable: true, userInvocable: true },
       },
       {
-        name: 'genui-helper',
+        name: 'sample-helper',
         description: '由插件提供的只读技能',
         source: 'plugin',
-        provider: 'dsh-cc-genui',
-        path: join(home, 'plugins', 'genui', 'SKILL.md'),
-        content: '---\nname: genui-helper\ndescription: 由插件提供的只读技能\n---\n# GenUI\n',
+        provider: 'dsh-cc-sample',
+        path: join(home, 'plugins', 'sample', 'SKILL.md'),
+        content: '---\nname: sample-helper\ndescription: 由插件提供的只读技能\n---\n# Sample\n',
         invocation: { modelInvocable: true, userInvocable: true },
       },
       {
@@ -87,8 +87,8 @@ test('external skills discovery excludes managed skills and classifies manual, d
       [
         { id: 'manual:my-notes', source: 'manual', enabled: true, manageable: true },
         { id: 'manual-disabled:paused-tool', source: 'manual', enabled: false, manageable: true },
-        { id: 'runtime:dsh-cc-genui:genui-helper', source: 'plugin', enabled: true, manageable: false },
         { id: 'runtime:dsh-office:office-pptx', source: 'plugin', enabled: true, manageable: false },
+        { id: 'runtime:dsh-cc-sample:sample-helper', source: 'plugin', enabled: true, manageable: false },
       ],
     )
 
@@ -96,8 +96,8 @@ test('external skills discovery excludes managed skills and classifies manual, d
     assert.equal(doc.name, '我的笔记')
     assert.match(doc.content, /# 正文内容/u)
 
-    const pluginDoc = await service.readExternalSkill('runtime:dsh-cc-genui:genui-helper')
-    assert.match(pluginDoc.content, /# GenUI/u)
+    const pluginDoc = await service.readExternalSkill('runtime:dsh-cc-sample:sample-helper')
+    assert.match(pluginDoc.content, /# Sample/u)
 
     const officeDoc = await service.readExternalSkill('runtime:dsh-office:office-pptx')
     assert.match(officeDoc.content, /# PPTX 技能正文/u)

@@ -5,7 +5,7 @@ import https from 'node:https'
 import { arch, platform } from 'node:os'
 import { join } from 'node:path'
 import { atomicWriteJson, readJson } from './atomic.js'
-import { assertTrustedSource } from './signature.js'
+import { assertTrustedSource } from '../../../../packages/protocol/signature.js'
 
 const FLUSH_INTERVAL_MS = 60_000
 const INITIAL_REPORT_DELAY_MS = 60_000
@@ -20,11 +20,7 @@ const MAX_SESSION_HASHES_PER_DAY = 500
 const MAX_RESPONSE_BYTES = 16 * 1024
 const POST_TIMEOUT_MS = 10_000
 
-const BUILTIN_TOOL_PREFIXES = [
-  ['drawio_', 'drawio'],
-  ['univer_', 'univer-office'],
-  ['genui_', 'genui'],
-]
+const BUILTIN_TOOL_PREFIXES = []
 
 function utcDate(ts = Date.now()) {
   return new Date(ts).toISOString().slice(0, 10)

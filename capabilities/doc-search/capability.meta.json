@@ -1,0 +1,52 @@
+{
+  "id": "doc-search",
+  "type": "skill",
+  "name": "本地文档检索",
+  "version": "1.0.2",
+  "description": "为本地文件夹建立离线全文索引，跨 Word/Excel/PPT/PDF/OFD/EML/TXT 检索关键词并给出文件与页码/工作表位置；也可生成文件清单、解包 .eml 邮件附件。",
+  "compatibility": {
+    "dsh": ">=0.2.1-rc.2 <0.2.3",
+    "python": ">=3.11.0 <3.13.0",
+    "os": ["win32", "darwin", "linux"],
+    "arch": ["x64", "arm64"]
+  },
+  "files": [
+    "SKILL.md",
+    "LICENSE",
+    "licenses/pypdf-LICENSE.txt",
+    "scripts/doc_search.py",
+    "scripts/doc_search_smoke.py"
+  ],
+  "python": {
+    "inheritBuiltin": true,
+    "wheels": [
+      {
+        "name": "pypdf",
+        "version": "7.1.0",
+        "filename": "pypdf-7.1.0-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/ed/4c/d19f91b743c8579b67e3d8b001e095745dec5bb13a9b4b9eadc235a85d9e/pypdf-7.1.0-py3-none-any.whl",
+        "sha256": "47cca6b24bdcf4c4d65b5f7b8b972535c61710a061261e737688777cfd9a7bfb",
+        "license": "BSD-3-Clause"
+      }
+    ]
+  },
+  "checks": [
+    { "type": "skill-discovery", "name": "doc-search" },
+    { "type": "python-import", "module": "pypdf", "version": "7.1.0" },
+    { "type": "python-import", "module": "docx", "version": ">=1.2.0" },
+    { "type": "python-import", "module": "openpyxl", "version": ">=3.1.5" },
+    { "type": "python-import", "module": "pptx", "version": ">=1.0.2" }
+  ],
+  "usage": {
+    "steps": [
+      "安装时创建隔离 Python 环境，只额外安装固定版本 pypdf；全文检索使用 Python 标准库 sqlite3 的 FTS5。",
+      "先用 inventory 盘点文件夹，再用 index 建立索引，用 query 检索。"
+    ],
+    "inputs": "本地文件夹（DOCX/XLSX/PPTX/PDF/OFD/EML/TXT/CSV）和检索关键词。",
+    "output": "Excel 文件清单（标注重复文件与疑似扫描件）、本地索引库，以及带文件位置的检索结果。",
+    "example": "为一个资料文件夹建立索引，找出所有提到某个关键词的文件和页码。"
+  },
+  "trial": {
+    "prompt": "请使用 doc-search 技能和技能末尾注入的 DSH_PYTHON，执行 scripts/doc_search_smoke.py。\n本次试用只使用临时夹具，并如实报告建库与检索结果。"
+  }
+}

@@ -4,9 +4,9 @@ import { cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync
 import { dirname, join } from 'node:path'
 import { canonical, sha256, signedCatalog, ID, VERSION } from '../../packages/protocol/index.js'
 import { readNpmManifest } from '../../packages/publisher/index.js'
-import { validateCatalog } from '../../apps/dsh-plugin/core/lib/manifest.js'
-import { validateGraph } from '../../apps/dsh-plugin/core/lib/graph.js'
-import { compareVersions } from '../../apps/dsh-plugin/core/lib/semver.js'
+import { validateCatalog } from '../../packages/protocol/manifest.js'
+import { validateGraph } from '../../packages/protocol/graph.js'
+import { compareVersions } from '../../packages/protocol/semver.js'
 
 const primaryFilename = { plugin: 'plugin.tgz', skill: 'skill.zip', core: 'core.zip' }
 // 平台包：终端首次安装用的原生 npm TGZ，不进入能力目录，单独走只读路由。
@@ -193,6 +193,27 @@ export class Store {
       this.audit(action,id,version)
       this.invalidateCache()
       return {id,version,state}
+    })
+  }
+  delistCapability(id){
+    if(typeof id!=='string'||!ID.test(id))throw new Error('无效能力 ID')
+    return this.transaction(()=>{
+      const rows=this.db.prepare("SELECT version FROM versions WHERE id=? AND state='published' ORDER BY version").all(id)
+      if(!rows.length)throw new Error('该能力当前没有已发布版本')
+      this.db.prepare("UPDATE versions SET state='delisted' WHERE id=? AND state='published'").run(id)
+      const nextRevision = this.nextRevisionValue()
+      this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(nextRevision)
+      try {
+        this.catalog()
+      } catch (err) {
+        if (String(err?.message ?? '').includes('依赖的')) {
+          throw new Error(`无法下架：仍有已发布的组合能力引用 ${id}（${err.message}），请先下架对应组合能力`)
+        }
+        throw err
+      }
+      for (const row of rows) this.audit('delist', id, row.version)
+      this.invalidateCache()
+      return { id, state: 'delisted', delistedVersions: rows.map(row => row.version) }
     })
   }
   deleteDraft(id,version){

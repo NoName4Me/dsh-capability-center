@@ -10,7 +10,7 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { readZip, safeRelativePath } from './archive.js'
+import { readZip, safeRelativePath } from '../../../../packages/protocol/archive.js'
 import {
   atomicWriteJson,
   pathBytes,
@@ -19,8 +19,8 @@ import {
   sha256,
 } from './fs-safe.js'
 import { readBoundedUrl, requestBounded } from './http-transport.js'
-import { assertTrustedSource, trustedPayload } from './signature.js'
-import { compareVersions, parseVersion, satisfies } from './semver.js'
+import { assertTrustedSource, trustedPayload } from '../../../../packages/protocol/signature.js'
+import { compareVersions, parseVersion, satisfies } from '../../../../packages/protocol/semver.js'
 
 export const CORE_PROTOCOL_VERSION = 1
 export const CORE_PACKAGE_NAME = 'dsh-cc-core'

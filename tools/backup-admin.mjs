@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Store } from '../apps/admin/store.js'
 
@@ -7,7 +8,10 @@ function flag(name) {
   return idx >= 0 ? args[idx + 1] : undefined
 }
 
-const dataRoot = resolve(flag('data') ?? process.env.CAPABILITY_CENTER_ADMIN_DATA ?? './.admin-data')
+const defaultData = existsSync(resolve('./data')) && !existsSync(resolve('./.admin-data'))
+  ? './data'
+  : './.admin-data'
+const dataRoot = resolve(flag('data') ?? process.env.CAPABILITY_CENTER_ADMIN_DATA ?? defaultData)
 const outRoot = flag('out') ? resolve(flag('out')) : undefined
 const store = new Store(dataRoot)
 try {

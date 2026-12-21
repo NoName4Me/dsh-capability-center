@@ -1,7 +1,7 @@
 import { Clipboard, Mail } from "lucide-react"
 import { toast } from "sonner"
-import { Alert, AlertDescription } from "../../../../web/components/ui/alert"
-import { Button } from "../../../../web/components/ui/button"
+import { Alert, AlertDescription } from "@ui/components/ui/alert"
+import { Button } from "@ui/components/ui/button"
 import {
   Dialog,
   DialogContent,
@@ -9,8 +9,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../../../web/components/ui/dialog"
-import { copyText } from "../../../../web/lib/copy"
+} from "@ui/components/ui/dialog"
+import { copyText } from "@ui/lib/copy"
 
 interface FeedbackDialogProps {
   open: boolean

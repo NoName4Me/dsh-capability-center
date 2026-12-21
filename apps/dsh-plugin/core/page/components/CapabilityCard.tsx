@@ -1,11 +1,11 @@
 import { memo } from "react"
 import { ChevronRight, ExternalLink, SlidersHorizontal } from "lucide-react"
-import { Badge } from "../../../../web/components/ui/badge"
-import { Button } from "../../../../web/components/ui/button"
-import { Card, CardContent } from "../../../../web/components/ui/card"
-import { Progress } from "../../../../web/components/ui/progress"
-import { Switch } from "../../../../web/components/ui/switch"
-import { cn } from "../../../../web/lib/utils"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
+import { Card, CardContent } from "@ui/components/ui/card"
+import { Progress } from "@ui/components/ui/progress"
+import { Switch } from "@ui/components/ui/switch"
+import { cn } from "@ui/lib/utils"
 import {
   type Action,
   type Capability,
@@ -95,6 +95,7 @@ export const CapabilityCard = memo(function CapabilityCard({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate font-semibold">{item.name}</span>
+                    {local.installed && item.delisted && <Badge variant="secondary">已下架</Badge>}
                     {isUnread && <Badge variant="new">上新</Badge>}
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground tabular-nums">

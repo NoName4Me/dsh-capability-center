@@ -68,6 +68,8 @@ test('Office 1.1.0 installs as one skill, creates an isolated runtime, and can r
   const service = serviceFor(home, fakeContext({ runtime, skills }))
   const server = await officeServer()
   try {
+    const hostHadPypdf = await runFile(runtime.python, ['-I', '-c', 'import pypdf'])
+      .then(() => true, () => false)
     await service.initialize()
     const installed = await installOffice(service, server.base)
     assert.equal(installed.status, 'ready', installed.error)
@@ -128,10 +130,15 @@ test('Office 1.1.0 installs as one skill, creates an isolated runtime, and can r
     assert.ok(smokeResult.operations.xlsxDiffRows >= 1)
     assert.equal(smokeResult.operations.pptxSlides, 1)
 
-    await assert.rejects(
-      runFile(runtime.python, ['-I', '-c', 'import pypdf']),
-      error => error.code !== 0,
-    )
+    if (hostHadPypdf) {
+      const hostPypdf = await runFile(runtime.python, ['-I', '-c', 'import pypdf; print(pypdf.__file__)'])
+      assert.ok(!hostPypdf.stdout.trim().startsWith(entry.auxRuntime.directory))
+    } else {
+      await assert.rejects(
+        runFile(runtime.python, ['-I', '-c', 'import pypdf']),
+        error => error.code !== 0,
+      )
+    }
 
     server.routes.delete(`/${entry.manifest.artifact.path}`)
     server.routes.delete(`/${entry.manifest.runtime.assets[0].path}`)
@@ -166,6 +173,8 @@ test('Office 1.1.0 packages safe native routing and rejects active OOXML content
   const service = serviceFor(home, fakeContext({ runtime, skills }))
   const server = await officeServer()
   try {
+    const hostHadPypdf = await runFile(runtime.python, ['-I', '-c', 'import pypdf'])
+      .then(() => true, () => false)
     await service.initialize()
     const installed = await installOffice(service, server.base)
     assert.equal(installed.status, 'ready', installed.error)
@@ -360,6 +369,8 @@ test('Office install rollback removes both the skill and its isolated runtime', 
   )
   const server = await officeServer()
   try {
+    const hostHadPypdf = await runFile(runtime.python, ['-I', '-c', 'import pypdf'])
+      .then(() => true, () => false)
     await service.initialize()
     const failed = await installOffice(service, server.base)
     assert.equal(failed.status, 'failed')
@@ -612,6 +623,8 @@ test('Office 1.1.0 PDF bookmarks, compact rotated pagination/watermark, heuristi
   const service = serviceFor(join(temp, 'home'), fakeContext({ runtime, skills }))
   const server = await officeServer()
   try {
+    const hostHadPypdf = await runFile(runtime.python, ['-I', '-c', 'import pypdf'])
+      .then(() => true, () => false)
     await service.initialize()
     const installed = await installOffice(service, server.base)
     assert.equal(installed.status, 'ready', installed.error)

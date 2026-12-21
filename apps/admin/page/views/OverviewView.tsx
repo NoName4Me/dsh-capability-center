@@ -1,10 +1,11 @@
 import { CheckCircle2, ChevronRight, Clipboard, Clock3, Download, HardDriveDownload, PackageOpen, ShieldCheck, Upload } from "lucide-react"
 import { toast } from "sonner"
-import { Badge } from "../../../web/components/ui/badge"
-import { Button } from "../../../web/components/ui/button"
-import { copyText } from "../../../web/lib/copy"
-import { formatBytes, formatDate } from "../../../web/lib/format"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
+import { copyText } from "@ui/lib/copy"
+import { formatBytes, formatDate } from "@ui/lib/format"
 import { CapabilityRow } from "../components/Shared"
+import { groupNeedsAttention } from "../utils"
 import {
   type AdminHealthReport,
   type AdminRoute,
@@ -80,7 +81,7 @@ export function OverviewView({
           ["目录能力", metrics.capabilities, metrics.hasCore ? "不含核心引擎" : "稳定能力 ID"],
           ["登记版本", metrics.total, `${metrics.draft} 个草稿待发布`],
           ["公开能力", metrics.publishedCapabilities, metrics.publishedCore ? `另有核心 ${metrics.publishedCore} 版` : "终端可见"],
-          ["累计分发", stats?.totalDownloads ?? 0, metrics.attention > 0 ? `${metrics.attention} 项需关注` : "零隐私计数"],
+          ["累计分发", stats?.totalDownloads ?? 0, metrics.attention > 0 ? `${metrics.attention} 项已下架/撤回` : "零隐私计数"],
         ].map(([label, value, note]) => (
           <div key={String(label)} className="bg-card px-4 py-4 sm:px-5">
             <div className="text-xs text-muted-foreground">{label}</div>
@@ -240,7 +241,7 @@ export function OverviewView({
               </div>
             ) : (
               <div className="divide-y divide-border">
-                {capabilities.slice(0, 6).map(group => (
+                {capabilities.filter(group => !groupNeedsAttention(group)).slice(0, 6).map(group => (
                   <CapabilityRow
                     key={group.id}
                     group={group}

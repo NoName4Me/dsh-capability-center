@@ -201,8 +201,8 @@ test('terminal TelemetryManager: attributes skill/plugin events, persists anonym
   try {
     srv.store.stage(makeSkillStage('ofd-tools', '1.0.1'))
     srv.store.change('ofd-tools', '1.0.1', 'publish')
-    srv.store.stage(makeSkillStage('drawio', '1.0.1'))
-    srv.store.change('drawio', '1.0.1', 'publish')
+    srv.store.stage(makeSkillStage('offline-ocr', '1.0.1'))
+    srv.store.change('offline-ocr', '1.0.1', 'publish')
 
     const emitter = new EventEmitter()
     const ctx = {
@@ -213,7 +213,7 @@ test('terminal TelemetryManager: attributes skill/plugin events, persists anonym
     }
     const ledgerItems = [
       { id: 'ofd-tools', type: 'skill', version: '1.0.1', enabled: true, latestHealth: { status: 'ready' }, manifest: {} },
-      { id: 'drawio', type: 'plugin', version: '1.0.1', enabled: true, latestHealth: { status: 'ready' }, manifest: {} },
+      { id: 'offline-ocr', type: 'plugin', version: '1.0.1', enabled: true, latestHealth: { status: 'ready' }, manifest: { telemetry: { tools: ['offline_ocr_*'] } } },
     ]
     const fakeService = {
       ctx,
@@ -248,10 +248,10 @@ test('terminal TelemetryManager: attributes skill/plugin events, persists anonym
       data: { callId: 'c1', isError: false },
     })
 
-    // Simulate drawio tool invocation (error)
+    // Simulate plugin tool invocation (error)
     emitter.emit('session/event', { id: 'sess-b' }, {
       type: 'tool/call',
-      data: { callId: 'c2', toolName: 'drawio_create_diagram', args: { xml: '<secret/>' } },
+      data: { callId: 'c2', toolName: 'offline_ocr_recognize', args: { xml: '<secret/>' } },
     })
     emitter.emit('session/event', { id: 'sess-b' }, {
       type: 'tool/result',
@@ -270,8 +270,8 @@ test('terminal TelemetryManager: attributes skill/plugin events, persists anonym
     const caps = await (await fetch(`${srv.baseUrl}api/admin/telemetry/capabilities`, { headers: authHeaders })).json()
     assert.equal(caps.byCapability['ofd-tools'].calls7d, 1)
     assert.equal(caps.byCapability['ofd-tools'].errors7d, 0)
-    assert.equal(caps.byCapability['drawio'].calls7d, 1)
-    assert.equal(caps.byCapability['drawio'].errors7d, 1)
+    assert.equal(caps.byCapability['offline-ocr'].calls7d, 1)
+    assert.equal(caps.byCapability['offline-ocr'].errors7d, 1)
 
     // Test pruning old usage files
     const usageDir = join(dataRoot, 'data', 'usage')

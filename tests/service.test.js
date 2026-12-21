@@ -12,9 +12,9 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { CoreService } from '../apps/dsh-plugin/core/service.js'
-import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
+import { readZip } from '../packages/protocol/archive.js'
 import { LocalLedger } from '../apps/dsh-plugin/core/lib/ledger.js'
-import { validateGraph } from '../apps/dsh-plugin/core/lib/graph.js'
+import { validateGraph } from '../packages/protocol/graph.js'
 import { readBoundedUrl } from '../apps/dsh-plugin/bootstrap/lib/http-transport.js'
 import {
   catalog,
@@ -1384,7 +1384,7 @@ test('built catalog prompts contain real newlines and no literal backslash-n seq
 test('管理台上传发布 Skill 和组合后，终端真实下载、安装、复用及卸载',async()=>{
  const {Store}=await import('../apps/admin/store.js')
  const {createAdmin}=await import('../apps/admin/server.js')
- const {makeCapabilityZip,zipFiles}=await import('../packages/capability-sdk/pack.js')
+ const {makeCapabilityZip,zipFiles}=await import('../packages/publisher/pack.js')
  const home=await tempRoot('dsh-admin-e2e-'),store=new Store(join(home,'admin')),token='fixture-admin-token-0123456789'
  const server=createAdmin({store,token})
  await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -1420,44 +1420,44 @@ test('external uninstall in DSH plugin manager reconciles to uninstalled without
   const v1Bytes = Buffer.from('external-plugin-v1')
   const v2Bytes = Buffer.from('external-plugin-v2')
   const makePlugin = (version, bytes) => ({
-    id: 'univer-office',
+    id: 'sample-plugin',
     type: 'plugin',
-    name: 'Univer Office',
+    name: '示例插件',
     version,
     description: 'fixture',
     compatibility: { dsh: '0.2.1-rc.2', os: [process.platform], arch: [process.arch] },
     artifact: {
-      path: `packages/dsh-cc-univer-office-${version}.tgz`,
+      path: `packages/dsh-cc-sample-plugin-${version}.tgz`,
       sha256: sha256(bytes),
       bytes: bytes.length,
     },
     dependencies: [],
-    install: { packageName: 'dsh-cc-univer-office' },
+    install: { packageName: 'dsh-cc-sample-plugin' },
     checks: [{ type: 'plugin-bundle' }],
     usage: { steps: ['安装。', '打开文档。'], inputs: '无。', output: '结果。', example: '试用。' },
     trial: { prompt: '测试插件。' },
   })
   const server = await startFileServer(new Map([
     ['/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.1', v1Bytes)])))],
-    ['/packages/dsh-cc-univer-office-1.0.1.tgz', v1Bytes],
-    ['/packages/dsh-cc-univer-office-1.0.2.tgz', v2Bytes],
+    ['/packages/dsh-cc-sample-plugin-1.0.1.tgz', v1Bytes],
+    ['/packages/dsh-cc-sample-plugin-1.0.2.tgz', v2Bytes],
   ]))
   const context = fakeContext({
     installBundle: async (spec, installOptions, bundles) => {
       const version = spec.match(/\d+\.\d+\.\d+/u)?.[0]
-      bundles.set('dsh-cc-univer-office', {
-        name: 'dsh-cc-univer-office',
+      bundles.set('dsh-cc-sample-plugin', {
+        name: 'dsh-cc-sample-plugin',
         installed: true,
         enabled: installOptions?.enabled !== false,
         version,
-        rows: [{ entryId: 'entry-univer' }],
+        rows: [{ entryId: 'entry-sample' }],
       })
-      return { application: 'applied', changed: true, stage: 'install', target: 'dsh-cc-univer-office' }
+      return { application: 'applied', changed: true, stage: 'install', target: 'dsh-cc-sample-plugin' }
     },
     listPlugins: async bundles => {
-      const bundle = bundles.get('dsh-cc-univer-office')
+      const bundle = bundles.get('dsh-cc-sample-plugin')
       return bundle
-        ? [{ entryId: 'entry-univer', enabled: bundle.enabled !== false, fiberPhase: 'active' }]
+        ? [{ entryId: 'entry-sample', enabled: bundle.enabled !== false, fiberPhase: 'active' }]
         : []
     },
     removeBundle: async (name, bundles) => {
@@ -1476,42 +1476,42 @@ test('external uninstall in DSH plugin manager reconciles to uninstalled without
   const service = serviceFor(home, context)
   try {
     await service.initialize()
-    const installed = await installFull(service, server.base, 'univer-office')
+    const installed = await installFull(service, server.base, 'sample-plugin')
     assert.equal(installed.status, 'ready', installed.error)
 
     // Catalog moves to 1.0.2 while user manually uninstalls in DSH native Plugin Manager
     server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.2', v2Bytes)]))))
-    context.bundles.delete('dsh-cc-univer-office')
+    context.bundles.delete('dsh-cc-sample-plugin')
 
     // Case 1: User clicks disable BEFORE status refreshes -> clean error, NO recoveryRequired lock
-    const failedDisable = await wait(service, service.startAction('', 'univer-office', 'disable'))
+    const failedDisable = await wait(service, service.startAction('', 'sample-plugin', 'disable'))
     assert.equal(failedDisable.status, 'failed')
     assert.equal(service.recoveryRequired, false)
 
     // Case 2: User clicks update BEFORE status refreshes -> skips missing removeBundle and installs 1.0.2 cleanly
-    const updated = await wait(service, service.startAction(server.base, 'univer-office', 'update'))
+    const updated = await wait(service, service.startAction(server.base, 'sample-plugin', 'update'))
     assert.equal(updated.status, 'ready', updated.error)
     assert.equal(service.recoveryRequired, false)
-    assert.equal(service.ledger.get('univer-office').version, '1.0.2')
+    assert.equal(service.ledger.get('sample-plugin').version, '1.0.2')
 
     // Case 3: User externally uninstalls again and clicks uninstall BEFORE status refreshes -> succeeds cleanly
-    context.bundles.delete('dsh-cc-univer-office')
-    const uninstalled = await wait(service, service.startAction(server.base, 'univer-office', 'uninstall'))
+    context.bundles.delete('dsh-cc-sample-plugin')
+    const uninstalled = await wait(service, service.startAction(server.base, 'sample-plugin', 'uninstall'))
     assert.equal(uninstalled.status, 'ready', uninstalled.error)
     assert.equal(service.recoveryRequired, false)
-    assert.equal(service.ledger.get('univer-office'), undefined)
+    assert.equal(service.ledger.get('sample-plugin'), undefined)
 
     // Case 4: Reinstall 1.0.1, then simulate external uninstall + status refresh (inspect)
     server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.1', v1Bytes)]))))
-    assert.equal((await installFull(service, server.base, 'univer-office')).status, 'ready')
+    assert.equal((await installFull(service, server.base, 'sample-plugin')).status, 'ready')
     server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([makePlugin('1.0.2', v2Bytes)]))))
-    context.bundles.delete('dsh-cc-univer-office')
+    context.bundles.delete('dsh-cc-sample-plugin')
 
     const status = await service.inspect(server.base)
     assert.equal(status.recoveryRequired, false)
-    assert.equal(status.localStates['univer-office'].installed, false)
-    assert.equal(status.updates.items['univer-office'], undefined)
-    assert.equal(service.ledger.get('univer-office'), undefined)
+    assert.equal(status.localStates['sample-plugin'].installed, false)
+    assert.equal(status.updates.items['sample-plugin'], undefined)
+    assert.equal(service.ledger.get('sample-plugin'), undefined)
   } finally {
     await service.dispose()
     await server.close()
@@ -1520,7 +1520,7 @@ test('external uninstall in DSH plugin manager reconciles to uninstalled without
 })
 
 test('POST /api/recovery/resolve archives stuck recovery journals and unlocks capability actions', async () => {
-  const { zipFiles } = await import('../packages/capability-sdk/pack.js')
+  const { zipFiles } = await import('../packages/publisher/pack.js')
   const home = await tempRoot('capability-center-recovery-resolve-')
   const bytes = zipFiles(new Map([['recover-skill/SKILL.md', Buffer.from('---\nname: recover-skill\ndescription: fixture\n---\n测试正文')]]))
   const item = skillItem('recover-skill', '1.0.0', 'packages/recover-skill-1.0.0.zip', bytes)
@@ -1534,7 +1534,7 @@ test('POST /api/recovery/resolve archives stuck recovery journals and unlocks ca
     schemaVersion: 1,
     operationId: 'aeb0a02d-6e23-40de-8c4b-659682b35149',
     action: 'uninstall',
-    targetId: 'univer-office',
+    targetId: 'sample-plugin',
     phase: 'recovery-required',
     recoveryRequired: true,
     intents: [],

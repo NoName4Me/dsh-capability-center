@@ -1,7 +1,7 @@
 import { memo } from "react"
 import { Boxes, ChevronRight, Layers, Sparkles, Terminal } from "lucide-react"
-import { Badge } from "../../../web/components/ui/badge"
-import { formatDate } from "../../../web/lib/format"
+import { Badge } from "@ui/components/ui/badge"
+import { formatDate } from "@ui/lib/format"
 import {
   type CapabilityGroup,
   type CapabilityTelemetrySummary,

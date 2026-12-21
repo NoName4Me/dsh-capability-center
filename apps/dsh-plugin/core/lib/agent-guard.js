@@ -1,4 +1,4 @@
-import { CapabilityError } from './manifest.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 
 const RUNNING_STATUSES = new Set([
   'running',

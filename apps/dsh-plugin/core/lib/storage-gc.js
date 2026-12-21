@@ -1,6 +1,6 @@
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { CapabilityError } from './manifest.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 import { pruneOldUsageFiles } from './telemetry.js'
 
 async function dirStats(target) {
@@ -31,10 +31,6 @@ async function dirStats(target) {
     }
   }
   await walk(target)
-  // 5. Prune telemetry usage history older than 180 days
-  const prunedUsage = await pruneOldUsageFiles(dataRoot, 180).catch(() => [])
-  for (const label of prunedUsage) removedPaths.push(label)
-
   return { bytes, files }
 }
 
@@ -49,9 +45,6 @@ export async function inspectStorageUsage(dataRoot) {
     totalBytes += stats.bytes
     totalFiles += stats.files
   }
-  // 5. Prune telemetry usage history older than 180 days
-  const prunedUsage = await pruneOldUsageFiles(dataRoot, 180).catch(() => [])
-  for (const label of prunedUsage) removedPaths.push(label)
 
   return {
     dataRoot,

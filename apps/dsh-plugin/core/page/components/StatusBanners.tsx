@@ -1,8 +1,8 @@
 import { Clipboard, Download, Wrench } from "lucide-react"
 import { toast } from "sonner"
-import { Alert, AlertDescription, AlertTitle } from "../../../../web/components/ui/alert"
-import { Button } from "../../../../web/components/ui/button"
-import { copyText } from "../../../../web/lib/copy"
+import { Alert, AlertDescription, AlertTitle } from "@ui/components/ui/alert"
+import { Button } from "@ui/components/ui/button"
+import { copyText } from "@ui/lib/copy"
 import type { CoreCheck, RequiredRefreshBridge, StatusFilter, UpdateSummary } from "../types"
 
 interface StatusBannersProps {

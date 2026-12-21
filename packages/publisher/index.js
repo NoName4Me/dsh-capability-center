@@ -1,8 +1,8 @@
 import { gunzipSync } from 'node:zlib'
 import { ID, VERSION, PACKAGE_NAME, OFFICIAL_PREFIX, sha256 } from '../protocol/index.js'
-import { validateCatalog, validateRuntime, serializableItem, MAX_ARTIFACT_BYTES } from '../../apps/dsh-plugin/core/lib/manifest.js'
-import { readZip, safeRelativePath } from '../../apps/dsh-plugin/core/lib/archive.js'
-import { parseVersion } from '../../apps/dsh-plugin/core/lib/semver.js'
+import { validateCatalog, validateRuntime, serializableItem, MAX_ARTIFACT_BYTES } from '../protocol/manifest.js'
+import { readZip, safeRelativePath } from '../protocol/archive.js'
+import { parseVersion } from '../protocol/semver.js'
 
 export const MAX_UPLOAD_BYTES=128*1024*1024
 export const MAX_NPM_UNPACKED_BYTES=512*1024*1024

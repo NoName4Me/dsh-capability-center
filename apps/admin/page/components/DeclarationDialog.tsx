@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from "react"
 import { Clipboard } from "lucide-react"
 import { toast } from "sonner"
-import { Badge } from "../../../web/components/ui/badge"
-import { Button } from "../../../web/components/ui/button"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "../../../web/components/ui/dialog"
-import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
-import { copyText } from "../../../web/lib/copy"
-import { formatBytes, formatDate } from "../../../web/lib/format"
+} from "@ui/components/ui/dialog"
+import { Tabs, TabsList, TabsTrigger } from "@ui/components/ui/tabs"
+import { copyText } from "@ui/lib/copy"
+import { formatBytes, formatDate } from "@ui/lib/format"
 import type { VersionRecord } from "../types"
 import { diffDeclarations, displayNameOf } from "../utils"
 import { StateBadge } from "./Shared"

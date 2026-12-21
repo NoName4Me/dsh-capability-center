@@ -1,4 +1,4 @@
-import { compareVersions } from './semver.js'
+import { compareVersions } from '../../../../packages/protocol/semver.js'
 
 const TYPE_LABELS = {
   skill: '技能',

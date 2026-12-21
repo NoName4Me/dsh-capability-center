@@ -6,7 +6,9 @@
 
 ```mermaid
 flowchart LR
-  D[开发者 / CI] -->|构建离线 ZIP| U[管理台上传]
+  O["官方能力 (capabilities/)"] -->|pnpm build &lt;目标&gt; / all| Z["统一离线包 (*.upload.zip)"]
+  E["外部 / 第三方能力<br/>(目录 / zip / tgz / npm / GitHub / URL)"] -->|pnpm import:ui / import:tui<br/>或 cap:init + cap:pack| Z
+  Z --> U[管理台上传]
   U --> V[结构、身份、依赖及摘要校验]
   V --> S[草稿与制品存储]
   S -->|管理员发布| C[签名目录]
@@ -17,7 +19,7 @@ flowchart LR
   T --> K[Skill 注册 / 组合账本]
 ```
 
-Monorepo 不变：apps/admin、apps/dsh-plugin、packages/protocol、packages/publisher、packages/capability-sdk、capabilities、integrations。运行端与管理台之间只需 HTTP(S)，无 npm、PyPI、Raw 服务。后台采用 Node HTTP、SQLite 与按能力 ID 和版本组织的本地文件，不引入额外中间件。
+Monorepo 结构：`apps/admin`、`apps/dsh-plugin`、`packages/protocol`、`packages/publisher`、`packages/ui`、`capabilities`、`tools`（含 `tools/cli` 内部导入打包 CLI）。运行端与管理台之间只需 HTTP(S)，无 npm、PyPI、Raw 服务。后台采用 Node HTTP、SQLite 与按能力 ID 和版本组织的本地文件，不引入额外中间件。
 
 ## 上传协议 v1
 
@@ -54,30 +56,40 @@ ZIP 根目录必须有 capability.json，结构为 {"schemaVersion":1,"item":{..
 
 独立能力还需要 artifact：path、bytes、sha256。plugin 增加 install.packageName 及 plugin-bundle 检查；skill 增加 skill-discovery 检查。所有能力都有固定 ID、SemVer、说明、使用方式和试用提示。兼容条件可声明 dsh、os、arch、python。构建工具根据真实字节填充摘要与大小。
 
+### 第三方与外部能力转制品
+
+除随仓维护的官方能力外，第三方或外部来源的技能与插件统一通过 `tools/cli` 转化为符合上述上传协议 v1 的 `.upload.zip` 后再交由管理台发布：
+
+- **支持的外部来源**：本地目录、`.zip`、`.tgz`、npm 包名（含 `@scope/name`）、GitHub 仓库 URL 及 HTTP(S) 下载链接。
+- **两种转换入口**：
+  - **一键导入外部能力**：使用 `pnpm import:ui`（本地可视化导入页）或 `pnpm import:tui <来源>`（终端交互补齐缺失元数据，或加 `--yes` 非交互、`--dry-run` 预检），自动完成解压剥离（如 `__MACOSX`）、格式规范化与打包；
+  - **从零自研能力**：使用 `pnpm cap:init <skill|plugin|composite> <id>` 生成脚手架，编辑后通过 `pnpm cap:validate`、`pnpm cap:pack` 生成 `.upload.zip`。
+- **自动校验与强制边界**：导入与打包阶段统一通过 `packages/publisher` 校验——Skill 自动规范化 `SKILL.md` frontmatter；Plugin 校验真实 `bundleDependencies` 完整传递闭包并禁止安装钩子（`preinstall`/`install`/`postinstall`）；禁止使用官方保留前缀 `dsh-cc-`；所有制品的真实 `bytes` 与 `sha256` 由工具自动计算写入，打包后可用 `pnpm cap:inspect <upload.zip>` 复核。
+
 ### 命名
 
-能力 ID 是稳定身份，不带厂商前缀，使用小写字母、数字和连字符，例如 `drawio`、`offline-ocr`。保留前缀 `dsh-cc-` 只用于制品与运行时命名，能力 ID 不得以它开头；ID 里也不重复产品名，写 `genui` 而不是 `dsh-genui`。
+能力 ID 是稳定身份，不带厂商前缀，使用小写字母、数字和连字符，例如 `offline-ocr`、`ofd-tools`。保留前缀 `dsh-cc-` 只用于制品与运行时命名，能力 ID 不得以它开头；ID 里也不重复产品名，写 `offline-ocr` 而不是 `dsh-offline-ocr`。
 
 包名不由交付方式决定，而由安装身份决定。本系统用同源 HTTP 交付 TGZ，不经 npm registry，`@scope/name` 不带来任何解析收益，只会让同一能力出现两套名字。所有官方插件统一使用 `dsh-cc-<能力 ID>`，对应关系由发布端强制校验。
 
 | 对象 | 规则 | 示例 |
 | --- | --- | --- |
-| 能力 ID | 小写短名，与上游包名解耦 | `univer-office` |
-| 官方插件 npm 包名 | `dsh-cc-<能力 ID>` | `dsh-cc-univer-office` |
-| 插件制品 | `<npm 包名>-<版本>.tgz` | `dsh-cc-univer-office-1.0.0.tgz` |
+| 能力 ID | 小写短名，与上游包名解耦 | `offline-ocr` |
+| 官方插件 npm 包名 | `dsh-cc-<能力 ID>` | `dsh-cc-offline-ocr` |
+| 插件制品 | `<npm 包名>-<版本>.tgz` | `dsh-cc-offline-ocr-1.0.0.tgz` |
 | 平台包 | 固定名，不参与能力 ID 空间 | `dsh-cc-bootstrap`、`dsh-cc-core` |
 | 核心制品 | `dsh-cc-core-<版本>.zip` | `dsh-cc-core-1.0.0.zip` |
 | Skill 制品 | `<能力 ID>-<版本>-skill.zip`，Skill 没有 npm 安装身份，不加前缀 | `office-enhancement-1.0.0-skill.zip` |
 | 运行资源 | `<能力 ID>-<版本>-<资源名>.zip` | `office-enhancement-1.0.0-wheelhouse.zip` |
-| 上传包 | `<能力 ID>-<版本>.upload.zip`，仅管理台内部交接 | `genui-1.0.0.upload.zip` |
-| 同源路由 | `/dsh-cc` 与 `/dsh-cc-<能力 ID>` | `/dsh-cc/api/status`、`/dsh-cc-drawio` |
+| 上传包 | `<能力 ID>-<版本>.upload.zip`，仅管理台内部交接 | `offline-ocr-1.0.0.upload.zip` |
+| 同源路由 | `/dsh-cc` 与 `/dsh-cc-<能力 ID>` | `/dsh-cc/api/status`、`/dsh-cc-offline-ocr` |
 | 请求头 | `x-dsh-cc` | `x-dsh-cc: 1` |
 | 运行时目录 | `DSH_HOME/dsh-cc` | `DSH_HOME/dsh-cc/runtimes/office-enhancement/1.0.0` |
 
 上游制品需要保留作者与许可信息时，来源记录写入 `provenance`（上游包名、版本、仓库、摘要与许可），交付包名仍按上表改为 `dsh-cc-<能力 ID>`；不保留上游包名，避免同一能力出现两套安装身份。宿主提供的 `@deepseek-ai/*` 依赖是 peer，不随包交付，作用域保持不变。
 
 ### npm
-运行依赖使用真实 npm bundleDependencies，把完整传递闭包随 TGZ 打包，不允许 Git/URL/file 依赖或依赖安装脚本。可选平台依赖、宿主提供的 @deepseek-ai peer 仍需目标机验证；不要将宿主自身依赖重复打包。终端使用本地 TGZ，并显式指定不可用的 loopback registry；rc.2 源码表明未知 registry 不进入配置的默认 fallback 列表，但实际 DSH/pnpm 行为、作用域配置、锁文件及断公网需真实验收。构建阶段允许在受控开发环境准备依赖，终端不能联网补齐。OCR 使用已准备好的固定上游运行文件；构建时移除捆绑依赖的安装钩子，不执行钩子，也不修改原 vendor 制品，实际识别回归用于验证运行文件可用。
+运行依赖使用真实 npm bundleDependencies，把完整传递闭包随 TGZ 打包，不允许 Git/URL/file 依赖或依赖安装脚本。可选平台依赖、宿主提供的 @deepseek-ai peer 仍需目标机验证；不要将宿主自身依赖重复打包。终端使用本地 TGZ，并显式指定不可用的 loopback registry；rc.2 源码表明未知 registry 不进入配置的默认 fallback 列表，但实际 DSH/pnpm 行为、作用域配置、锁文件及断公网需真实验收。构建阶段允许在受控开发环境准备依赖，终端不能联网补齐。OCR 等官方能力在各自目录仅声明运行依赖版本与哈希（如 `runtime-deps.json`、`capability.meta.json`），构建阶段通过 `.cache/deps/` 本地缓存按需拉取并校验 SHA-256（支持镜像源覆盖），同时移除 npm 捆绑依赖的安装钩子；终端侧保持完全离线并按实际识别回归验证运行文件可用。
 
 ### Python
 runtime.python.requirements 是固定 name/version/hashes 数组，runtime.assets 必须包含名为 wheelhouse、format 为 zip 的资源；ZIP 根目录存放所有锁定 wheel。禁止 sdist、网络依赖及任意安装命令；终端用 DSH Python 创建独立 venv，pip --no-index --find-links --require-hashes --no-deps 安装，随后执行 pip check。所有额外依赖闭包都要放入 wheelhouse；明确声明 inheritBuiltin 时可继承宿主内置库（Office 使用）。目标平台需有匹配 OS/架构/ABI wheel；不兼容时失败而不是在线补齐。资源也可以通过其他已声明 ZIP 或 BIN 随包交付。

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteJson, readJson } from './atomic.js'
-import { CapabilityError } from './manifest.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 
 function emptyLedger() {
   return {

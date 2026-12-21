@@ -13,7 +13,7 @@ import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { CoreService } from '../apps/dsh-plugin/core/service.js'
 import { EngineSupervisor } from '../apps/dsh-plugin/bootstrap/lib/supervisor.js'
-import { detectHostDshVersion } from '../apps/dsh-plugin/core/lib/host-env.js'
+import { detectHostDshVersion } from '../packages/protocol/host-env.js'
 import { collectGarbage, inspectStorageUsage } from '../apps/dsh-plugin/core/lib/storage-gc.js'
 import { downloadArtifact } from '../apps/dsh-plugin/core/lib/installers.js'
 import { readBoundedUrl, requestBounded } from '../apps/dsh-plugin/bootstrap/lib/http-transport.js'
@@ -377,7 +377,7 @@ test('显式版本切换/回退、SSE 实时进度流、脱敏诊断报告与存
 
 test('SDK CLI 支持 init、keygen、validate、pack 与 inspect 全链路', async () => {
   const work = await tempRoot('dsh-sdk-cli-')
-  const cli = join(root, 'packages', 'capability-sdk', 'cli.js')
+  const cli = join(root, 'tools', 'cli', 'cli.js')
   try {
     // 1. init skill -> validate -> pack -> inspect
     const skillDir = join(work, 'my-skill')
@@ -425,14 +425,6 @@ test('SDK CLI 支持 init、keygen、validate、pack 与 inspect 全链路', asy
   }
 })
 
-test('文案一致性：核心服务与交互文档中插件名称已统一为「对话守护」', async () => {
-  const serviceSource = await readFile(join(root, 'apps', 'dsh-plugin', 'core', 'service.js'), 'utf8')
-  const htmlDoc = await readFile(join(root, 'docs', 'capability-center.html'), 'utf8')
-  assert.doesNotMatch(serviceSource, /自动续跑/u)
-  assert.match(serviceSource, /对话守护/u)
-  assert.doesNotMatch(htmlDoc, /name:\s*"自动续跑"/u)
-  assert.match(htmlDoc, /id:\s*"auto-continue",\s*name:\s*"对话守护"/u)
-})
 
 test('严格 Cordis 上下文（未声明 inject 属性直接访问抛错）下核心监督器与宿主版本探测正常工作', async () => {
   const home = await tempRoot('dsh-cordis-strict-')

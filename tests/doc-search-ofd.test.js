@@ -20,7 +20,7 @@ import {
 const runFile = promisify(execFile)
 
 async function packTargetIsolated(target, outRoot) {
-  await runFile(process.execPath, [join(root, 'build.mjs'), '--target', target, '--out-dir', outRoot], {
+  await runFile(process.execPath, [join(root, 'tools', 'build.mjs'), '--target', target, '--out-dir', outRoot], {
     cwd: root,
     timeout: 60_000,
     maxBuffer: 4 * 1024 * 1024,

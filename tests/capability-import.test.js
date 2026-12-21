@@ -6,11 +6,11 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
 import { readCapabilityUpload } from '../packages/publisher/index.js'
-import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
-import { zipFiles } from '../packages/capability-sdk/pack.js'
-import { importExternalCapability, packNpmTarballFromFiles, prepareExternalCapability } from '../packages/capability-sdk/import.js'
-import { classifySource } from '../packages/capability-sdk/resolve-source.js'
-import { runInteractiveImportWizard } from '../packages/capability-sdk/prompt.js'
+import { readZip } from '../packages/protocol/archive.js'
+import { zipFiles } from '../packages/publisher/pack.js'
+import { importExternalCapability, packNpmTarballFromFiles, prepareExternalCapability } from '../tools/cli/import.js'
+import { classifySource } from '../tools/cli/resolve-source.js'
+import { runInteractiveImportWizard } from '../tools/cli/prompt.js'
 
 async function withTempDir(fn) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-cc-import-'))
@@ -206,7 +206,7 @@ test('runInteractiveImportWizard preserves upstream id/version by default, shows
 })
 
 test('createImportUiServer inspects uploaded skill .zip and local plugin dir and builds downloadable .upload.zip', async () => {
-  const { createImportUiServer } = await import('../packages/capability-sdk/import-ui.js')
+  const { createImportUiServer } = await import('../tools/cli/import-ui.js')
   await withTempDir(async dir => {
     const ui = await createImportUiServer({ port: 0 })
     try {

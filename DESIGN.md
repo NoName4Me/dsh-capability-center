@@ -4,7 +4,7 @@
 
 ## 目标与兼容边界
 
-当前能力中心核心版本是 `1.0.2`。这里的 `1.0.2` 是能力中心发布版本，不是 DSH 宿主版本。核心协议继续以 DSH `0.2.1-rc.2` 作为内部兼容兜底标记（实际运行时自动探测 `runtime`、`DSH_HOST_VERSION` 或通过 Cordis `ctx.get('app')` 探测真实宿主版本），稳定引导的 `engines.dsh` 声明为 `>=0.2.1-rc.2 <0.2.3`，覆盖 Win7、Win10 和已实测 macOS Web 基线。稳定引导包名为 `dsh-cc-bootstrap`，可替换核心包名为 `dsh-cc-core`。产品不访问公共 npm、GitHub、pip 或模型；所有运行制品和依赖闭包由内网只读服务提供。
+当前能力中心核心版本是 `1.0.4`。这里的 `1.0.4` 是能力中心发布版本，不是 DSH 宿主版本。核心协议继续以 DSH `0.2.1-rc.2` 作为内部兼容兜底标记（实际运行时自动探测 `runtime`、`DSH_HOST_VERSION` 或通过 Cordis `ctx.get('app')` 探测真实宿主版本），稳定引导的 `engines.dsh` 声明为 `>=0.2.1-rc.2 <0.2.3`，覆盖 Win7、Win10 和已实测 macOS Web 基线。稳定引导包名为 `dsh-cc-bootstrap`，可替换核心包名为 `dsh-cc-core`。产品不访问公共 npm、GitHub、pip 或模型；所有运行制品和依赖闭包由内网只读服务提供。
 
 设计参考了 [dsh-market](https://github.com/dsh-market/dsh-market/tree/88de9575946485c1dac5e1a5fbe57fa1f3c3988c)。对该仓库 `88de9575946485c1dac5e1a5fbe57fa1f3c3988c`（`dshmarket@1.73.20`，MIT）仅借鉴目录/本机分离、变更前日志、明确更新状态和失败码，以及 `shell.overlay` 全局提示/`sessionStorage` 一次性消费等架构模式，没有复制其大段实现或品牌资产。其官方桌面原位更新在宿主提供 package manager 时可用，但依赖公共包通道；本产品改用稳定引导与版本化核心，以适配隔离内网。
 
@@ -46,7 +46,7 @@ DSH native plugin: dsh-cc-bootstrap
 
 目录 schema v2 的每个条目包含稳定 ID、类型、名称、语义版本、兼容矩阵、描述、用法、试用提示和类型化检查。可选 `hidden: true` 只用于组合的内部组件：服务端校验布尔类型，Web UI 过滤隐藏行，安装、诊断、试用和卸载入口拒绝组件直接动作。制品路径必须与目录同源。组合条目不含制品，只包含固定 `{id, version}` 引用。
 
-可见顶层分类为技能、插件、MCP 和能力包。MCP 不是 Python 的别名，而是插件条目上可选的 `category: "mcp"` 标注，只有未来条目确实随 DSH 插件注册 MCP 时才使用；manifest 校验拒绝非插件类型携带该字段。当前 Draw.io 画布由 DSH 原生 `drawio_*` 工具注册，MCP 上游 tarball 只提供静态编辑器资产，所以不能归入 MCP。Python wheel 随技能或插件交付，由本机账本检查和卸载。官方 Office 增强是带 wheelhouse 的 Skill。组合包引用其他独立发布的能力。
+可见顶层分类为技能、插件、MCP 和能力包。MCP 不是 Python 的别名，而是插件条目上可选的 `category: "mcp"` 标注，只有未来条目确实随 DSH 插件注册 MCP 时才使用；manifest 校验拒绝非插件类型携带该字段。Python wheel 随技能或插件交付，由本机账本检查和卸载。官方 Office 增强是带 wheelhouse 的 Skill。组合包引用其他独立发布的能力。
 
 可见插件条目使用现有本地 TGZ、`installBundle`、账本和回滚路径。安装时显式请求启用；`plugin-bundle` 检查从目录条目派生包名和版本，再读取宿主 `listBundles()` 与 `listPlugins()`，分别报告已激活、停用、缺失、启动失败和待重启。只有对应 Loader 行的 `fiberPhase` 为 `active` 时才清除 `restart-required` 状态。
 
@@ -112,7 +112,7 @@ AI 筛选采用显式提交。输入框右侧的发送按钮和回车键触发�
 
 ## 发布与分发
 
-各能力通过 `pnpm pack:target <目标>` 生成独立上传 ZIP。管理后台负责包校验、版本状态、目录与核心索引生成，以及制品下载。首次安装使用 center 构建出的引导 TGZ。部署与联调步骤见[管理台部署与联调](docs/development/offline-deployment.md)。
+各能力通过 `pnpm build <目标>` 生成独立上传 ZIP。管理后台负责包校验、版本状态、目录与核心索引生成，以及制品下载。首次安装使用 center 构建出的引导 TGZ。部署与联调步骤见[管理台部署与联调](docs/development/offline-deployment.md)。
 
 ## 验收边界
 

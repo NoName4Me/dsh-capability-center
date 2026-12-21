@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { readZip } from '../apps/dsh-plugin/core/lib/archive.js'
-import { normalizeServerUrl } from '../apps/dsh-plugin/core/lib/manifest.js'
+import { readZip } from '../packages/protocol/archive.js'
+import { normalizeServerUrl } from '../packages/protocol/manifest.js'
 
 const prefix = '/dsh-cc'
 const host = '127.0.0.1'
@@ -31,7 +31,7 @@ async function previewFeedbackEmail() {
 const { version } = JSON.parse(await readProjectFile('../apps/dsh-plugin/core/manifest.json'))
 const core = { activeVersion: version, version }
 const pages = readZip(await readProjectFile(
-  `../dist-independent/center/core/dsh-cc-core-${version}.zip`,
+  `../dist/capabilities/center/core/dsh-cc-core-${version}.zip`,
 ))
 const catalogBase = normalizeServerUrl(process.env.CAPABILITY_CENTER_CATALOG_URL || 'http://127.0.0.1:8780/')
 const catalogUrl = new URL('catalog.json', catalogBase)

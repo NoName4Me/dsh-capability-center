@@ -237,7 +237,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     data: {
       type: 'dsh-cc/reload-dsh',
       target: 'plugin',
-      itemId: 'auto-continue',
+      itemId: 'offline-ocr',
       version: '1.1.0',
       action: 'update',
       origin: 'https://dsh.local',
@@ -270,7 +270,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     data: {
       type: 'dsh-cc/reload-dsh',
       target: 'plugin',
-      itemId: 'auto-continue',
+      itemId: 'offline-ocr',
       version: '1.1.0',
       action: 'install',
       origin: 'https://dsh.local',
@@ -290,7 +290,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     data: {
       type: 'dsh-cc/reload-dsh',
       target: 'plugin',
-      itemId: 'auto-continue',
+      itemId: 'offline-ocr',
       version: '1.1.0',
       action: 'update',
       origin: 'https://dsh.local',
@@ -309,10 +309,10 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
     readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'index.html'), 'utf8'),
     readTreeSources(join(root, 'apps', 'dsh-plugin', 'core', 'page')),
     readTreeSources(join(root, 'apps', 'admin', 'page')),
-    readFile(join(root, 'apps', 'web', 'styles.css'), 'utf8'),
-    readFile(join(root, 'apps', 'web', 'components', 'ui', 'button.tsx'), 'utf8'),
-    readFile(join(root, 'apps', 'web', 'components', 'ui', 'dialog.tsx'), 'utf8'),
-    readFile(join(root, 'apps', 'web', 'components', 'ui', 'tooltip.tsx'), 'utf8'),
+    readFile(join(root, 'packages', 'ui', 'styles.css'), 'utf8'),
+    readFile(join(root, 'packages', 'ui', 'components', 'ui', 'button.tsx'), 'utf8'),
+    readFile(join(root, 'packages', 'ui', 'components', 'ui', 'dialog.tsx'), 'utf8'),
+    readFile(join(root, 'packages', 'ui', 'components', 'ui', 'tooltip.tsx'), 'utf8'),
     readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'client.js'), 'utf8'),
   ])
   for (const label of ['全部', '技能', '插件', 'MCP', '能力包', '已安装']) {

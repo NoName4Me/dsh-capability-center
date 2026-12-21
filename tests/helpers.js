@@ -15,7 +15,7 @@ import { promisify } from 'node:util'
 const runFile = promisify(execFile)
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const dist = join(root, 'dist')
+export const dist = join(root, 'dist', 'fixtures')
 export const python = process.env.CAPABILITY_CENTER_TEST_PYTHON
   || '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/python/bin/python3.12'
 

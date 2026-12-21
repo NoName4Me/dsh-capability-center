@@ -1,0 +1,35 @@
+{
+  "id": "ofd-tools",
+  "type": "skill",
+  "name": "OFD 文档与发票",
+  "version": "1.0.2",
+  "description": "离线读取 OFD（GB/T 33190）版式文件：查看结构、提取正文与内嵌附件，识别 OFD 电子发票字段，并可把多张发票汇总为带重复发票号提示的 Excel 表。",
+  "compatibility": {
+    "dsh": ">=0.2.1-rc.2 <0.2.3",
+    "python": ">=3.11.0 <3.13.0",
+    "os": ["win32", "darwin", "linux"],
+    "arch": ["x64", "arm64"]
+  },
+  "files": [
+    "SKILL.md",
+    "LICENSE",
+    "scripts/ofd_tools.py",
+    "scripts/ofd_smoke.py"
+  ],
+  "checks": [
+    { "type": "skill-discovery", "name": "ofd-tools" },
+    { "type": "python-import", "module": "openpyxl", "version": ">=3.1.5" }
+  ],
+  "usage": {
+    "steps": [
+      "纯 Python 技能，使用 DSH 随包 Python 与 openpyxl，不创建额外运行环境。",
+      "在对话中使用 ofd-tools 技能读取单个 OFD 文件，或汇总一个文件夹内的多张 OFD 发票。"
+    ],
+    "inputs": "本地 .ofd 文件，或包含多个 .ofd 文件的文件夹。",
+    "output": "正文文本、结构化发票 JSON、解包的附件，以及带重复发票号提示的 Excel 汇总表。",
+    "example": "提取一个 OFD 文件的正文，或把文件夹里的 OFD 发票汇总成 Excel。"
+  },
+  "trial": {
+    "prompt": "请使用 ofd-tools 技能和 DSH 随包 Python，执行 scripts/ofd_smoke.py。\n本次试用只使用临时夹具，并如实报告解析与重复发票检测结果。"
+  }
+}

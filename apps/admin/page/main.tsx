@@ -14,9 +14,9 @@ import {
 } from "lucide-react"
 import { Toaster, toast } from "sonner"
 
-import { Button } from "../../web/components/ui/button"
-import { cn } from "../../web/lib/utils"
-import "../../web/styles.css"
+import { Button } from "@ui/components/ui/button"
+import { cn } from "@ui/lib/utils"
+import "@ui/styles.css"
 
 import { ChangeConfirmDialog } from "./components/ChangeConfirmDialog"
 import { DeclarationDialog } from "./components/DeclarationDialog"
@@ -32,6 +32,7 @@ import {
   type AdminView,
   type AuditRecord,
   type BackupResult,
+  type CapabilityGroup,
   type CapabilityTelemetryDetail,
   type CapabilityTelemetrySummary,
   type ChangeAction,
@@ -80,7 +81,7 @@ function App() {
   const [bootstrapUploading, setBootstrapUploading] = useState(false)
   const [route, setRoute] = useState<AdminRoute>(routeFromHash)
   const [query, setQuery] = useState("")
-  const [stateFilter, setStateFilter] = useState("all")
+  const [stateFilter, setStateFilter] = useState("active")
   const [detailTab, setDetailTab] = useState("versions")
   const [declaration, setDeclaration] = useState<VersionRecord | null>(null)
   const [pendingChange, setPendingChange] = useState<{ record: VersionRecord; action: ChangeAction } | null>(null)
@@ -223,6 +224,16 @@ function App() {
     try {
       await request("delete-draft", { id: record.id, version: record.version })
       toast.success(`草稿 ${record.id}@${record.version} 已删除`)
+      await load()
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  async function delistCapability(group: CapabilityGroup) {
+    try {
+      const result = await request<{ id: string; delistedVersions: string[] }>("delist-capability", { id: group.id })
+      toast.success(`${group.displayName} 已下架（共 ${result.delistedVersions.length} 个已发布版本）`)
       await load()
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause))
@@ -477,7 +488,8 @@ function App() {
   const visibleCapabilities = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("zh-CN")
     return capabilities.filter(group => {
-      if (stateFilter === "attention" && !groupNeedsAttention(group)) return false
+      if (stateFilter === "active" && groupNeedsAttention(group)) return false
+      if (stateFilter === "delisted" && !groupNeedsAttention(group)) return false
       if (stateFilter === "draft" && !group.versions.some(record => record.state === "draft")) return false
       if (stateFilter === "published" && group.published === null) return false
       if (!normalized) return true
@@ -769,6 +781,7 @@ function App() {
                     onSelectDeclaration={setDeclaration}
                     onOpenChangeModal={openChangeModal}
                     onDeleteDraft={record => void deleteDraft(record)}
+                    onDelistCapability={delistCapability}
                   />
                 )}
               </>

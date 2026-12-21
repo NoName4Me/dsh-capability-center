@@ -18,22 +18,22 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "../../../../web/components/ui/alert-dialog"
-import { Badge } from "../../../../web/components/ui/badge"
-import { Button } from "../../../../web/components/ui/button"
+} from "@ui/components/ui/alert-dialog"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "../../../../web/components/ui/dialog"
-import { Input } from "../../../../web/components/ui/input"
-import { Label } from "../../../../web/components/ui/label"
-import { Switch } from "../../../../web/components/ui/switch"
-import { copyText } from "../../../../web/lib/copy"
-import { formatBytes } from "../../../../web/lib/format"
-import { cn } from "../../../../web/lib/utils"
+} from "@ui/components/ui/dialog"
+import { Input } from "@ui/components/ui/input"
+import { Label } from "@ui/components/ui/label"
+import { Switch } from "@ui/components/ui/switch"
+import { copyText } from "@ui/lib/copy"
+import { formatBytes } from "@ui/lib/format"
+import { cn } from "@ui/lib/utils"
 import type { ExternalSkill, ExternalSkillDetail } from "../types"
 import { requestJson } from "../utils"
 

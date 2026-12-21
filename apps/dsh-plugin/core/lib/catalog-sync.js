@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readJson, atomicWriteJson } from './atomic.js'
-import { normalizeServerUrl, validateCatalog, compatibilityError } from './manifest.js'
-import { validateGraph } from './graph.js'
-import { canonical, trustedPayload, assertTrustedSource } from './signature.js'
+import { normalizeServerUrl, validateCatalog, compatibilityError } from '../../../../packages/protocol/manifest.js'
+import { validateGraph } from '../../../../packages/protocol/graph.js'
+import { canonical, trustedPayload, assertTrustedSource } from '../../../../packages/protocol/signature.js'
 
 const FRESH=15*60*1000
 const visible=item=>!item.hidden && !compatibilityError({...item,compatibility:{...item.compatibility,python:undefined}})

@@ -1142,6 +1142,50 @@
       pointer-events: none;
     }
     .toast.is-visible { opacity: 1; transform: translateY(0); }
+    .import-panel { display: none; }
+    .import-panel.is-active { display: block; }
+    .tui-screen {
+      padding: 16px 18px;
+      border-radius: 10px;
+      border: 1px solid #262b36;
+      background: #141820;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.65;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .tui-dim { color: #94a3b8; }
+    .tui-ok { color: #4ade80; font-weight: 600; }
+    .tui-prompt { color: #60a5fa; font-weight: 600; }
+    .tui-warn { color: #fbbf24; }
+    .gui-dropzone {
+      padding: 18px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 10px;
+      background: var(--surface-2);
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .gui-form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .gui-field { display: flex; flex-direction: column; gap: 4px; }
+    .gui-field.full { grid-column: 1 / -1; }
+    .gui-field span { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .gui-input {
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 11.5px;
+    }
+    .gui-input.readonly { background: var(--surface-2); color: var(--muted); }
     [hidden] { display: none !important; }
     .mobile-scrim { display: none; }
 
@@ -1257,11 +1301,12 @@
         <div class="nav-label">产品界面</div>
         <a class="nav-link" href="#capability-center"><span class="nav-index">08</span>能力中心页</a>
         <a class="nav-link" href="#admin-console"><span class="nav-index">09</span>管理台</a>
-        <a class="nav-link" href="#office-enhancement"><span class="nav-index">10</span>Office 增强</a>
+        <a class="nav-link" href="#import-tools"><span class="nav-index">10</span>导入工具</a>
+        <a class="nav-link" href="#office-enhancement"><span class="nav-index">11</span>Office 增强</a>
         <div class="nav-label">落地</div>
-        <a class="nav-link" href="#deployment"><span class="nav-index">11</span>启动与部署</a>
-        <a class="nav-link" href="#acceptance"><span class="nav-index">12</span>验收与恢复</a>
-        <a class="nav-link" href="#references"><span class="nav-index">13</span>资料入口</a>
+        <a class="nav-link" href="#deployment"><span class="nav-index">12</span>启动与部署</a>
+        <a class="nav-link" href="#acceptance"><span class="nav-index">13</span>验收与恢复</a>
+        <a class="nav-link" href="#references"><span class="nav-index">14</span>资料入口</a>
       </nav>
       <div class="side-foot"><span class="status-dot"></span>单文件 · 离线可用</div>
     </aside>
@@ -1325,26 +1370,33 @@
                   <text class="arch-label" x="334" y="50">一体服务</text>
                   <text class="arch-label" x="652" y="50">终端运行时</text>
 
-                  <path class="arch-edge" d="M270 116 H335"></path>
-                  <path class="arch-edge" d="M270 282 H335"></path>
+                  <path class="arch-edge" d="M150 120 V146"></path>
+                  <path class="arch-edge" d="M245 150 H350"></path>
+                  <path class="arch-edge" d="M245 282 H335"></path>
                   <path class="arch-edge" d="M545 150 H600 V190 H670"></path>
                   <path class="arch-edge" d="M588 282 H670"></path>
                   <path class="arch-edge return" d="M670 336 H600 V310 H545"></path>
                   <path class="arch-edge" d="M790 250 V282"></path>
-                  <text class="arch-edge-label" x="285" y="108">上传 ZIP</text>
-                  <text class="arch-edge-label" x="285" y="274">读取目录</text>
+                  <text class="arch-edge-label" x="158" y="137">生成 ZIP</text>
+                  <text class="arch-edge-label" x="276" y="142">上传 ZIP</text>
+                  <text class="arch-edge-label" x="276" y="274">读取目录</text>
                   <text class="arch-edge-label" x="552" y="140">生成目录</text>
                   <text class="arch-edge-label" x="600" y="274">下载制品</text>
 
+                  <g class="arch-node" data-node="importer" tabindex="0" role="button" aria-label="导入工具链">
+                    <rect x="55" y="62" width="190" height="58" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="87">导入工具链 TUI / GUI</text>
+                    <text class="arch-node-sub" x="75" y="106">import:ui / import:tui</text>
+                  </g>
                   <g class="arch-node" data-node="admin" tabindex="0" role="button" aria-label="管理台">
-                    <rect x="55" y="80" width="190" height="72" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="108">管理台</text>
-                    <text class="arch-node-sub" x="75" y="128">上传、检查、发布、撤回</text>
+                    <rect x="55" y="146" width="190" height="64" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="173">管理台</text>
+                    <text class="arch-node-sub" x="75" y="193">上传、检查、发布、撤回</text>
                   </g>
                   <g class="arch-node" data-node="center" tabindex="0" role="button" aria-label="能力中心页面">
-                    <rect x="55" y="245" width="190" height="72" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="273">能力中心页面</text>
-                    <text class="arch-node-sub" x="75" y="293">发现、安装、AI 筛选</text>
+                    <rect x="55" y="254" width="190" height="66" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="281">能力中心页面</text>
+                    <text class="arch-node-sub" x="75" y="301">发现、安装、AI 筛选</text>
                   </g>
 
                   <g class="arch-node is-selected" data-node="service" tabindex="0" role="button" aria-label="一体服务">
@@ -1376,11 +1428,11 @@
                   <path class="arch-edge" d="M770 387 V405"></path>
 
                   <g class="arch-node" data-node="llm" tabindex="0" role="button" aria-label="DSH 默认模型">
-                    <rect x="55" y="365" width="190" height="62" rx="9"></rect>
-                    <text class="arch-node-title" x="75" y="391">DSH 默认模型</text>
-                    <text class="arch-node-sub" x="75" y="409">仅 AI 筛选显式提交时调用</text>
+                    <rect x="55" y="378" width="190" height="62" rx="9"></rect>
+                    <text class="arch-node-title" x="75" y="404">DSH 默认模型</text>
+                    <text class="arch-node-sub" x="75" y="422">仅 AI 筛选显式提交时调用</text>
                   </g>
-                  <path class="arch-edge return" d="M150 317 V365"></path>
+                  <path class="arch-edge return" d="M150 320 V378"></path>
                 </svg>
               </div>
             </article>
@@ -1466,7 +1518,7 @@
               <div class="card-body">
                 <span class="path" id="storagePath">&lt;CAPABILITY_CENTER_ADMIN_DATA&gt;/</span>
                 <h3 id="storageTitle" style="margin-top:16px">一次备份整棵目录</h3>
-                <p id="storageText">SQLite、上传原件和发布制品必须作为一致快照一起备份。开发默认目录是仓库根下的 .admin-data，删除 .dev 或 .build* 不影响已发布内容。</p>
+                <p id="storageText">SQLite、上传原件和发布制品必须作为一致快照一起备份。开发默认目录是仓库根下的 .admin-data，删除 .dev、.cache 或 dist 不影响已发布内容。</p>
                 <ul class="rule-list" id="storageRules">
                   <li>同能力同版本不可覆盖。</li>
                   <li>原始 ZIP 仅服务端留存，用于审计和回查。</li>
@@ -1498,7 +1550,7 @@
               <div>
                 <div class="step-meta"><span class="tag blue" id="publishStageTag">作者侧</span><span class="muted small" id="publishStageCount">1 / 4</span></div>
                 <h3 id="publishTitle">生成自包含上传包</h3>
-                <p id="publishText">官方能力运行 pnpm pack:target &lt;目标&gt;；第三方通过 SDK 生成 capability.json 和 payload/ 目录。构建工具计算真实字节大小与 SHA-256。</p>
+                <p id="publishText">官方能力运行 pnpm build &lt;目标&gt;（或 pnpm build all）；第三方或外部来源能力使用 pnpm import:ui / import:tui 一键导入，或用 pnpm cap:init + pnpm cap:pack 从零打包。</p>
                 <ul class="detail-list" id="publishPoints">
                   <li>版本一经发布不可覆盖。</li>
                   <li>npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。</li>
@@ -1658,7 +1710,7 @@
                     <thead><tr><th>能力</th><th>最新版本</th><th>状态</th><th></th></tr></thead>
                     <tbody>
                       <tr><td>Office 增强</td><td>1.0.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="office">查看详情</button></td></tr>
-                      <tr><td>Draw.io 画布</td><td>1.0.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="drawio">查看详情</button></td></tr>
+                      <tr><td>OFD 工具箱</td><td>1.0.0</td><td><span class="tag green">已发布</span></td><td><button data-admin-item="ofd">查看详情</button></td></tr>
                       <tr><td>离线 OCR</td><td>1.0.0</td><td><span class="tag amber">草稿</span></td><td><button data-admin-item="ocr">查看详情</button></td></tr>
                     </tbody>
                   </table>
@@ -1686,9 +1738,75 @@
           </div>
         </section>
 
+        <section class="section" id="import-tools">
+          <div class="section-head">
+            <div><span class="section-kicker">10 / IMPORT TOOLS</span><h2>外部能力导入工具（TUI 与 GUI）</h2></div>
+            <p>把外部技能/插件转为统一 .upload.zip 制品的两个内部入口，切换下方标签查看终端向导与本地 Web 工作台形态。</p>
+          </div>
+          <div class="product-mock">
+            <div class="mock-toolbar">
+              <div class="tabs" role="tablist" aria-label="导入工具形态">
+                <button class="tab is-active" role="tab" aria-selected="true" data-import-tab="tui">TUI 终端向导（pnpm import:tui）</button>
+                <button class="tab" role="tab" aria-selected="false" data-import-tab="gui">GUI 本地工作台（pnpm import:ui）</button>
+              </div>
+              <span class="tag blue">构建机内部使用</span>
+            </div>
+            <div class="mock-body">
+              <div class="import-panel is-active" data-import-panel="tui">
+                <div class="tui-screen"><span class="tui-prompt">$ pnpm import:tui ./external-skills/pdf-summary.zip</span>
+
+<span class="tui-dim">[1/3] 解析来源...</span> <span class="tui-ok">✓</span> 识别为 Skill 归档（已自动剥离 __MACOSX 与嵌套顶层目录）
+<span class="tui-dim">[2/3] 清单检查（已有字段默认保留，仅询问缺失项）：</span>
+  <span class="tui-ok">✓</span> id          : pdf-summary
+  <span class="tui-ok">✓</span> version     : 0.4.2
+  <span class="tui-ok">✓</span> compatibility.dsh : &gt;=0.2.1-rc.2 &lt;1.0.0
+  <span class="tui-warn">?</span> 显示名称 (name) [pdf-summary]: <span class="tui-prompt">PDF 摘要助手</span>
+  <span class="tui-warn">?</span> 更新说明 (changelog) [导入自外部能力]: <span class="tui-prompt">首次纳入内网能力中心</span>
+
+<span class="tui-dim">[3/3] 校验并打包离线制品...</span>
+  <span class="tui-ok">✓</span> 已规范化 SKILL.md frontmatter 并通过 readCapabilityUpload 协议校验
+  <span class="tui-ok">✓</span> 输出文件 : ./pdf-summary-0.4.2.upload.zip (41.8 KiB)
+  <span class="tui-ok">✓</span> SHA-256  : 9f4c82d1...e30a7b12
+<span class="tui-dim">提示：执行 pnpm cap:inspect ./pdf-summary-0.4.2.upload.zip 复核后，在管理台「上传版本」拖入发布。</span></div>
+                <div class="demo-note">命令行支持 --yes（非交互默认确认）、--dry-run（仅预检不落盘）以及本地目录、.zip/.tgz、npm 包名、GitHub 与 HTTP URL。</div>
+              </div>
+              <div class="import-panel" data-import-panel="gui">
+                <div class="admin-shell" style="grid-template-columns:1fr">
+                  <div class="admin-content">
+                    <div class="admin-heading">
+                      <div><h3>DSH 能力中心 · 外部能力导入工作台</h3><p>本地服务 http://127.0.0.1:4319 · 上传或拉取后可视化核对并导出 .upload.zip</p></div>
+                      <span class="tag green">协议校验已通过</span>
+                    </div>
+                    <div class="tabs" style="margin-bottom:12px">
+                      <span class="tab is-active" style="cursor:default">上传 .zip / .tgz</span>
+                      <span class="tab" style="cursor:default">输入本地路径 / npm / GitHub / URL</span>
+                    </div>
+                    <div class="gui-dropzone">
+                      <strong>已解析：pdf-summary.zip（Skill）</strong>
+                      <div class="muted small" style="margin-top:4px">支持拖拽本地压缩包（最大 128 MiB）；Plugin 会自动核对 bundleDependencies 与安装钩子</div>
+                    </div>
+                    <div class="gui-form-grid">
+                      <div class="gui-field"><span>能力 ID（只读 / 禁 dsh-cc- 前缀）</span><div class="gui-input readonly">pdf-summary</div></div>
+                      <div class="gui-field"><span>语义版本（SemVer）</span><div class="gui-input">0.4.2</div></div>
+                      <div class="gui-field"><span>显示名称</span><div class="gui-input">PDF 摘要助手</div></div>
+                      <div class="gui-field"><span>DSH 兼容范围</span><div class="gui-input">&gt;=0.2.1-rc.2 &lt;1.0.0</div></div>
+                      <div class="gui-field full"><span>能力描述与试用提示（自动从 SKILL.md / package.json 提取，可微调）</span><div class="gui-input">离线提取本地 PDF 章节与摘要；试运行提示已就绪。</div></div>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                      <span class="muted small">生成制品：pdf-summary-0.4.2.upload.zip · 含真实字节与 SHA-256</span>
+                      <span class="button primary small" style="cursor:default">生成并下载 .upload.zip</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="demo-note">GUI 运行在本地环回地址（pnpm import:ui），只负责把外部包规范化打包并下载到本地磁盘，仍由管理员在正式管理台上传发布。</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section class="section" id="office-enhancement">
           <div class="section-head">
-            <div><span class="section-kicker">10 / EXAMPLE</span><h2>Office 增强补在哪些空白上</h2></div>
+            <div><span class="section-kicker">11 / EXAMPLE</span><h2>Office 增强补在哪些空白上</h2></div>
             <p>DSH 0.2.1-rc.2 已提供通用 Office 技能和 LibreOffice Kit。增强包是一个独立 Skill，用固定脚本补批处理与 PDF 操作。</p>
           </div>
           <div class="office-grid">
@@ -1713,9 +1831,92 @@
 
         <section class="section" id="deployment">
           <div class="section-head">
-            <div><span class="section-kicker">11 / OPERATIONS</span><h2>本地开发与一体部署</h2></div>
-            <p>开发默认开启局域网访问；构建期把终端使用的分发地址注入引导包。</p>
+            <div><span class="section-kicker">12 / OPERATIONS</span><h2>首次发布与增量发布操作指南</h2></div>
+            <p>首次部署从 0 搭建一体服务与终端引导；后续按变更对象（能力 / 管理台 / 终端）各自独立增量发布。</p>
           </div>
+          <article class="card" style="margin-bottom:14px">
+            <div class="card-head">
+              <strong>发布场景切换</strong>
+              <div class="tabs" role="tablist" aria-label="发布场景">
+                <button class="tab is-active" role="tab" aria-selected="true" data-release-tab="initial">首次发布</button>
+                <button class="tab" role="tab" aria-selected="false" data-release-tab="capability">增量发能力</button>
+                <button class="tab" role="tab" aria-selected="false" data-release-tab="admin">增量发管理台</button>
+                <button class="tab" role="tab" aria-selected="false" data-release-tab="terminal">增量发终端</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="import-panel is-active" data-release-panel="initial">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                  <strong>从 0 到 1 上线：构建部署包 → 启动加固 → 发布首批能力 → 终端装引导壳</strong>
+                  <span class="tag blue">首次装机 · 终端执行 1 次 add</span>
+                </div>
+                <ol class="detail-list" style="margin-bottom:12px">
+                  <li><strong>构建机出包</strong>：生成 Ed25519 密钥对，注入目录地址与公钥构建 <code>center</code>，打包全部官方能力，再打出 Linux 零依赖部署包 <code>dist/deploy/</code>。</li>
+                  <li><strong>内网服上线</strong>：拷入部署包与私钥，按生产配置令牌/签名密钥/HTTPS 反向代理后启动，登录管理台「上传版本」发布 <code>uploads/*.upload.zip</code>。</li>
+                  <li><strong>终端接入</strong>：新终端执行一次 <code>dsh plugin --profile web add --offline https://&lt;服务地址&gt;/bootstrap/dsh-cc-bootstrap-&lt;版本&gt;.tgz</code>（断网环境可退回本地路径）。</li>
+                </ol>
+                <div class="command-block"><button class="copy-button" data-copy="#releaseInitialCmd">复制</button><pre id="releaseInitialCmd">pnpm keygen ./keys
+CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
+  CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE="$PWD/keys/catalog-public.pem" \
+  pnpm build center
+pnpm build all
+pnpm build:deploy</pre></div>
+              </div>
+
+              <div class="import-panel" data-release-panel="capability">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                  <strong>增量发能力（官方能力升级 / 第三方与外部能力导入）</strong>
+                  <span class="tag green">服务端不停服 · 终端免重装</span>
+                </div>
+                <ol class="detail-list" style="margin-bottom:12px">
+                  <li><strong>官方能力升级</strong>：修改 <code>capabilities/&lt;目标&gt;/</code> 并递增版本后运行 <code>pnpm build &lt;目标&gt;</code>。</li>
+                  <li><strong>第三方能力转制品</strong>：运行 <code>pnpm import:ui</code> 或 <code>pnpm import:tui &lt;来源&gt;</code>（从零编写用 <code>cap:init</code> → <code>cap:validate</code> → <code>cap:pack</code>），再用 <code>pnpm cap:inspect</code> 核对。</li>
+                  <li><strong>上传发布</strong>：登录管理台「上传版本」拖入 <code>.upload.zip</code>（不可覆盖已发布同 ID 同版本），核对草稿并发布，终端自动同步更新。</li>
+                </ol>
+                <div class="command-block"><button class="copy-button" data-copy="#releaseCapCmd">复制</button><pre id="releaseCapCmd"># 官方能力升级
+pnpm build office-enhancement
+
+# 或第三方/外部能力导入并预检
+pnpm import:ui
+pnpm import:tui &lt;目录|zip|tgz|npm|github|url&gt;
+pnpm cap:inspect &lt;id&gt;-&lt;version&gt;.upload.zip</pre></div>
+              </div>
+
+              <div class="import-panel" data-release-panel="admin">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                  <strong>增量发管理台 / 分发服务端</strong>
+                  <span class="tag amber">短暂重启 · 保留 data/ · 终端无感知</span>
+                </div>
+                <ol class="detail-list" style="margin-bottom:12px">
+                  <li><strong>只打服务端运行时</strong>：在构建机执行 <code>pnpm build:deploy --no-uploads</code>，跳过重复复制能力上传包。</li>
+                  <li><strong>先备份再停服</strong>：在管理台「概览」点击「立即备份」（或运行 <code>node app/backup.js</code>）后停止服务。</li>
+                  <li><strong>整目录替换程序并保留数据</strong>：严格保留现有 <code>data/</code>（SQLite、制品、引导包、令牌）与私钥/代理配置，仅整目录替换 <code>app/</code> 后重启并验证 <code>/healthz</code>。</li>
+                </ol>
+                <div class="command-block"><button class="copy-button" data-copy="#releaseAdminCmd">复制</button><pre id="releaseAdminCmd"># 构建机生成纯服务端包
+pnpm build:deploy --no-uploads
+
+# 内网服升级前先做一致快照备份
+node app/backup.js</pre></div>
+              </div>
+
+              <div class="import-panel" data-release-panel="terminal">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                  <strong>增量发终端能力中心（核心热更新 vs 引导壳升级）</strong>
+                  <span class="tag blue">核心热切换 · 失败自动回退</span>
+                </div>
+                <ol class="detail-list" style="margin-bottom:12px">
+                  <li><strong>常规更新（只改 <code>core/</code>）</strong>：递增 <code>apps/dsh-plugin/core/manifest.json</code> 版本并执行 <code>pnpm build center</code>，在管理台「上传版本」发布 <code>dsh-cc-core-&lt;版本&gt;.upload.zip</code>，终端自动热更新，无需重跑 <code>dsh plugin add</code>。</li>
+                  <li><strong>低频更新（改 <code>bootstrap/</code> 或刷新装机包）</strong>：递增 <code>bootstrap/package.json</code> 版本并带默认地址构建 <code>center</code>，在管理台「概览」点击「上传新引导包 (.tgz)」。新终端装新包，存量终端仅需引导壳新特性时才重新执行 <code>dsh plugin add</code>。</li>
+                </ol>
+                <div class="command-block"><button class="copy-button" data-copy="#releaseTerminalCmd">复制</button><pre id="releaseTerminalCmd">CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
+  CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE="$PWD/keys/catalog-public.pem" \
+  pnpm build center
+# 产物：
+# 1) 核心热更新包 → dist/capabilities/center/dsh-cc-core-&lt;ver&gt;.upload.zip
+# 2) 引导壳安装包 → dist/capabilities/center/packages/dsh-cc-bootstrap-&lt;ver&gt;.tgz</pre></div>
+              </div>
+            </div>
+          </article>
           <div class="env-grid">
             <article class="card">
               <div class="card-head"><strong>常用命令（打包 / 零依赖部署 / 运维）</strong><span class="tag blue">Node ≥ 22</span></div>
@@ -1724,14 +1925,18 @@
 cp .env.example .env
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm dev</pre></div>
-                <div class="command-block"><button class="copy-button" data-copy="#buildCommand">复制</button><pre id="buildCommand"># 生成离线签名密钥与构建免依赖服务器部署包
-pnpm capability:keygen ./keys
+                <div class="command-block"><button class="copy-button" data-copy="#buildCommand">复制</button><pre id="buildCommand"># 生成离线签名密钥与构建 Linux 免依赖部署包
+pnpm keygen ./keys
 CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
   CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE="$PWD/keys/catalog-public.pem" \
-  pnpm pack:target center
-pnpm pack:all
-pnpm pack:deploy:win   # 或 pnpm pack:deploy:linux
-pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
+  pnpm build center
+pnpm build all
+pnpm build:deploy      # 输出至 dist/deploy/</pre></div>
+                <div class="command-block"><button class="copy-button" data-copy="#importCommand">复制</button><pre id="importCommand"># 第三方/外部能力转为 .upload.zip 并预检（随后在管理台「上传版本」上传发布）
+pnpm import:ui                 # 本地可视化导入工作台
+pnpm import:tui &lt;目录|zip|tgz|npm|github|url&gt;
+pnpm cap:init skill my-skill   # 或从零生成脚手架并 cap:validate / cap:pack
+pnpm cap:inspect my-skill-0.1.0.upload.zip</pre></div>
               </div>
             </article>
             <article class="card">
@@ -1756,7 +1961,7 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
 
         <section class="section" id="acceptance">
           <div class="section-head">
-            <div><span class="section-kicker">12 / QUALITY</span><h2>验收、失败恢复与检查清单</h2></div>
+            <div><span class="section-kicker">13 / QUALITY</span><h2>验收、失败恢复与检查清单</h2></div>
             <p>勾选状态只保存在当前浏览器本地；自动化结论不能替代目标 Windows 机器的真实安装。</p>
           </div>
           <div class="accordion-list">
@@ -1807,7 +2012,7 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
 
         <section class="section" id="references">
           <div class="section-head">
-            <div><span class="section-kicker">13 / REFERENCES</span><h2>继续查看详细资料</h2></div>
+            <div><span class="section-kicker">14 / REFERENCES</span><h2>继续查看详细资料</h2></div>
             <p>静态页负责全局理解，以下文件保留协议细节和调研证据。</p>
           </div>
           <div class="source-list">
@@ -1950,9 +2155,10 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
       $("#printButton").addEventListener("click", () => print());
 
       const archData = {
+        importer: { role: "能力转换", title: "导入工具链 TUI / GUI", text: "内部打包与转换工具（pnpm import:tui 与 pnpm import:ui），把外部来源或自研能力规范化打包为统一的离线 .upload.zip。", points: ["支持本地目录、.zip/.tgz、npm 包、GitHub 与 HTTP URL。", "提供 TUI 交互向导与本地 Web GUI 两种核对表单形态。", "自动检验 bundleDependencies、禁止安装钩子与保留前缀，并写入真实 SHA-256。"] },
         admin: { role: "发布入口", title: "管理台", text: "管理员在这里上传构建产物或引导包、检查草稿（支持安全删除未发布草稿）、提升修订号与触发一致性备份。", points: ["管理令牌只保护管理与发布 API。", "上传包由 worker_threads 异步校验，不阻塞目录分发。", "能力详情展示版本历史、下载计数和文件路径。"] },
         center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装、回退和检查本机能力，支持安全清理过期缓存、导出脱敏诊断与重置目录缓存。", points: ["普通搜索在本地即时执行。", "AI 筛选只在显式发送时调用默认模型。", "设置入口支持空间 GC、诊断报告与缓存重置。"] },
-        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理接口、公开目录、核心索引、引导包分发和制品 Range/ETag/Gzip 下载，零外部运行时依赖。", points: ["通过 pack:deploy 一键打出免 pnpm 服务端部署包。", "支持零隐私累计下载统计（download_stats）。", "提供 HTTP，生产由外部反向代理提供 HTTPS 与访问控制。"] },
+        service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理接口、公开目录、核心索引、引导包分发和制品 Range/ETag/Gzip 下载，零外部运行时依赖。", points: ["通过 build:deploy 一键打出免 pnpm Linux 服务端部署包。", "支持零隐私累计下载统计（download_stats）。", "提供 HTTP，生产由外部反向代理提供 HTTPS 与访问控制。"] },
         store: { role: "持久数据", title: "SQLite 与本地文件", text: "SQLite 保存版本状态、上传回执、下载统计、时间戳下限单调 revision 和审计；文件系统保存原件、制品、引导包与快照备份。", points: ["上传原件与发布制品分开保存。", "未发布草稿可安全删除，已发布版本不可覆盖。", "管理台支持 SQLite VACUUM INTO 在线一致性备份。"] },
         catalog: { role: "分发事实", title: "目录与签名", text: "发布后生成普通能力目录与独立核心索引，并记录制品大小、SHA-256 和 revision。", points: ["生产环境启用 Ed25519 签名。", "终端保留最近一次可信目录快照。", "旧引导包仍可继续读取相同协议。"] },
         core: { role: "终端编排", title: "DSH 终端核心", text: "同步目录、校验制品、调用宿主安装，并把真实结果写回账本。不是另起包管理器。", points: ["下载后校验站内来源、字节数与摘要。", "磁盘变更前写操作日志和回滚意图。", "运行态结果以 DSH 返回为准。"] },
@@ -2004,7 +2210,7 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
       $$("[data-artifact]").forEach((button) => button.addEventListener("click", () => selectArtifact(button.dataset.artifact)));
 
       const storageData = {
-        root: { badge: "根目录", path: "<CAPABILITY_CENTER_ADMIN_DATA>/", title: "一次备份整棵目录", text: "SQLite、上传原件和发布制品必须作为一致快照一起备份。开发默认目录是仓库根下的 .admin-data，删除 .dev 或 .build* 不影响已发布内容。", rules: ["同能力同版本不可覆盖。", "原始 ZIP 仅服务端留存，用于审计和回查。", "终端只下载发布后生成的内部制品路径。"] },
+        root: { badge: "根目录", path: "<CAPABILITY_CENTER_ADMIN_DATA>/", title: "一次备份整棵目录", text: "SQLite、上传原件和发布制品必须作为一致快照一起备份。开发默认目录是仓库根下的 .admin-data，删除 .dev、.cache 或 dist 不影响已发布内容。", rules: ["同能力同版本不可覆盖。", "原始 ZIP 仅服务端留存，用于审计和回查。", "终端只下载发布后生成的内部制品路径。"] },
         db: { badge: "状态库", path: "catalog.sqlite", title: "版本与审计事实", text: "保存能力元数据、版本状态、上传回执、目录 revision 和操作记录。SQLite 使用 WAL 时备份前应停止写入或做一致性快照。", rules: ["状态变更使用事务。", "目录 revision 由发布动作推进。", "数据库不能与文件目录分开恢复。"] },
         uploads: { badge: "审计", path: "uploads/<能力 ID>/<版本>/", title: "每次上传的原始 ZIP", text: "管理台接收的 upload ZIP 留在服务端用于审计和重新检查。终端不会直接下载这里的文件。", rules: ["文件权限设为仅服务端可读。", "用于回查声明、清单和 payload。", "不随下架自动删除。"] },
         "upload-path": { badge: "原始文件", path: "uploads/<能力 ID>/<版本>/source.zip", title: "不可覆盖的上传回执", text: "同一能力 ID 与版本只能登记一次；若规范化声明或制品摘要变化，后续上传会被拒绝。", rules: ["版本号需要升级后才能重新上传。", "摘要和字节大小参与校验。", "拒绝路径穿越、链接和未声明文件。"] },
@@ -2015,7 +2221,7 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
         assets: { badge: "运行资源", path: "packages/<能力 ID>/<版本>/assets/", title: "随包资源和依赖闭包", text: "资源必须在上传声明中列出。常见内容包括 Python wheelhouse 和固定模型、WASM 或其他离线文件。", rules: ["未声明资源会被拒绝。", "全部资源计算哈希。", "运行时只读取已校验的本机文件。"] },
         wheelhouse: { badge: "Python", path: "packages/<能力 ID>/<版本>/assets/wheelhouse.zip", title: "一个能力只带一个依赖闭包", text: "一个能力版本需要的全部 Python wheel 放在同一个 ZIP 根目录，包括间接依赖和目标平台 wheel。", rules: ["requirements 固定 name、version 与 hashes。", "禁止 sdist 和在线补齐。", "终端执行 pip check 验证环境。"] },
         bootstrap: { badge: "引导包", path: "bootstrap/dsh-cc-bootstrap-<版本>.tgz", title: "终端首次接入通道", text: "新终端首次通过 /bootstrap/<文件名> 离线安装一次即可，后续可通过管理台 Web 上传新引导包，无需手动拷服务器目录。", rules: ["校验文件名、版本号与 DSH Bundle 协议。", "不进入能力目录，单独通过 /bootstrap-index.json 暴露。", "终端接入不需要管理员令牌。"] },
-        backups: { badge: "快照备份", path: "backups/backup-<时间戳>/", title: "在线一致性全量备份", text: "由管理台「立即备份」或 pnpm admin:backup 生成，内含 SQLite VACUUM INTO 热快照与全部制品、引导包，可直接用于整机迁移。", rules: ["备份期间不阻塞终端下载。", "包含 backup-manifest.json 核验 dbSha256 与总字节。", "从历史备份恢复后可用「提升修订号」让全量终端重同步。"] }
+        backups: { badge: "快照备份", path: "backups/backup-<时间戳>/", title: "在线一致性全量备份", text: "由管理台「立即备份」或部署机器运行 node app/backup.js 生成，内含 SQLite VACUUM INTO 热快照与全部制品、引导包，可直接用于整机迁移。", rules: ["备份期间不阻塞终端下载。", "包含 backup-manifest.json 核验 dbSha256 与总字节。", "从历史备份恢复后可用「提升修订号」让全量终端重同步。"] }
       };
       function selectStorage(key) {
         const item = storageData[key];
@@ -2030,7 +2236,7 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
       $$("[data-storage]").forEach((button) => button.addEventListener("click", () => selectStorage(button.dataset.storage)));
 
       const publishData = [
-        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm pack:target <目标>；第三方可通过 pnpm capability:init 生成模板并用 pack:capability 打包。构建工具计算真实字节大小与 SHA-256。", points: ["版本一经发布不可覆盖。", "npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。", "可用 pnpm capability:keygen 免 OpenSSL 生成 Ed25519 密钥对。"] },
+        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm build <目标>（或 pnpm build all）；第三方或外部来源能力使用 pnpm import:ui / pnpm import:tui 一键导入，或用 pnpm cap:init + pnpm cap:pack 从零打包，再用 pnpm cap:inspect 预检。", points: ["版本一经发布不可覆盖，ID 不得使用保留前缀 dsh-cc-。", "npm 传递依赖放入 bundleDependencies TGZ（禁安装脚本），Python 闭包放入 wheelhouse。", "可用 pnpm keygen 免 OpenSSL 生成 Ed25519 密钥对。"] },
         { tag: "服务端", title: "工作线程异步校验", text: "管理台将上传包交给 worker_threads 解析 ZIP、声明字段、路径、文件数量、摘要与依赖闭包，期间完全不阻塞终端目录读取。", points: ["拒绝路径穿越、链接、重复文件和未声明 payload。", "校验 platform、DSH 版本与 Python 兼容条件。", "组合引用的版本必须已经发布。"] },
         { tag: "持久化", title: "保存原始 ZIP 和不可变制品", text: "原始上传包写入 uploads，主制品和运行资源写入 packages。版本元数据与上传回执写入 SQLite。", points: ["同 ID/version 只登记一次。", "从未发布的草稿支持安全删除并回收磁盘。", "草稿不会进入终端普通目录。"] },
         { tag: "发布", title: "推进单调目录 revision", text: "管理员确认草稿后点击发布，服务更新版本状态并将 revision 推进到不低于当前秒级时间戳的单调值，确保跨机迁移不倒退。", points: ["发布后终端同步目录。", "制品下载支持 Range/ETag 并累计零隐私分发计数。", "恢复旧备份时可点「提升修订号」刷新全网。"] }
@@ -2103,9 +2309,7 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
         { id: "office-enhancement", name: "Office 增强", type: "Skill", description: "合并、拆分和提取 PDF，填充 Word/PPT 模板，并在 Windows 按需使用本机 Office 或 WPS 保持原生效果。", tags: ["办公", "本地文件", "PDF", "Word", "Excel", "PPT", "WPS"] },
         { id: "ofd-tools", name: "OFD 工具箱", type: "Skill", description: "离线解析、预览与转换国产 OFD 版式文档，内置锁定纯 Python wheel 依赖。", tags: ["OFD", "公文", "版式", "转换"] },
         { id: "doc-search", name: "文档深度检索", type: "Skill", description: "对本地 Word、PDF、表格与演示文稿做离线全文检索与结构化摘要定位。", tags: ["检索", "文档", "离线", "Office"] },
-        { id: "drawio", name: "Draw.io 画布", type: "插件", description: "在 DSH 中打开本地 draw.io 画布，并通过原生会话继续编辑和讨论图表。", tags: ["绘图", "画布", "流程图", "diagram"] },
-        { id: "offline-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] },
-        { id: "auto-continue", name: "对话守护", type: "插件", description: "在对话发生可恢复中断、承诺继续却提前结束、工具连续报错或模型陷入复读死循环时，按次数上限自动续跑或纠偏。", tags: ["会话", "自动化", "续跑"] }
+        { id: "offline-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] }
       ];
       const capabilityGrid = $("#capabilityGrid");
       function capabilityCard(item) {
@@ -2224,9 +2428,29 @@ pnpm admin:backup      # 在线 SQLite VACUUM INTO 快照备份</pre></div>
           $$("[data-admin-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.adminPanel === button.dataset.adminTab));
         });
       });
+      $$("[data-import-tab]").forEach((button) => {
+        button.addEventListener("click", () => {
+          $$("[data-import-tab]").forEach((tab) => {
+            const active = tab === button;
+            tab.classList.toggle("is-active", active);
+            tab.setAttribute("aria-selected", String(active));
+          });
+          $$("[data-import-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.importPanel === button.dataset.importTab));
+        });
+      });
+      $$("[data-release-tab]").forEach((button) => {
+        button.addEventListener("click", () => {
+          $$("[data-release-tab]").forEach((tab) => {
+            const active = tab === button;
+            tab.classList.toggle("is-active", active);
+            tab.setAttribute("aria-selected", String(active));
+          });
+          $$("[data-release-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.releasePanel === button.dataset.releaseTab));
+        });
+      });
       const adminData = {
         office: { name: "Office 增强", version: "1.0.0", status: "已发布", files: "office-enhancement-1.0.0-skill.zip + office-enhancement-1.0.0-wheelhouse.zip", history: ["1.0.0 · 已发布 · 当前"] },
-        drawio: { name: "Draw.io 画布", version: "1.0.0", status: "已发布", files: "dsh-cc-drawio-1.0.0.tgz", history: ["1.0.0 · 已发布 · 当前"] },
+        ofd: { name: "OFD 工具箱", version: "1.0.0", status: "已发布", files: "ofd-tools-1.0.0-skill.zip", history: ["1.0.0 · 已发布 · 当前"] },
         ocr: { name: "离线 OCR", version: "1.0.0", status: "草稿", files: "dsh-cc-offline-ocr-1.0.0.tgz", history: ["1.0.0 · 草稿 · 待发布"] }
       };
       $$("[data-admin-item]").forEach((button) => {

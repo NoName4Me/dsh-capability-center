@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
 import { Clipboard, ExternalLink, History, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react"
 import { toast } from "sonner"
-import { Badge } from "../../../../web/components/ui/badge"
-import { Button } from "../../../../web/components/ui/button"
+import { Alert, AlertDescription } from "@ui/components/ui/alert"
+import { Badge } from "@ui/components/ui/badge"
+import { Button } from "@ui/components/ui/button"
 import {
   Dialog,
   DialogContent,
@@ -10,11 +11,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../../../../web/components/ui/dialog"
-import { Label } from "../../../../web/components/ui/label"
-import { Progress } from "../../../../web/components/ui/progress"
-import { Switch } from "../../../../web/components/ui/switch"
-import { copyText } from "../../../../web/lib/copy"
+} from "@ui/components/ui/dialog"
+import { Label } from "@ui/components/ui/label"
+import { Progress } from "@ui/components/ui/progress"
+import { Switch } from "@ui/components/ui/switch"
+import { copyText } from "@ui/lib/copy"
 import {
   type Action,
   type Capability,
@@ -122,6 +123,7 @@ export function CapabilityDetailDialog({
                 <div className="flex flex-wrap items-center gap-2">
                   <DialogTitle>{selected.name}</DialogTitle>
                   <Badge variant={status.tone}>{status.label}</Badge>
+                  {local.installed && selected.delisted && <Badge variant="secondary">已下架</Badge>}
                   {updates.unread?.includes(selected.id) && <Badge variant="new">上新</Badge>}
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -154,6 +156,11 @@ export function CapabilityDetailDialog({
                 </div>
               </DialogHeader>
               <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+                {local.installed && selected.delisted && !selected.revoked && (
+                  <Alert variant="default">
+                    <AlertDescription>该能力已下架，本机仍可正常使用或卸载</AlertDescription>
+                  </Alert>
+                )}
                 <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
                 {operation && (
                   <div className="rounded-lg border p-4">

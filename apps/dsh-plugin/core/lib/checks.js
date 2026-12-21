@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { CapabilityError } from './manifest.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 import { verifyRuntime } from './runtime.js'
-import { satisfies } from './semver.js'
+import { satisfies } from '../../../../packages/protocol/semver.js'
 
 const runFile = promisify(execFile)
 

@@ -11,8 +11,8 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { ArchiveError, readZip } from './archive.js'
-import { CapabilityError } from './manifest.js'
+import { ArchiveError, readZip } from '../../../../packages/protocol/archive.js'
+import { CapabilityError } from '../../../../packages/protocol/manifest.js'
 
 const MAX_SKILL_MD_BYTES = 512 * 1024
 const MAX_SCAN_DEPTH = 6

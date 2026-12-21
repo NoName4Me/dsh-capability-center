@@ -4,10 +4,10 @@ import { createHash } from 'node:crypto'
 import { devNull } from 'node:os'
 import { mkdir, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, dirname, resolve, sep } from 'node:path'
-import { readZip, safeRelativePath } from './archive.js'
+import { readZip, safeRelativePath } from '../../../../packages/protocol/archive.js'
 import { atomicWriteJson, readJson } from './atomic.js'
 import { verifyOwnedFiles } from './installers.js'
-import { canonical } from './signature.js'
+import { canonical } from '../../../../packages/protocol/signature.js'
 
 const run=promisify(execFile)
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')

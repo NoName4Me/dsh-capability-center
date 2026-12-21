@@ -1,0 +1,59 @@
+{
+  "id": "office-enhancement",
+  "type": "skill",
+  "name": "Office 增强",
+  "version": "1.1.2",
+  "description": "本地处理 PDF、Word、Excel、PowerPoint：PDF 合并加书签、水印、页码与文字提取，Word 版本比对、中文校对与模板填充，Excel 结构检查、按列拆分与对比；Windows 上可调用本机 Office/WPS 转换旧格式。",
+  "compatibility": {
+    "dsh": ">=0.2.1-rc.2 <0.2.3",
+    "python": ">=3.11.0 <3.13.0",
+    "os": ["win32", "darwin", "linux"],
+    "arch": ["x64", "arm64"]
+  },
+  "files": [
+    "SKILL.md",
+    "LICENSE",
+    "licenses/pypdf-LICENSE.txt",
+    "scripts/office_tools.py",
+    "scripts/office_compare.py",
+    "scripts/office_word.py",
+    "scripts/office_excel.py",
+    "scripts/office_pdf.py",
+    "scripts/office_smoke.py",
+    "scripts/office_native.py",
+    "scripts/office_native.ps1"
+  ],
+  "python": {
+    "inheritBuiltin": true,
+    "wheels": [
+      {
+        "name": "pypdf",
+        "version": "7.1.0",
+        "filename": "pypdf-7.1.0-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/ed/4c/d19f91b743c8579b67e3d8b001e095745dec5bb13a9b4b9eadc235a85d9e/pypdf-7.1.0-py3-none-any.whl",
+        "sha256": "47cca6b24bdcf4c4d65b5f7b8b972535c61710a061261e737688777cfd9a7bfb",
+        "license": "BSD-3-Clause"
+      }
+    ]
+  },
+  "checks": [
+    { "type": "skill-discovery", "name": "office-enhancement" },
+    { "type": "python-import", "module": "pypdf", "version": "7.1.0" },
+    { "type": "python-import", "module": "docx", "version": ">=1.2.0" },
+    { "type": "python-import", "module": "openpyxl", "version": ">=3.1.5" },
+    { "type": "python-import", "module": "pptx", "version": ">=1.0.2" }
+  ],
+  "usage": {
+    "steps": [
+      "安装时创建隔离 Python 环境，只额外安装固定版本 pypdf。",
+      "在对话中使用 office-enhancement 技能处理本地 PDF、Word、Excel 和 PowerPoint 文件。",
+      "Windows 上需要域、公式或复杂排版保真时，安全探测并使用本机 Microsoft Office 或 WPS；不需要时继续使用 DSH 内置引擎。"
+    ],
+    "inputs": "本地 PDF、Word、Excel、PowerPoint、WPS/老旧 Office 格式、UTF-8 JSON 占位数据和本地图片。",
+    "output": "新的本地文件及可复核的操作摘要。",
+    "example": "比对两版 Word 文档生成修订稿、按某一列把 Excel 拆成多个文件、合并 PDF 并加书签和页码，或在 Windows 上把 .doc/.xls 转成新格式。"
+  },
+  "trial": {
+    "prompt": "请使用 office-enhancement 技能和技能末尾注入的 DSH_PYTHON，执行 scripts/office_smoke.py。\n本次试用只使用临时夹具，并如实报告版本与文件操作结果。"
+  }
+}

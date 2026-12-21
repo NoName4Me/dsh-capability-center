@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Session Guard",
-    "description": "Continues after recoverable interruptions or unfinished promises, and breaks repeated tool-error or text repetition loops with configurable limits, session pauses, and recent activity."
-  }
-}

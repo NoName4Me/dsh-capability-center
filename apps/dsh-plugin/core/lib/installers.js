@@ -14,8 +14,8 @@ import {
   open,
 } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { readZip, safeRelativePath } from './archive.js'
-import { CapabilityError, MAX_ARTIFACT_BYTES } from './manifest.js'
+import { readZip, safeRelativePath } from '../../../../packages/protocol/archive.js'
+import { CapabilityError, MAX_ARTIFACT_BYTES } from '../../../../packages/protocol/manifest.js'
 
 const SHA256 = /^[a-f0-9]{64}$/u
 

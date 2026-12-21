@@ -56,7 +56,7 @@ function adminAssetPath(name){
   const candidates=[
     process.env.CAPABILITY_CENTER_ADMIN_ASSETS?new URL('file://'+process.env.CAPABILITY_CENTER_ADMIN_ASSETS.replace(/\\/gu,'/').replace(/\/?$/u,'/')+name):null,
     new URL('./assets/'+name,import.meta.url),
-    new URL('../../.build/admin/'+name,import.meta.url),
+    new URL('../../.cache/vite/admin/'+name,import.meta.url),
   ].filter(Boolean)
   for(const candidate of candidates)if(existsSync(candidate))return fileURLToPath(candidate)
   return undefined
@@ -338,6 +338,9 @@ export function createAdmin({store,token,telemetryRateLimitMs=60_000}){
       }
       if(req.method==='POST'&&path==='/api/admin/change'){
         const body=await readJson(req);json(res,200,store.change(body.id,body.version,body.action));return
+      }
+      if(req.method==='POST'&&path==='/api/admin/delist-capability'){
+        const body=await readJson(req);json(res,200,store.delistCapability(body?.id));return
       }
       json(res,405,{error:'不支持的操作'})
     }catch(error){if(!res.headersSent)json(res,400,{error:String(error?.message??'操作失败').slice(0,500)});else res.destroy()}

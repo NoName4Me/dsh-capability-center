@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+      - uses: pnpm/action-setup@a7487c7e89a18df2991f7f222e4898a00d66ddda # v4
+        with:
+          version: 10.18.3
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
@@ -32,13 +35,13 @@ jobs:
         run: |
           export CAPABILITY_CENTER_BUILD_PYTHON="$(command -v python)"
           export CAPABILITY_CENTER_TEST_PYTHON="$CAPABILITY_CENTER_BUILD_PYTHON"
-          npm ci
-          npm test
-          for target in center auto-continue offline-ocr drawio office-enhancement genui; do npm run pack:target -- "$target"; done
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm test
+          pnpm build all
       - uses: actions/upload-artifact@v4
         with:
           name: admin-upload-packages
           path: |
-            dist-independent/**/*.upload.zip
-            dist-independent/center/packages/capability-center-*.tgz
+            dist/capabilities/**/*.upload.zip
+            dist/capabilities/center/packages/dsh-cc-bootstrap-*.tgz
           if-no-files-found: error

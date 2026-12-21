@@ -219,7 +219,7 @@ export function releaseLock(path = lockPath, pid = process.pid) {
 }
 
 async function contentAddressedBootstrap(version) {
-  const source = join(root, 'dist-independent', 'center', 'packages', `dsh-cc-bootstrap-${version}.tgz`)
+  const source = join(root, 'dist', 'capabilities', 'center', 'packages', `dsh-cc-bootstrap-${version}.tgz`)
   const bytes = await readFile(source)
   const hash = createHash('sha256').update(bytes).digest('hex')
   await mkdir(packagesRoot, { recursive: true })
@@ -268,17 +268,14 @@ async function seedDevelopmentCatalog({ adminUrl, token, runChild, home }) {
 
   console.log('开发目录为空，正在构建并导入官方能力。')
   const targets = [
-    'auto-continue',
     'offline-ocr',
-    'drawio',
-    'genui',
     'office-enhancement',
     'ofd-tools',
     'doc-search',
   ]
   for (const target of targets) {
-    await runChild(process.execPath, [join(root, 'build.mjs'), '--target', target])
-    const outputRoot = join(root, 'dist-independent', target)
+    await runChild(process.execPath, [join(root, 'tools', 'build.mjs'), '--target', target])
+    const outputRoot = join(root, 'dist', 'capabilities', target)
     const uploads = (await readdir(outputRoot)).filter(name => name.endsWith('.upload.zip'))
     if (uploads.length !== 1) {
       throw new Error(`${target} 构建后应有且仅有一个开发上传包。`)
@@ -312,8 +309,8 @@ async function verifyInstalled(home, bootstrapPath) {
   const comparisons = [
     ['index.js', join(root, 'apps', 'dsh-plugin', 'bootstrap', 'index.js')],
     ['engine-seed/engine/index.js', join(root, 'apps', 'dsh-plugin', 'core', 'index.js')],
-    ['engine-seed/engine/service.js', join(root, 'apps', 'dsh-plugin', 'core', 'service.js')],
-    ['engine-seed/page/app.js', join(root, '.build', 'core-page', 'app.js')],
+    ['engine-seed/engine/lib/protocol/manifest.js', join(root, 'packages', 'protocol', 'manifest.js')],
+    ['engine-seed/page/app.js', join(root, '.cache', 'vite', 'core-page', 'app.js')],
   ]
   for (const [relative, expected] of comparisons) {
     const [actualBytes, expectedBytes] = await Promise.all([
@@ -359,7 +356,7 @@ async function main() {
     return
   }
   if (process.platform === 'win32') {
-    throw new Error('当前 npm run dev 启动器只支持 POSIX shell；Windows 请使用 npm run dev:preview 查看构建。')
+    throw new Error('当前 pnpm dev 启动器只支持 POSIX shell；Windows 请运行 node tools/preview.mjs 查看构建。')
   }
 
   const dsh = await resolveDsh(options.dsh)
@@ -455,14 +452,14 @@ async function main() {
       console.warn(`已清理上次异常退出留下的开发锁（PID ${recoveredPid}）。`)
     }
     await mkdir(home, { recursive: true })
-    await runChild(process.execPath, [join(root, 'build.mjs'), '--target', 'center'])
+    await runChild(process.execPath, [join(root, 'tools', 'build.mjs'), '--target', 'center'])
     if (shuttingDown) return
 
     const bootstrapVersion = JSON.parse(
       await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'package.json'), 'utf8'),
     ).version
     const bootstrapFilename = `dsh-cc-bootstrap-${bootstrapVersion}.tgz`
-    const bootstrapSourcePath = join(root, 'dist-independent', 'center', 'packages', bootstrapFilename)
+    const bootstrapSourcePath = join(root, 'dist', 'capabilities', 'center', 'packages', bootstrapFilename)
     const bootstrapPath = await contentAddressedBootstrap(bootstrapVersion)
     if (shuttingDown) return
 

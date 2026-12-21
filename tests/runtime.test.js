@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { validateRuntime } from '../apps/dsh-plugin/core/lib/manifest.js'
+import { validateRuntime } from '../packages/protocol/manifest.js'
 import { prepareRuntime, verifyRuntime, removeRuntime } from '../apps/dsh-plugin/core/lib/runtime.js'
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 test('独立资源准备、校验、拥有者保护及清理',async()=>{
@@ -23,19 +23,19 @@ test('独立资源准备、校验、拥有者保护及清理',async()=>{
 })
 
 test('独立 Python 环境完全从包内 wheelhouse 安装真实 wheel', {skip:!process.env.CAPABILITY_CENTER_TEST_PYTHON}, async()=>{
- const {zipFiles}=await import('../packages/capability-sdk/pack.js')
+ const {zipFiles}=await import('../packages/publisher/pack.js')
  const {execFile}=await import('node:child_process')
  const {promisify}=await import('node:util')
  const run=promisify(execFile),python=process.env.CAPABILITY_CENTER_TEST_PYTHON
  const version=(await run(python,['-c','import sys; print("%d.%d.%d" % sys.version_info[:3])'])).stdout.trim()
- const root=await mkdtemp(join(tmpdir(),'dsh-python-')),name='pypdf-7.1.0-py3-none-any.whl'
- const wheel=await readFile(new URL('../vendor/'+name,import.meta.url)),body=zipFiles(new Map([[name,wheel]]))
- const item={id:'python-fixture',version:'1.0.0',runtime:validateRuntime({python:{requirements:[{name:'pypdf',version:'7.1.0',hashes:[sha(wheel)]}]},assets:[{name:'wheelhouse',path:'wheelhouse.zip',format:'zip',bytes:body.length,sha256:sha(body)}]},'http://local.invalid/')}
+ const root=await mkdtemp(join(tmpdir(),'dsh-python-')),name='tabulate-0.9.0-py3-none-any.whl'
+ const wheel=await readFile(new URL('./fixtures/'+name,import.meta.url)),body=zipFiles(new Map([[name,wheel]]))
+ const item={id:'python-fixture',version:'1.0.0',runtime:validateRuntime({python:{requirements:[{name:'tabulate',version:'0.9.0',hashes:[sha(wheel)]}]},assets:[{name:'wheelhouse',path:'wheelhouse.zip',format:'zip',bytes:body.length,sha256:sha(body)}]},'http://local.invalid/')}
  let intent
  try{
  const record=await prepareRuntime({root,item,operationId:'fixture-python',http:{readBoundedUrl:async()=>({body})},basePython:{python,version},beforeMutation:async v=>{intent=v}})
  assert.notEqual(record.python,python)
- assert.equal((await run(record.python,['-I','-c','import pypdf; print(pypdf.__version__)'])).stdout.trim(),'7.1.0')
+ assert.equal((await run(record.python,['-I','-c','import tabulate; print(tabulate.__version__)'])).stdout.trim(),'0.9.0')
  await verifyRuntime(root,item,record);await removeRuntime(root,intent)
  await assert.rejects(()=>readFile(record.directory+'/runtime.json'))
  }finally{await rm(root,{recursive:true,force:true})}

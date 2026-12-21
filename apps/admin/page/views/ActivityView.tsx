@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react"
 import { Activity, ChevronRight, Download, History, Search } from "lucide-react"
-import { Button } from "../../../web/components/ui/button"
-import { Input } from "../../../web/components/ui/input"
-import { Tabs, TabsList, TabsTrigger } from "../../../web/components/ui/tabs"
-import { formatDate } from "../../../web/lib/format"
+import { Button } from "@ui/components/ui/button"
+import { Input } from "@ui/components/ui/input"
+import { Tabs, TabsList, TabsTrigger } from "@ui/components/ui/tabs"
+import { formatDate } from "@ui/lib/format"
 import { type AdminRoute, type AuditRecord, type CapabilityGroup, auditActionLabels } from "../types"
 
 interface ActivityViewProps {
