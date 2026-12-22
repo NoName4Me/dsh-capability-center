@@ -1,7 +1,6 @@
-import { gunzipSync } from 'node:zlib'
 import { ID, VERSION, PACKAGE_NAME, OFFICIAL_PREFIX, sha256 } from '../protocol/index.js'
 import { validateCatalog, validateRuntime, serializableItem, MAX_ARTIFACT_BYTES } from '../protocol/manifest.js'
-import { readZip, safeRelativePath } from '../protocol/archive.js'
+import { parseTarGz, readZip, safeRelativePath } from '../protocol/archive.js'
 import { parseVersion } from '../protocol/semver.js'
 
 export const MAX_UPLOAD_BYTES=128*1024*1024
@@ -14,22 +13,21 @@ const validVersion=v=>typeof v==='string'&&VERSION.test(v)&&parseVersion(v)!==nu
 function json(bytes){if(!bytes||bytes.length>1024*1024)throw Error('缺少或过大的 JSON 声明');return JSON.parse(bytes.toString('utf8'))}
 function portable(path){return safeRelativePath(path)&&path.split('/').every(p=>!/[<>:"|?*]/.test(p)&&!/[. ]$/.test(p)&&!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))}
 function npmFiles(bytes){
- let tar
- try{tar=gunzipSync(bytes,{maxOutputLength:MAX_NPM_UNPACKED_BYTES})}
- catch(error){throw Error(`解压后的 npm 制品超过 ${MAX_NPM_UNPACKED_BYTES/1024/1024} MiB：${error instanceof Error?error.message:String(error)}`)}
+ let entries
+ try{entries=parseTarGz(bytes,{maxUnpackedBytes:MAX_NPM_UNPACKED_BYTES})}
+ catch(error){
+  if(error?.code==='archive-too-large')throw Error(`解压后的 npm 制品超过 ${MAX_NPM_UNPACKED_BYTES/1024/1024} MiB：${error instanceof Error?error.message:String(error)}`)
+  throw error
+ }
  const files=new Map(),names=new Set()
- for(let offset=0;offset+512<=tar.length;){
-  const header=tar.subarray(offset,offset+512);if(header.every(x=>x===0))break
-  const field=(a,b)=>header.subarray(a,b).toString('utf8').split('\0')[0]
-  const name=field(0,100),prefix=field(345,500),path=prefix?prefix+'/'+name:name,raw=field(124,136).trim()
-  if(!/^[0-7]+$/.test(raw))throw Error('无效 tar 长度')
-  const size=parseInt(raw,8),start=offset+512,type=field(156,157)
-  if(!Number.isSafeInteger(size)||start+size>tar.length||!portable(path.replace(/\/$/,''))||!path.startsWith('package/')||!['','0','5'].includes(type))throw Error('不安全 npm 制品：'+path)
+ for(const {path,type,body} of entries){
+  const normalized=path.replace(/\/$/,'')
+  const validRoot=path.startsWith('package/')||(type==='5'&&path==='package')
+  if(!portable(normalized)||!validRoot||!['','0','5'].includes(type))throw Error('不安全 npm 制品：'+path)
   if(type!=='5'){
    if(names.has(path.toLowerCase()))throw Error('npm 制品重复路径')
-   names.add(path.toLowerCase());files.set(path,tar.subarray(start,start+size))
+   names.add(path.toLowerCase());files.set(path,body)
   }
-  offset=start+Math.ceil(size/512)*512
  }
  return files
 }

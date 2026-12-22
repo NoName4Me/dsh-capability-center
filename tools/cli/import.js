@@ -1,15 +1,23 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join, posix, resolve } from 'node:path'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { basename, dirname, join, posix, resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { ID, OFFICIAL_PREFIX, PACKAGE_NAME, VERSION, pluginDescriptor, sha256 } from '../../packages/protocol/index.js'
-import { readCapabilityUpload, readNpmManifest } from '../../packages/publisher/index.js'
-import { readZip, safeRelativePath } from '../../packages/protocol/archive.js'
+import { MAX_NPM_UNPACKED_BYTES, readCapabilityUpload, readNpmManifest } from '../../packages/publisher/index.js'
+import { parseTarGz, readZip, safeRelativePath } from '../../packages/protocol/archive.js'
 import { makeCapabilityZip, zipFiles } from '../../packages/publisher/pack.js'
 import { resolveExternalSource } from './resolve-source.js'
 
 const DEFAULT_DSH_RANGE = '>=0.2.1-rc.2 <1.0.0'
 const DEFAULT_VERSION = '0.1.0'
 const IGNORED_NAMES = new Set(['.git', '.DS_Store', '__MACOSX', 'Thumbs.db'])
+
+function stripArchiveSuffix(filename) {
+  return String(filename ?? '').replace(/\.(?:upload\.zip|tar\.gz|tgz|zip)$/i, '')
+}
+
+function isIgnoredEntryName(name) {
+  return IGNORED_NAMES.has(name) || name.startsWith('._')
+}
 
 function isPortablePath(relPath) {
   return safeRelativePath(relPath) && relPath.split('/').every(
@@ -142,7 +150,7 @@ async function collectDirectoryFiles(rootDir, options = {}) {
     const entries = await readdir(currentDir, { withFileTypes: true })
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
-      if (IGNORED_NAMES.has(entry.name)) continue
+      if (isIgnoredEntryName(entry.name)) continue
       if (!includeNodeModules && entry.name === 'node_modules') continue
       if (entry.isSymbolicLink()) continue
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name
@@ -159,16 +167,54 @@ async function collectDirectoryFiles(rootDir, options = {}) {
   return files
 }
 
-function filterExternalArchiveFiles(rawFiles) {
+function filterExternalArchiveFiles(rawFiles, options = {}) {
+  const { includeNodeModules = false } = options
   const filtered = new Map()
   for (const [rawPath, body] of rawFiles) {
-    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '')
+    const normalized = rawPath.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
     if (!normalized) continue
     const segments = normalized.split('/')
-    if (segments.some(seg => IGNORED_NAMES.has(seg) || seg === 'node_modules')) continue
+    if (segments.some(seg => !seg || seg === '.' || seg === '..')) continue
+    if (segments.some(seg => IGNORED_NAMES.has(seg) || (!includeNodeModules && seg === 'node_modules'))) continue
+    if (segments[segments.length - 1].startsWith('._')) continue
     filtered.set(normalized, body)
   }
   return filtered
+}
+
+function unwrapPackageRoot(files) {
+  if (files.has('package.json')) return { prefix: '', files }
+  const topDirs = new Set([...files.keys()].map(p => (p.includes('/') ? p.slice(0, p.indexOf('/')) : '')))
+  if (topDirs.size === 1) {
+    const [onlyDir] = topDirs
+    if (onlyDir && files.has(`${onlyDir}/package.json`)) {
+      const prefix = `${onlyDir}/`
+      const unwrapped = new Map()
+      for (const [rel, body] of files) {
+        if (rel.startsWith(prefix)) unwrapped.set(rel.slice(prefix.length), body)
+      }
+      return { prefix, files: unwrapped }
+    }
+  }
+  return null
+}
+
+function tryParseJson(bytes) {
+  try {
+    const parsed = JSON.parse(bytes.toString('utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function hasPluginBundledSkill(files) {
+  if (!files) return false
+  for (const rel of files.keys()) {
+    if (rel === 'node_modules' || rel.startsWith('node_modules/')) continue
+    if (/(?:^|\/)SKILL\.md$/i.test(rel)) return true
+  }
+  return false
 }
 
 function locateSkillRoot(files) {
@@ -192,20 +238,8 @@ function locateSkillRoot(files) {
   return { prefix: dirPrefix, skillMdPath: single }
 }
 
-function createUstarHeader(entryPath, size) {
+function createRawTarHeader(name, prefix, size, type = '0') {
   const header = Buffer.alloc(512, 0)
-  const pathBytes = Buffer.from(entryPath, 'utf8')
-  let name = entryPath
-  let prefix = ''
-  if (pathBytes.length > 100) {
-    const splitAt = entryPath.lastIndexOf('/')
-    if (splitAt <= 0) throw new Error(`tar 路径过长：${entryPath}`)
-    prefix = entryPath.slice(0, splitAt)
-    name = entryPath.slice(splitAt + 1)
-    if (Buffer.byteLength(name) > 100 || Buffer.byteLength(prefix) > 155) {
-      throw new Error(`tar 路径超出 ustar 限制：${entryPath}`)
-    }
-  }
   header.write(name, 0, 100, 'utf8')
   header.write('0000644\0', 100, 8, 'ascii')
   header.write('0000000\0', 108, 8, 'ascii')
@@ -213,7 +247,7 @@ function createUstarHeader(entryPath, size) {
   header.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii')
   header.write(`${Math.floor(Date.now() / 1000).toString(8).padStart(11, '0')}\0`, 136, 12, 'ascii')
   header.fill(0x20, 148, 156)
-  header.write('0', 156, 1, 'ascii')
+  header.write(type, 156, 1, 'ascii')
   header.write('ustar\0', 257, 6, 'ascii')
   header.write('00', 263, 2, 'ascii')
   if (prefix) header.write(prefix, 345, 155, 'utf8')
@@ -221,6 +255,41 @@ function createUstarHeader(entryPath, size) {
   for (let i = 0; i < 512; i += 1) checksum += header[i]
   header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
   return header
+}
+
+function createPaxPathEntry(entryPath) {
+  const suffix = ` path=${entryPath}\n`
+  let len = Buffer.byteLength(suffix, 'utf8') + 1
+  while (true) {
+    const record = `${len}${suffix}`
+    const actual = Buffer.byteLength(record, 'utf8')
+    if (actual === len) {
+      const payload = Buffer.from(record, 'utf8')
+      const paxName = `PaxHeader/${posix.basename(entryPath)}`
+      const header = createRawTarHeader(paxName, '', payload.length, 'x')
+      const remainder = payload.length % 512
+      const pad = remainder === 0 ? Buffer.alloc(0) : Buffer.alloc(512 - remainder, 0)
+      return Buffer.concat([header, payload, pad])
+    }
+    len = actual
+  }
+}
+
+function createTarEntryHeaders(entryPath, size) {
+  const pathBytes = Buffer.from(entryPath, 'utf8')
+  if (pathBytes.length <= 100) {
+    return [createRawTarHeader(entryPath, '', size, '0')]
+  }
+  const splitAt = entryPath.lastIndexOf('/')
+  if (splitAt > 0) {
+    const prefix = entryPath.slice(0, splitAt)
+    const name = entryPath.slice(splitAt + 1)
+    if (Buffer.byteLength(name, 'utf8') <= 100 && Buffer.byteLength(prefix, 'utf8') <= 155) {
+      return [createRawTarHeader(name, prefix, size, '0')]
+    }
+  }
+  const fallbackName = `package/${posix.basename(entryPath)}`
+  return [createPaxPathEntry(entryPath), createRawTarHeader(fallbackName, '', size, '0')]
 }
 
 export function packNpmTarballFromFiles(filesMap) {
@@ -232,7 +301,7 @@ export function packNpmTarballFromFiles(filesMap) {
     const lower = entryPath.toLowerCase()
     if (seenLower.has(lower)) throw new Error(`插件包含大小写冲突的重复路径：${relPath}`)
     seenLower.add(lower)
-    chunks.push(createUstarHeader(entryPath, body.length))
+    chunks.push(...createTarEntryHeaders(entryPath, body.length))
     chunks.push(body)
     const remainder = body.length % 512
     if (remainder !== 0) chunks.push(Buffer.alloc(512 - remainder, 0))
@@ -241,7 +310,7 @@ export function packNpmTarballFromFiles(filesMap) {
   return gzipSync(Buffer.concat(chunks))
 }
 
-function extractSkillDefaults(files, sourceName) {
+function extractSkillDefaults(files, sourceName, meta = {}) {
   const located = locateSkillRoot(files)
   if (!located) throw new Error('未在源目录或压缩包中找到 SKILL.md')
   const rawSkillMd = files.get(located.skillMdPath).toString('utf8')
@@ -249,12 +318,13 @@ function extractSkillDefaults(files, sourceName) {
   const rawName = parsed.fields.name || sourceName
   const id = slugifyCapabilityId(rawName)
   const name = (parsed.fields.title ?? parsed.fields.name ?? id).trim() || id
-  const rawVersion = (parsed.fields.version ?? '').trim()
+  const rawVersion = (parsed.fields.version ?? meta.fallbackVersion ?? '').trim()
   const hasUpstreamVersion = Boolean(rawVersion && VERSION.test(rawVersion))
   const version = hasUpstreamVersion ? rawVersion : DEFAULT_VERSION
   const description = (
     parsed.fields.description
     || firstBodyParagraph(parsed.body)
+    || meta.fallbackDescription
     || `${name} 外部导入技能。`
   ).trim()
 
@@ -289,24 +359,16 @@ function extractSkillDefaults(files, sourceName) {
   }
 }
 
-function readTarGzEntries(tgzBytes) {
-  const tar = gunzipSync(tgzBytes)
+function readTarGzEntries(tgzBytes, options = {}) {
+  const { stripPackagePrefix = false } = options
+  const entries = parseTarGz(tgzBytes, { maxUnpackedBytes: MAX_NPM_UNPACKED_BYTES })
   const files = new Map()
-  for (let offset = 0; offset + 512 <= tar.length;) {
-    const header = tar.subarray(offset, offset + 512)
-    if (header.every(x => x === 0)) break
-    const field = (a, b) => header.subarray(a, b).toString('utf8').split('\0')[0]
-    const name = field(0, 100)
-    const prefix = field(345, 500)
-    const path = prefix ? `${prefix}/${name}` : name
-    const rawSize = field(124, 136).trim()
-    const size = /^[0-7]+$/.test(rawSize) ? parseInt(rawSize, 8) : 0
-    const type = field(156, 157)
-    const start = offset + 512
-    if (type !== '5' && path) {
-      files.set(path.replace(/^package\//, ''), tar.subarray(start, start + size))
-    }
-    offset = start + Math.ceil(size / 512) * 512
+  for (const entry of entries) {
+    if (entry.type !== '' && entry.type !== '0') continue
+    const normalized = entry.path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+    if (!normalized || normalized.split('/').some(seg => !seg || seg === '.' || seg === '..')) continue
+    const key = stripPackagePrefix ? normalized.replace(/^package\//, '') : normalized
+    if (key) files.set(key, entry.body)
   }
   return files
 }
@@ -376,11 +438,12 @@ function extractPluginDefaults(manifest, options = {}) {
     packageName: manifest.name ?? null,
     fileCount: files ? files.size : null,
     dependencies: requiredDeps,
+    hasBundledSkill: hasPluginBundledSkill(files),
     autoFixes,
   }
 }
 
-function buildSkillUpload(files, sourceName, options = {}) {
+function buildSkillUpload(files, sourceName, options = {}, meta = {}) {
   const located = locateSkillRoot(files)
   if (!located) throw new Error('未在源目录或压缩包中找到 SKILL.md')
   const rawSkillMd = files.get(located.skillMdPath).toString('utf8')
@@ -391,7 +454,7 @@ function buildSkillUpload(files, sourceName, options = {}) {
     : slugifyCapabilityId(parsed.fields.name || sourceName)
   assertValidCapabilityId(id)
 
-  const version = (options.version ?? parsed.fields.version ?? DEFAULT_VERSION).trim()
+  const version = (options.version ?? parsed.fields.version ?? meta.fallbackVersion ?? DEFAULT_VERSION).trim()
   assertValidVersion(version)
 
   const name = (options.name ?? parsed.fields.title ?? parsed.fields.name ?? id).trim() || id
@@ -399,6 +462,7 @@ function buildSkillUpload(files, sourceName, options = {}) {
     options.description
     || parsed.fields.description
     || firstBodyParagraph(parsed.body)
+    || meta.fallbackDescription
     || `${name} 外部导入技能。`
   ).trim()
   const dshRange = (options.dshRange ?? DEFAULT_DSH_RANGE).trim()
@@ -454,7 +518,7 @@ function buildSkillUpload(files, sourceName, options = {}) {
 
 function buildPluginUploadFromTarball(tarballBytes, options = {}) {
   const manifest = readNpmManifest(tarballBytes)
-  const localeMeta = extractPluginLocaleMeta(readTarGzEntries(tarballBytes))
+  const localeMeta = extractPluginLocaleMeta(readTarGzEntries(tarballBytes, { stripPackagePrefix: true }))
   const overlay = {}
   if (options.id) overlay.id = options.id.trim()
   const resolvedTitle = options.name?.trim() || manifest.capability?.title || manifest.capability?.name || localeMeta.title || manifest.displayName
@@ -474,9 +538,11 @@ function buildPluginUploadFromTarball(tarballBytes, options = {}) {
   return { kind: 'plugin', item, upload, notes: [] }
 }
 
-async function buildPluginUploadFromDir(dirPath, options = {}) {
-  const pkgPath = join(dirPath, 'package.json')
-  const rawPkg = JSON.parse(await readFile(pkgPath, 'utf8'))
+function buildPluginUploadFromFiles(sourceFiles, options = {}) {
+  const files = new Map(sourceFiles)
+  const pkgBytes = files.get('package.json')
+  if (!pkgBytes) throw new Error('插件目录缺少 package.json')
+  const rawPkg = JSON.parse(pkgBytes.toString('utf8'))
   const manifest = structuredClone(rawPkg)
   const notes = []
 
@@ -497,7 +563,6 @@ async function buildPluginUploadFromDir(dirPath, options = {}) {
     manifest.engines = { ...manifest.engines, dsh: options.dshRange.trim() }
   }
 
-  const files = await collectDirectoryFiles(dirPath, { includeNodeModules: true })
   if (!manifest.dsh?.bundle?.patch) {
     if (files.has('cordis.patch.yml')) {
       manifest.dsh = { ...(manifest.dsh ?? {}), bundle: { ...(manifest.dsh?.bundle ?? {}), patch: './cordis.patch.yml' } }
@@ -531,6 +596,11 @@ async function buildPluginUploadFromDir(dirPath, options = {}) {
   return result
 }
 
+async function buildPluginUploadFromDir(dirPath, options = {}) {
+  const files = await collectDirectoryFiles(dirPath, { includeNodeModules: true })
+  return buildPluginUploadFromFiles(files, options)
+}
+
 async function writeUploadResult(built, options = {}) {
   const outPath = resolve(options.out || `${built.item.id}-${built.item.version}.upload.zip`)
   if (!options.dryRun && !options.inMemory) {
@@ -551,6 +621,57 @@ async function writeUploadResult(built, options = {}) {
   }
 }
 
+function prepareFromArchiveFiles(rawFiles, { sourceKind, sourceName, cleanup, rawTarballBytes = null }) {
+  const archiveFiles = filterExternalArchiveFiles(rawFiles, { includeNodeModules: true })
+  const pkgRoot = unwrapPackageRoot(archiveFiles)
+  const pkg = pkgRoot ? tryParseJson(pkgRoot.files.get('package.json')) : null
+  const looksLikePlugin = Boolean(pkg && (pkg.dsh?.bundle?.patch || pkgRoot.files.has('cordis.patch.yml')))
+
+  if (looksLikePlugin) {
+    if (rawTarballBytes && pkgRoot.prefix === 'package/' && pkg.dsh?.bundle?.patch) {
+      const manifest = readNpmManifest(rawTarballBytes)
+      return {
+        sourceKind,
+        alreadyUploadZip: false,
+        isTarball: true,
+        defaults: extractPluginDefaults(manifest, { isDir: false, files: pkgRoot.files }),
+        cleanup,
+        finalize: async finalOpts => writeUploadResult(buildPluginUploadFromTarball(rawTarballBytes, finalOpts), finalOpts),
+      }
+    }
+    return {
+      sourceKind,
+      alreadyUploadZip: false,
+      isTarball: false,
+      defaults: extractPluginDefaults(pkg, { isDir: true, files: pkgRoot.files }),
+      cleanup,
+      finalize: async finalOpts => writeUploadResult(buildPluginUploadFromFiles(pkgRoot.files, finalOpts), finalOpts),
+    }
+  }
+
+  const skillFiles = filterExternalArchiveFiles(rawFiles, { includeNodeModules: false })
+  if (locateSkillRoot(skillFiles)) {
+    const effectiveSourceName = (typeof pkg?.name === 'string' && pkg.name.trim()) ? pkg.name.trim() : sourceName
+    const skillMeta = {
+      fallbackVersion: typeof pkg?.version === 'string' && VERSION.test(pkg.version.trim()) ? pkg.version.trim() : undefined,
+      fallbackDescription: typeof pkg?.description === 'string' && pkg.description.trim() ? pkg.description.trim() : undefined,
+    }
+    return {
+      sourceKind,
+      alreadyUploadZip: false,
+      isTarball: false,
+      defaults: extractSkillDefaults(skillFiles, effectiveSourceName, skillMeta),
+      cleanup,
+      finalize: async finalOpts => writeUploadResult(buildSkillUpload(skillFiles, effectiveSourceName, finalOpts, skillMeta), finalOpts),
+    }
+  }
+
+  if (pkgRoot) {
+    throw new Error('该压缩包包含 package.json，但既不是 DSH 插件（缺少 dsh.bundle.patch / cordis.patch.yml），也不包含 SKILL.md')
+  }
+  throw new Error('无法识别压缩包类型：未找到 SKILL.md（技能）或 package.json（DSH 插件）')
+}
+
 export async function prepareExternalCapability(sourceArg, options = {}) {
   const resolved = await resolveExternalSource(sourceArg, { onStatus: options.onStatus })
   try {
@@ -560,8 +681,8 @@ export async function prepareExternalCapability(sourceArg, options = {}) {
     if (info.isDirectory()) {
       const files = await collectDirectoryFiles(sourcePath, { includeNodeModules: false })
       if (files.has('package.json')) {
-        const pkg = JSON.parse(files.get('package.json').toString('utf8'))
-        const looksLikePlugin = Boolean(pkg.dsh?.bundle?.patch || files.has('cordis.patch.yml'))
+        const pkg = tryParseJson(files.get('package.json'))
+        const looksLikePlugin = Boolean(pkg && (pkg.dsh?.bundle?.patch || files.has('cordis.patch.yml')))
         if (looksLikePlugin) {
           return {
             sourceKind: resolved.sourceKind,
@@ -573,14 +694,18 @@ export async function prepareExternalCapability(sourceArg, options = {}) {
           }
         }
         if (locateSkillRoot(files)) {
-          const sourceName = basename(sourcePath)
+          const sourceName = (typeof pkg?.name === 'string' && pkg.name.trim()) ? pkg.name.trim() : basename(sourcePath)
+          const skillMeta = {
+            fallbackVersion: typeof pkg?.version === 'string' && VERSION.test(pkg.version.trim()) ? pkg.version.trim() : undefined,
+            fallbackDescription: typeof pkg?.description === 'string' && pkg.description.trim() ? pkg.description.trim() : undefined,
+          }
           return {
             sourceKind: resolved.sourceKind,
             alreadyUploadZip: false,
             isTarball: false,
-            defaults: extractSkillDefaults(files, sourceName),
+            defaults: extractSkillDefaults(files, sourceName, skillMeta),
             cleanup: resolved.cleanup,
-            finalize: async finalOpts => writeUploadResult(buildSkillUpload(files, sourceName, finalOpts), finalOpts),
+            finalize: async finalOpts => writeUploadResult(buildSkillUpload(files, sourceName, finalOpts, skillMeta), finalOpts),
           }
         }
         throw new Error('该目录包含 package.json，但既不是 DSH 插件（缺少 dsh.bundle.patch / cordis.patch.yml），也不包含 SKILL.md')
@@ -602,20 +727,19 @@ export async function prepareExternalCapability(sourceArg, options = {}) {
     if (info.isFile()) {
       const lower = sourcePath.toLowerCase()
       const rawBytes = await readFile(sourcePath)
+      const sourceName = stripArchiveSuffix(basename(sourcePath))
       if (lower.endsWith('.tgz') || lower.endsWith('.tar.gz')) {
-        const manifest = readNpmManifest(rawBytes)
         const tarFiles = readTarGzEntries(rawBytes)
-        return {
+        return prepareFromArchiveFiles(tarFiles, {
           sourceKind: resolved.sourceKind,
-          alreadyUploadZip: false,
-          isTarball: true,
-          defaults: extractPluginDefaults(manifest, { isDir: false, files: tarFiles }),
+          sourceName,
           cleanup: resolved.cleanup,
-          finalize: async finalOpts => writeUploadResult(buildPluginUploadFromTarball(rawBytes, finalOpts), finalOpts),
-        }
+          rawTarballBytes: rawBytes,
+        })
       }
       if (lower.endsWith('.zip')) {
-        const zipEntries = filterExternalArchiveFiles(readZip(rawBytes))
+        const rawZipFiles = readZip(rawBytes)
+        const zipEntries = filterExternalArchiveFiles(rawZipFiles)
         if (zipEntries.has('capability.json')) {
           const parsed = readCapabilityUpload(rawBytes)
           return {
@@ -655,17 +779,13 @@ export async function prepareExternalCapability(sourceArg, options = {}) {
             }),
           }
         }
-        const sourceName = basename(sourcePath, extname(sourcePath))
-        return {
+        return prepareFromArchiveFiles(rawZipFiles, {
           sourceKind: resolved.sourceKind,
-          alreadyUploadZip: false,
-          isTarball: false,
-          defaults: extractSkillDefaults(zipEntries, sourceName),
+          sourceName,
           cleanup: resolved.cleanup,
-          finalize: async finalOpts => writeUploadResult(buildSkillUpload(zipEntries, sourceName, finalOpts), finalOpts),
-        }
+        })
       }
-      throw new Error(`不支持的文件格式：${basename(sourcePath)}（仅支持目录、.zip 技能包或 .tgz/.tar.gz 插件包）`)
+      throw new Error(`不支持的文件格式：${basename(sourcePath)}（仅支持目录、.zip 技能/插件包或 .tgz/.tar.gz 压缩包）`)
     }
 
     throw new Error(`不支持的源路径类型：${sourcePath}`)

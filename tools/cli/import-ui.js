@@ -144,8 +144,8 @@ const HTML_PAGE = `<!doctype html>
     <div id="pane-file">
       <label class="dropzone" id="dropzone">
         <input id="file-input" type="file" accept=".zip,.tgz,.gz" class="hidden" />
-        <strong>点击选择或将外网技能 .zip / 插件 .tgz 拖入此处</strong>
-        <span>自动识别技能目录结构与插件包；单文件上限 128 MiB</span>
+        <strong>点击选择或将外部技能 / 插件压缩包（.zip / .tgz / .tar.gz）拖入此处</strong>
+        <span>自动识别技能、插件及自带技能的插件；单文件上限 128 MiB</span>
       </label>
     </div>
 
@@ -273,6 +273,9 @@ const HTML_PAGE = `<!doctype html>
     if (isPlugin) {
       rows.push(['npm 包名', current.defaults.packageName || '-']);
       rows.push(['分类', cat === 'mcp' ? 'MCP 工具插件 (mcp)' : '常规插件']);
+      if (current.defaults.hasBundledSkill) {
+        rows.push(['内置技能', '检测到 SKILL.md（随插件一并打包）']);
+      }
       if (current.defaults.dependencies?.length) {
         rows.push(['内联依赖', current.defaults.dependencies.join(', ')]);
       }
@@ -660,7 +663,7 @@ function tryOpenBrowser(url) {
 export async function startImportUi(options = {}) {
   const { url, close } = await createImportUiServer(options)
   console.log(`\n◆ DSH 外部能力导入工作台已启动：${url}`)
-  console.log('  支持拖拽外部技能 .zip / 插件 .tgz，或输入 npm 包名 / URL / GitHub 链接。')
+  console.log('  支持拖拽外部技能 / 插件压缩包（.zip / .tgz / .tar.gz），或输入 npm 包名 / URL / GitHub 链接。')
   console.log('  按 Ctrl+C 退出。\n')
   if (!options.noOpen) tryOpenBrowser(url)
   const shutdown = () => {

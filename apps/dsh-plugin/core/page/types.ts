@@ -24,6 +24,7 @@ export interface Capability {
   type: CapabilityType
   category?: "mcp"
   description: string
+  changelog?: string
   hidden?: boolean
   trialAvailable?: boolean
   trial?: { prompt?: string }
@@ -51,6 +52,7 @@ export interface LocalState {
   legacy?: boolean
   preexisting?: boolean
   dependencyOwners?: string[]
+  hasClient?: boolean
 }
 
 export interface Operation {
@@ -62,6 +64,7 @@ export interface Operation {
   logs?: { message: string }[]
   terminal: boolean
   activation?: string
+  output?: Record<string, unknown>
   error?: string | null
 }
 
@@ -69,12 +72,21 @@ export interface UpdateSummary {
   unread?: string[]
   revoked?: { id: string; version: string }[]
   items?: Record<string, { latestVersion: string }>
-  core?: { updateAvailable: boolean; latestVersion: string | null; activeVersion: string; pendingVersion: string | null }
+  core?: {
+    updateAvailable: boolean
+    latestVersion: string | null
+    activeVersion: string
+    bootstrapVersion?: string | null
+    pendingVersion: string | null
+    updateKind?: "core" | "bootstrap" | null
+    downloadUrl?: string | null
+  }
   stale?: boolean
 }
 
 export interface CoreStatus {
   activeVersion?: string | null
+  bootstrapVersion?: string | null
   version?: string | null
   pending?: { version: string } | null
   refreshBridge?: RefreshBridge
@@ -85,6 +97,8 @@ export interface CoreCheck {
   updateAvailable: boolean
   currentVersion: string
   latestVersion: string | null
+  updateKind?: "core" | "bootstrap" | null
+  downloadUrl?: string | null
 }
 
 export interface RefreshBridge {
@@ -92,9 +106,22 @@ export interface RefreshBridge {
   overlay?: boolean
   coreActivation?: boolean
   nativeRestart?: boolean
+  clientLiveSync?: boolean
 }
 
-export type RequiredRefreshBridge = Pick<RefreshBridge, "reload" | "coreActivation" | "nativeRestart">
+export type RequiredRefreshBridge = Pick<RefreshBridge, "reload" | "coreActivation" | "nativeRestart" | "clientLiveSync">
+
+export interface ClientSyncFailure {
+  id: string
+  message: string
+}
+
+export interface ClientSyncState {
+  desktopShell: boolean
+  liveSyncSupported: boolean
+  syncing: boolean
+  failures: ClientSyncFailure[]
+}
 
 export interface StatusPayload {
   updates?: UpdateSummary
@@ -204,6 +231,10 @@ export const UPDATES_CHANGED = "dsh-cc/updates-changed"
 export const CONFIGURABLE_PLUGINS = "dsh-cc/configurable-plugins"
 export const GET_CONFIGURABLE_PLUGINS = "dsh-cc/get-configurable-plugins"
 export const OPEN_PLUGIN_CONFIG = "dsh-cc/open-plugin-config"
+export const CLIENT_SYNC_STATE = "dsh-cc/client-sync-state"
+export const GET_CLIENT_SYNC_STATE = "dsh-cc/get-client-sync-state"
+export const RETRY_CLIENT_SYNC = "dsh-cc/retry-client-sync"
+export const PLUGIN_REFRESH_CLEARED = "dsh-cc/plugin-refresh-cleared"
 export const DRAFT_ACK_TIMEOUT_MS = 16_000
 
 export const typeLabels: Record<CapabilityType, string> = {
@@ -225,5 +256,5 @@ export const baseTypeFilters: { value: TypeFilter; label: string }[] = [
 export const statusFilters: { value: Exclude<StatusFilter, "all">; label: string }[] = [
   { value: "installed", label: "已安装" },
   { value: "new", label: "上新" },
-  { value: "updates", label: "待处理" },
+  { value: "updates", label: "新版本" },
 ]

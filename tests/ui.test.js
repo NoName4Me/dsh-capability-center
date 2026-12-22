@@ -158,7 +158,7 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
     ['slots', 'sessions', 'workspaces', 'conversation', 'uiWorkspace'],
   )
   const registered = []
-  const ctx = {
+  const ctx = new Proxy({
     get(name) {
       return services[name]
     },
@@ -177,7 +177,14 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
         return () => undefined
       },
     },
-  }
+  }, {
+    get(target, prop, receiver) {
+      if (prop === 'modules') {
+        throw new Error('cannot get property "modules" without inject')
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
   loaded.apply(ctx)
   const main = registered.find(value => value.options.name === 'main')
   const sidebar = registered.find(value => value.options.name === 'sidebar.panellist')
@@ -300,6 +307,48 @@ test('client bridge creates a fresh DSH chat with a prefilled prompt and never s
   assert.equal(browserWindow.location.reloads, 1)
   const desktopToast = overlay.component()
   assert.match(desktopToast.children[0].children[0], /请退出并重新打开 DSH 后生效/u)
+  assert.ok(source.posted.some(entry => entry.message?.type === 'dsh-cc/plugin-refresh-cleared' && entry.message.itemId === 'offline-ocr'))
+
+  let syncSnapshot = { syncing: false, failures: [{ id: 'dsh-cc-drawio', message: 'bundle load failed' }] }
+  let retryCount = 0
+  const syncSubscribers = new Set()
+  services.modules = {
+    entries: {
+      state: {
+        getSnapshot: () => syncSnapshot,
+        subscribe(listener) {
+          syncSubscribers.add(listener)
+          return () => syncSubscribers.delete(listener)
+        },
+      },
+      async retry() {
+        retryCount += 1
+        syncSnapshot = { syncing: false, failures: [] }
+      },
+    },
+  }
+  await listeners.get('message')({
+    origin: 'https://dsh.local',
+    source,
+    data: { type: 'dsh-cc/get-client-sync-state', origin: 'https://dsh.local' },
+  })
+  const syncBefore = source.posted.at(-1).message
+  assert.equal(syncBefore.type, 'dsh-cc/client-sync-state')
+  assert.equal(syncBefore.desktopShell, true)
+  assert.equal(syncBefore.liveSyncSupported, true)
+  assert.equal(syncBefore.failures.length, 1)
+  assert.equal(syncBefore.failures[0].id, 'dsh-cc-drawio')
+
+  await listeners.get('message')({
+    origin: 'https://dsh.local',
+    source,
+    data: { type: 'dsh-cc/retry-client-sync', origin: 'https://dsh.local' },
+  })
+  await new Promise(resolveWait => setTimeout(resolveWait, 20))
+  assert.equal(retryCount, 1)
+  const syncAfter = source.posted.at(-1).message
+  assert.equal(syncAfter.type, 'dsh-cc/client-sync-state')
+  assert.deepEqual(syncAfter.failures, [])
 
   for (const cleanup of cleanups.reverse()) await cleanup?.()
 })
@@ -349,16 +398,18 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(tooltip, /TooltipPrimitive\.Portal/u)
   assert.match(app, /检查与修复/u)
   assert.match(app, /卸载/u)
-  assert.match(app, /核心 \$\{corePending\} 已暂存/u)
-  assert.match(app, /刷新生效/u)
+  assert.match(app, /发现能力中心新版本 v\$\{coreCheck\.latestVersion\}/u)
+  assert.match(app, /立即更新/u)
   assert.match(app, /\/api\/core\/activate/u)
+  assert.match(app, /\/api\/center\/check/u)
+  assert.match(app, /\/api\/center\/upgrade-bootstrap/u)
   assert.match(app, /refreshBridge\.coreActivation/u)
   assert.match(app, /refreshBridge\.reload/u)
   assert.match(app, /已生效，请手动刷新页面/u)
   assert.match(app, /\/api\/config/u)
   assert.match(app, /category !== "mcp"/u)
   assert.match(app, /已是最新版本/u)
-  assert.match(app, /目录没有兼容的核心版本/u)
+  assert.match(app, /目录没有兼容当前环境的版本/u)
   assert.match(app, /trialAvailable !== false/u)
   assert.match(app, /label: "已启用"/u)
   assert.match(app, /label: "已停用"/u)
@@ -402,8 +453,8 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(client, /UPDATE_CHECK_INTERVAL_MS/u)
   assert.match(app, /PLUGIN_REFRESH_KEY/u)
   assert.match(app, /刷新页面生效/u)
-  assert.match(app, /refreshBridge\.reload\s*\n?\s*&& operation\.status/u)
-  assert.match(app, /JSON\.stringify\(\{ version: pending\.version \}\)/u)
+  assert.match(app, /needsClientRefresh && refreshBridge\.reload/u)
+  assert.match(app, /JSON\.stringify\(\{ version: targetVersion \}\)/u)
   assert.match(client, /refresh-state\?itemId=/u)
   assert.match(client, /background:\s*'#d92d20'/u)
   assert.match(css, /--primary:/u)
@@ -466,6 +517,23 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(app, /\/dsh-cc\/api\/profile\/restore/u)
   assert.match(app, /已暂停剩余 \$\{remaining\} 项更新/u)
   assert.match(app, /AGENTS_RUNNING/u)
+  assert.match(app, /dsh-cc\/client-sync-state/u)
+  assert.match(app, /重试热加载/u)
+  assert.match(app, /立即重启 DSH/u)
+  assert.match(app, /min-h-0 flex-1 space-y-4 overflow-y-auto/u)
+  assert.doesNotMatch(app, /能力中心核心/u)
+  assert.doesNotMatch(app, /待处理/u)
+  assert.doesNotMatch(app, /目录动态/u)
+  assert.match(app, /label: "新版本"/u)
+  assert.match(app, /有新版本，点击更新/u)
+  assert.match(app, /showInstalledDot/u)
+  assert.match(app, /selected\.changelog/u)
+  assert.match(app, /维护与诊断/u)
+  assert.match(app, /按清单恢复能力/u)
+  assert.doesNotMatch(app, /window\.confirm/u)
+  assert.match(css, /::-webkit-search-cancel-button/u)
+  assert.match(client, /dsh-cc\/client-sync-state/u)
+  assert.match(client, /dsh-cc\/retry-client-sync/u)
 
   const fallbackHtml = await readFile(join(root, 'apps', 'dsh-plugin', 'bootstrap', 'page', 'fallback.html'), 'utf8')
   assert.doesNotMatch(fallbackHtml, /<style/iu)

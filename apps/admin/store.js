@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { canonical, sha256, signedCatalog, ID, VERSION } from '../../packages/protocol/index.js'
+import { patchTarGzFiles } from '../../packages/protocol/archive.js'
 import { readNpmManifest } from '../../packages/publisher/index.js'
-import { validateCatalog } from '../../packages/protocol/manifest.js'
+import { normalizeServerUrl, validateCatalog } from '../../packages/protocol/manifest.js'
 import { validateGraph } from '../../packages/protocol/graph.js'
 import { compareVersions } from '../../packages/protocol/semver.js'
 
@@ -57,8 +58,11 @@ function writeReleaseFile(path, bytes) {
 }
 
 export class Store {
-  constructor(root,{privateKey}={}) {
+  constructor(root,{privateKey,catalogUrl}={}) {
     this.root=root; this.privateKey=privateKey
+    const trimmedUrl=typeof catalogUrl==='string'?catalogUrl.trim():''
+    this.catalogUrl=trimmedUrl?normalizeServerUrl(trimmedUrl):undefined
+    this._bootstrapCache=new Map()
     mkdirSync(join(root,'packages'),{recursive:true})
     mkdirSync(join(root,'uploads'),{recursive:true})
     mkdirSync(join(root,'bootstrap'),{recursive:true})
@@ -252,6 +256,7 @@ export class Store {
       return {name:filename,version:manifest.version,bytes:bytes.length,sha256:digest,alreadyExists:true}
     }
     writeReleaseFile(target,bytes)
+    this._bootstrapCache.delete(filename)
     this.audit('upload-bootstrap','dsh-cc-bootstrap',manifest.version)
     return {name:filename,version:manifest.version,bytes:bytes.length,sha256:digest}
   }
@@ -777,11 +782,32 @@ export class Store {
   platformPackageMeta(name){
     if(!PLATFORM_PACKAGE.test(name))return undefined
     const filePath=join(this.root,'bootstrap',name)
+    let stats
     try{
-      const stats=statSync(filePath)
+      stats=statSync(filePath)
       if(!stats.isFile())return undefined
-      return { filePath, bytes: stats.size, mtimeMs: stats.mtimeMs }
     }catch{return undefined}
+    if(!this.catalogUrl){
+      return { filePath, bytes: stats.size, mtimeMs: stats.mtimeMs }
+    }
+    const cached=this._bootstrapCache.get(name)
+    if(cached&&cached.mtimeMs===stats.mtimeMs&&cached.sourceSize===stats.size&&cached.catalogUrl===this.catalogUrl){
+      return { filePath, body: cached.body, bytes: cached.bytes, sha256: cached.sha256, mtimeMs: stats.mtimeMs }
+    }
+    const raw=readFileSync(filePath)
+    const configBytes=Buffer.from(`${JSON.stringify({ catalogUrl: this.catalogUrl })}\n`,'utf8')
+    const body=patchTarGzFiles(raw,new Map([['package/catalog-config.json',configBytes]]))
+    const digest=sha256(body)
+    if(this._bootstrapCache.size>=16)this._bootstrapCache.clear()
+    this._bootstrapCache.set(name,{
+      mtimeMs: stats.mtimeMs,
+      sourceSize: stats.size,
+      catalogUrl: this.catalogUrl,
+      body,
+      bytes: body.byteLength,
+      sha256: digest,
+    })
+    return { filePath, body, bytes: body.byteLength, sha256: digest, mtimeMs: stats.mtimeMs }
   }
   verifyIntegrity(){
     const rows = this.db.prepare('SELECT id, version, state, item FROM versions').all()
@@ -838,21 +864,16 @@ export class Store {
       .map(name=>{
         const match=PLATFORM_PACKAGE.exec(name)
         if(!match)return null
-        const path=join(this.root,'bootstrap',name)
-        const stats=statSync(path)
-        if(!stats.isFile())return null
-        return {name,version:match[1],bytes:stats.size,modified:stats.mtime.toISOString()}
+        const meta=this.platformPackageMeta(name)
+        if(!meta)return null
+        return {name,version:match[1],bytes:meta.bytes,modified:new Date(meta.mtimeMs).toISOString()}
       })
       .filter(Boolean)
       .sort((a,b)=>compareVersions(b.version,a.version))
   }
   platformPackage(name){
-    if(!PLATFORM_PACKAGE.test(name))return undefined
-    const path=join(this.root,'bootstrap',name)
-    try{
-      const stats=statSync(path)
-      if(!stats.isFile())return undefined
-      return readFileSync(path)
-    }catch{return undefined}
+    const meta=this.platformPackageMeta(name)
+    if(!meta)return undefined
+    return meta.body??readFileSync(meta.filePath)
   }
 }

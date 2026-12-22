@@ -536,7 +536,7 @@ async function main() {
       await seedDevelopmentCatalog({ adminUrl: distributionUrl, token: adminToken, runChild, home })
       if (shuttingDown) return
     }
-    const bootstrapDownloadUrl = distribution ? `${distributionUrl}bootstrap/${bootstrapFilename}` : null
+    const bootstrapDownloadUrl = distribution ? `${distributionUrl}bootstrap/dsh-cc-bootstrap.tgz` : null
     await writeFile(runtimeInfoPath,JSON.stringify({
       adminUrl:distributionUrl,
       catalogUrl:distributionUrl,

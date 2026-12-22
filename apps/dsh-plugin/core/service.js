@@ -6,10 +6,12 @@ import {
   rename,
   rm,
   stat,
+  writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { readJson } from './lib/atomic.js'
+import { parseTarGz } from '../../../packages/protocol/archive.js'
 import { planCapabilities, validateGraph } from '../../../packages/protocol/graph.js'
 import {
   CapabilityError,
@@ -19,7 +21,7 @@ import {
   serializableItem,
   validateCatalog,
 } from '../../../packages/protocol/manifest.js'
-import { compareVersions } from '../../../packages/protocol/semver.js'
+import { compareVersions, satisfies } from '../../../packages/protocol/semver.js'
 import { LocalLedger } from './lib/ledger.js'
 import { CatalogSync } from './lib/catalog-sync.js'
 import { prepareRuntime, removeRuntime } from './lib/runtime.js'
@@ -124,6 +126,19 @@ function skillName(raw) {
   }
 }
 
+function inspectPluginHasClient(bytes) {
+  try {
+    const entries = parseTarGz(bytes)
+    const manifestEntry = entries.find(entry => entry.path.replace(/^\.\//u, '') === 'package/package.json')
+    if (!manifestEntry) return undefined
+    const pkg = JSON.parse(manifestEntry.body.toString('utf8'))
+    const client = pkg?.dsh?.client
+    return Boolean(client && typeof client === 'object' && client.platform === 'web')
+  } catch {
+    return undefined
+  }
+}
+
 export class CoreService {
   constructor(ctx, runtime) {
     this.ctx = ctx
@@ -139,6 +154,7 @@ export class CoreService {
       hostVersion: this.hostEnv.version,
     })
     this.coreUpdateCache = new Map()
+    this.bootstrapUpdateCache = new Map()
     this.syncTimer = undefined
     this.operations = new Map()
     this.operationListeners = new Map()
@@ -305,6 +321,47 @@ export class CoreService {
 
   pluginManager() {
     return this.ctx.pluginManager ?? this.ctx.get?.('pluginManager')
+  }
+
+  clientModules() {
+    try {
+      if (typeof this.ctx.get === 'function') return this.ctx.get('clientModules')
+      return this.ctx.clientModules
+    } catch {
+      return undefined
+    }
+  }
+
+  async hostSupportsClientLiveSync() {
+    const manager = this.pluginManager()
+    if (typeof manager?.listPlugins !== 'function') return false
+    try {
+      const plugins = await manager.listPlugins()
+      if (!Array.isArray(plugins)) return false
+      return plugins.some(entry => (
+        (entry?.moduleName === '@deepseek-ai/dsh-client-hmr'
+          || entry?.name === '@deepseek-ai/dsh-client-hmr'
+          || entry?.patchId === 'client-hmr'
+          || entry?.id === 'client-hmr')
+        && entry?.enabled !== false
+        && entry?.fiberPhase === 'active'
+      ))
+    } catch {
+      return false
+    }
+  }
+
+  pluginHasClientBundle(packageName, entry) {
+    const modules = this.clientModules()
+    if (typeof packageName === 'string' && packageName !== '' && typeof modules?.clientPath === 'function') {
+      try {
+        return typeof modules.clientPath(packageName) === 'string'
+      } catch {
+        // Fall through to manifest inspection recorded in ledger.
+      }
+    }
+    if (typeof entry?.bundle?.hasClient === 'boolean') return entry.bundle.hasClient
+    return undefined
   }
 
   llm() {
@@ -510,7 +567,7 @@ export class CoreService {
     return await this.inspect(target)
   }
 
-  async inspect(serverUrl) {
+  async inspect(serverUrl, { force = false } = {}) {
     await this.configureCatalog(serverUrl)
     let online
     let onlineError
@@ -525,7 +582,7 @@ export class CoreService {
     const snapshot=await this.catalogSync.snapshot(serverUrl)
     const effectiveOnline = online ?? snapshot.catalog
     const catalog = this.mergedCatalog(effectiveOnline)
-    const summary=await this.updateSummary(serverUrl,{force:false,configure:false})
+    const summary=await this.updateSummary(serverUrl,{force,configure:false})
     const versionsById = new Map()
     const revokedKeys = new Set((effectiveOnline?.revocations ?? []).map(r => `${r.id}@${r.version}`))
     for (const candidate of effectiveOnline?.versions ?? []) {
@@ -541,6 +598,7 @@ export class CoreService {
     for (const item of catalog.items) {
       localStates[item.id] = await this.quickState(item, this.ledger.get(item.id))
     }
+    const clientLiveSync = await this.hostSupportsClientLiveSync()
     const downloads = online !== undefined
       ? await this.catalogSync.downloadStats(serverUrl).catch(() => ({}))
       : {}
@@ -553,7 +611,10 @@ export class CoreService {
       recoveryRequired: this.recoveryRequired,
       recoveryMessages: this.recoveryMessages,
       legacyManagerEnabled: this.legacyManagerEnabled,
-      refreshBridge: this.runtime.refreshBridge,
+      refreshBridge: {
+        ...(this.runtime.refreshBridge ?? {}),
+        clientLiveSync,
+      },
       host: this.hostEnv,
       core: {
         version: this.version,
@@ -612,6 +673,9 @@ export class CoreService {
           ? '已停用，等待重启后旧运行态退出'
           : '已停用，安装文件保留')
         : health.detail
+    const hasClient = item.type === 'plugin'
+      ? this.pluginHasClientBundle(item.install?.packageName ?? entry.manifest?.install?.packageName, entry)
+      : false
     return {
       installed: true,
       enabled,
@@ -629,6 +693,7 @@ export class CoreService {
       dependencyOwners: entry.dependencyOwners ?? [],
       rootInstalled: entry.rootInstalled === true,
       latestHealth: health,
+      ...(typeof hasClient === 'boolean' ? { hasClient } : {}),
     }
   }
 
@@ -1276,14 +1341,52 @@ export class CoreService {
       await this.ledger.commit(operation.id)
       await this.syncAllSkills()
       await rm(join(this.dataRoot, 'rollback', operation.id), { recursive: true, force: true })
+      const pluginItems = plan.order.filter(item => item.type === 'plugin')
+      const clientLiveSync = pluginItems.length > 0
+        ? await this.hostSupportsClientLiveSync().catch(() => false)
+        : false
+      const clientPackages = []
+      let hasClient = pluginItems.length > 0 ? false : undefined
+      for (const item of pluginItems) {
+        const packageName = item.install?.packageName
+        let detected
+        try {
+          detected = this.pluginHasClientBundle(packageName, this.ledger.get(item.id))
+        } catch {
+          detected = undefined
+        }
+        if (detected === true) {
+          hasClient = true
+          if (typeof packageName === 'string' && packageName !== '') clientPackages.push(packageName)
+        } else if (detected === undefined && hasClient === false) {
+          hasClient = undefined
+        }
+      }
+      const requiresClientRefresh = Boolean(
+        !restartRequired
+        && pluginItems.length > 0
+        && hasClient !== false
+        && !clientLiveSync,
+      )
       return {
         status: restartRequired ? 'restart-required' : 'ready',
         phase: restartRequired ? '已安装，等待重启' : '安装完成',
         activation: restartRequired ? 'restart-required' : 'applied',
-        output: { installed: plan.order.map(item => item.id), action },
+        output: {
+          installed: plan.order.map(item => item.id),
+          action,
+          ...(pluginItems.length > 0 ? {
+            clientLiveSync,
+            requiresClientRefresh,
+            clientPackages,
+            ...(typeof hasClient === 'boolean' ? { hasClient } : {}),
+          } : {}),
+        },
         log: restartRequired
           ? '制品与账本已提交；部分插件需要重启 DSH 后才会注册运行态。'
-          : '全部制品已校验，安装账本已原子提交，自动检查通过。',
+          : (pluginItems.length > 0 && clientLiveSync && hasClient !== false)
+            ? '全部制品已校验，安装账本已原子提交；DSH 已通过客户端热同步自动加载界面，无需刷新或重启。'
+            : '全部制品已校验，安装账本已原子提交，自动检查通过。',
       }
     } catch (error) {
       if (error?.simulatedCrash === true) {
@@ -1438,6 +1541,7 @@ export class CoreService {
         targetVersion: item.version,
         beforeVersion: old?.version ?? null,
       })
+      const hasClient = inspectPluginHasClient(bytes)
       const result = await manager.installBundle(artifact, this.pluginInstallOptions(enabled))
       if (!['applied', 'restart-required', 'overridden'].includes(result?.application)) {
         throw new CapabilityError('plugin-install-failed',
@@ -1466,7 +1570,11 @@ export class CoreService {
             detail: result.application === 'restart-required' ? '插件已保存，等待重启' : '等待自动检查',
           },
           lastOperation: `install:${operation.id}`,
-          bundle: { application: result.application, restartReason: result.restartReason ?? null },
+          bundle: {
+            application: result.application,
+            restartReason: result.restartReason ?? null,
+            ...(typeof hasClient === 'boolean' ? { hasClient } : {}),
+          },
         },
       }
     }
@@ -2000,17 +2108,245 @@ export class CoreService {
     }
   }
 
+  async currentBootstrapVersion() {
+    if (typeof this.runtime.bootstrapVersion === 'string' && VERSION_PATTERN.test(this.runtime.bootstrapVersion)) {
+      return this.runtime.bootstrapVersion
+    }
+    const manager = this.pluginManager()
+    if (typeof manager?.listBundles === 'function') {
+      try {
+        const bundles = await manager.listBundles()
+        const match = Array.isArray(bundles)
+          ? bundles.find(candidate => candidate?.name === 'dsh-cc-bootstrap' && candidate?.installed === true)
+          : undefined
+        if (typeof match?.version === 'string' && VERSION_PATTERN.test(match.version)) {
+          return match.version
+        }
+      } catch {
+        // Ignore host listing errors when probing bootstrap version.
+      }
+    }
+    return null
+  }
+
+  async checkBootstrapUpdate(serverUrl, { force = false } = {}) {
+    if (typeof serverUrl !== 'string' || serverUrl.trim() === '') return null
+    if (typeof this.runtime.http?.readBoundedUrl !== 'function') return null
+    const currentVersion = await this.currentBootstrapVersion()
+    const source = normalizeServerUrl(serverUrl)
+    let cached = this.bootstrapUpdateCache.get(source)
+    if (force || !cached || Date.now() - cached.at > 15 * 60_000) {
+      try {
+        const indexUrl = new URL('bootstrap-index.json', source)
+        const response = await this.runtime.http.readBoundedUrl(indexUrl, {
+          timeoutMs: 10_000,
+          maxBytes: 256 * 1024,
+          headers: { accept: 'application/json' },
+        })
+        const parsed = JSON.parse(response.body.toString('utf8'))
+        const packages = Array.isArray(parsed?.packages) ? parsed.packages : []
+        const latest = packages
+          .filter(pkg => (
+            pkg && typeof pkg === 'object'
+            && typeof pkg.name === 'string'
+            && /^dsh-cc-bootstrap-[0-9A-Za-z.-]+\.tgz$/u.test(pkg.name)
+            && typeof pkg.version === 'string'
+            && VERSION_PATTERN.test(pkg.version)
+            && Number.isSafeInteger(pkg.bytes) && pkg.bytes > 0
+          ))
+          .sort((left, right) => compareVersions(right.version, left.version))[0] ?? null
+        cached = { at: Date.now(), value: latest }
+        if (this.bootstrapUpdateCache.size >= MAX_CORE_UPDATE_CACHE && !this.bootstrapUpdateCache.has(source)) {
+          this.bootstrapUpdateCache.delete(this.bootstrapUpdateCache.keys().next().value)
+        }
+        this.bootstrapUpdateCache.set(source, cached)
+      } catch {
+        // Retain last confirmed bootstrap package metadata.
+      }
+    }
+    const latest = cached?.value ?? null
+    const latestVersion = latest?.version ?? null
+    const updateAvailable = Boolean(
+      latestVersion !== null
+      && currentVersion !== null
+      && compareVersions(latestVersion, currentVersion) > 0,
+    )
+    return {
+      currentVersion,
+      latestVersion,
+      updateAvailable,
+      packageName: latest?.name ?? null,
+      bytes: latest?.bytes ?? null,
+      downloadUrl: latest ? new URL(`bootstrap/${latest.name}`, source).href : null,
+    }
+  }
+
+  async checkCenterUpdate(serverUrl, { force = true } = {}) {
+    const localCore = typeof this.runtime.coreStatus === 'function'
+      ? await this.runtime.coreStatus()
+      : await this.coreStatus()
+    const activeVersion = localCore.activeVersion ?? this.version
+    const pendingVersion = localCore.pending?.version ?? null
+    const source = typeof serverUrl === 'string' && serverUrl.trim() !== ''
+      ? normalizeServerUrl(serverUrl)
+      : ''
+    let coreResult = null
+    let coreError = null
+    if (source !== '' && typeof this.runtime.coreCheck === 'function') {
+      let cached = this.coreUpdateCache.get(source)
+      if (force || !cached || Date.now() - cached.at > 15 * 60_000) {
+        try {
+          cached = { at: Date.now(), value: await this.runtime.coreCheck(source) }
+          if (this.coreUpdateCache.size >= MAX_CORE_UPDATE_CACHE && !this.coreUpdateCache.has(source)) {
+            this.coreUpdateCache.delete(this.coreUpdateCache.keys().next().value)
+          }
+          this.coreUpdateCache.set(source, cached)
+        } catch (error) {
+          coreError = error
+        }
+      }
+      coreResult = cached?.value ?? null
+    }
+    const bootstrapResult = source !== ''
+      ? await this.checkBootstrapUpdate(source, { force })
+      : null
+    if (coreError !== null && coreResult === null && bootstrapResult?.latestVersion === null) {
+      throw coreError
+    }
+    const coreLatest = coreResult?.latestVersion ?? null
+    const coreUpdateAvailable = coreLatest !== null && compareVersions(coreLatest, activeVersion) > 0
+    const bootstrapLatest = bootstrapResult?.latestVersion ?? null
+    const bootstrapUpdateAvailable = bootstrapResult?.updateAvailable === true
+    let updateKind = null
+    let latestVersion = coreLatest
+    let updateAvailable = false
+    if (bootstrapUpdateAvailable && (!coreUpdateAvailable || compareVersions(bootstrapLatest, coreLatest) >= 0)) {
+      updateKind = 'bootstrap'
+      latestVersion = bootstrapLatest
+      updateAvailable = true
+    } else if (coreUpdateAvailable) {
+      updateKind = 'core'
+      latestVersion = coreLatest
+      updateAvailable = true
+    } else if (bootstrapLatest !== null && (latestVersion === null || compareVersions(bootstrapLatest, latestVersion) > 0)) {
+      latestVersion = bootstrapLatest
+    }
+    return {
+      currentVersion: activeVersion,
+      activeVersion,
+      bootstrapVersion: bootstrapResult?.currentVersion ?? localCore.bootstrapVersion ?? null,
+      pendingVersion,
+      latestVersion,
+      updateAvailable,
+      updateKind,
+      downloadUrl: updateKind === 'bootstrap' ? (bootstrapResult?.downloadUrl ?? null) : null,
+      core: coreResult,
+      bootstrap: bootstrapResult,
+    }
+  }
+
+  async prepareBootstrapUpgrade(serverUrl, expectedVersion) {
+    if (this.disposed || !this.acceptingWork) {
+      throw Object.assign(new CapabilityError('disposed', '能力中心正在关闭或切换。'), { status: 409 })
+    }
+    if (this.hasPendingActions()) {
+      throw Object.assign(new CapabilityError('busy', '请等待当前能力安装或更新完成后再更新能力中心。'), { status: 409 })
+    }
+    this.assertNoRunningAgents({ actionLabel: '更新能力中心' })
+    const manager = this.pluginManager()
+    if (typeof manager?.removeBundle !== 'function' || typeof manager?.installBundle !== 'function') {
+      throw Object.assign(
+        new CapabilityError('dsh-capability-missing', '当前 DSH 未提供插件更新接口，请在 DSH 插件页粘贴能力中心地址更新。'),
+        { status: 501 },
+      )
+    }
+    const info = await this.checkBootstrapUpdate(serverUrl, { force: true })
+    if (!info?.updateAvailable || !info.downloadUrl || !info.packageName || !info.latestVersion) {
+      throw Object.assign(new CapabilityError('not-newer', '当前能力中心已是最新版本。'), { status: 409 })
+    }
+    if (typeof expectedVersion === 'string' && expectedVersion !== '' && info.latestVersion !== expectedVersion) {
+      throw Object.assign(
+        new CapabilityError('version-mismatch', `服务器最新版本已变为 v${info.latestVersion}，请刷新后重试。`),
+        { status: 409 },
+      )
+    }
+    const source = normalizeServerUrl(serverUrl)
+    const downloadUrl = new URL(info.downloadUrl)
+    if (downloadUrl.origin !== new URL(source).origin) {
+      throw Object.assign(new CapabilityError('cross-origin-artifact', '能力中心更新包必须来自同一分发服务器。'), { status: 400 })
+    }
+    const response = await this.runtime.http.readBoundedUrl(downloadUrl, {
+      timeoutMs: 60_000,
+      maxBytes: 64 * 1024 * 1024,
+      headers: { accept: 'application/octet-stream' },
+    })
+    const bytes = response.body
+    if (info.bytes !== null && bytes.byteLength !== info.bytes) {
+      throw Object.assign(new CapabilityError('size-mismatch', '下载的更新包大小与索引不一致。'), { status: 502 })
+    }
+    let pkg
+    try {
+      const entries = parseTarGz(bytes)
+      const manifestEntry = entries.find(entry => entry.path.replace(/^\.\//u, '') === 'package/package.json')
+      if (!manifestEntry) throw new Error('missing package.json')
+      pkg = JSON.parse(manifestEntry.body.toString('utf8'))
+    } catch {
+      throw Object.assign(new CapabilityError('invalid-archive', '能力中心更新包结构无效。'), { status: 502 })
+    }
+    if (pkg?.name !== 'dsh-cc-bootstrap' || pkg?.version !== info.latestVersion) {
+      throw Object.assign(new CapabilityError('invalid-archive', '能力中心更新包身份或版本与索引不符。'), { status: 502 })
+    }
+    if (typeof pkg?.engines?.dsh === 'string' && !satisfies(this.hostEnv.version, pkg.engines.dsh)) {
+      throw Object.assign(
+        new CapabilityError('incompatible', `新版本 v${info.latestVersion} 不兼容当前 DSH（${this.hostEnv.version}）。`),
+        { status: 409 },
+      )
+    }
+    const stagingDir = join(this.dataRoot, 'bootstrap-staging')
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+    const stagedPath = join(stagingDir, info.packageName)
+    await writeFile(stagedPath, bytes, { mode: 0o600 })
+    const installOptions = this.pluginInstallOptions(true)
+    const logger = this.ctx.logger
+    return {
+      version: info.latestVersion,
+      packageUrl: downloadUrl.href,
+      stagedPath,
+      apply: async () => {
+        try {
+          const removed = await manager.removeBundle('dsh-cc-bootstrap')
+          if (!['applied', 'restart-required'].includes(removed?.application)) {
+            logger?.warn?.('能力中心移除旧版引导包失败', removed)
+            return
+          }
+          const installed = await manager.installBundle(stagedPath, installOptions)
+          if (!['applied', 'restart-required', 'overridden'].includes(installed?.application)) {
+            logger?.warn?.('能力中心安装新版引导包失败', installed)
+          }
+        } catch (error) {
+          logger?.warn?.('能力中心自动升级失败', error)
+        }
+      },
+    }
+  }
+
   async coreStatus() {
     const state = await readJson(join(this.dataRoot, 'engine-state.json'), {})
+    const clientLiveSync = await this.hostSupportsClientLiveSync()
+    const bootstrapVersion = await this.currentBootstrapVersion()
     return {
       ...state,
       activeVersion: this.version,
+      bootstrapVersion,
       ready: true,
       protocolVersion: 1,
       targetDsh: this.hostEnv.version,
       recoveryRequired: this.recoveryRequired,
       recoveryMessages: this.recoveryMessages,
-      refreshBridge: this.runtime.refreshBridge,
+      refreshBridge: {
+        ...(this.runtime.refreshBridge ?? {}),
+        clientLiveSync,
+      },
     }
   }
 
@@ -2019,32 +2355,28 @@ export class CoreService {
     if (!this.hasPendingActions() && !this.recoveryRequired) {
       await this.reconcilePluginEnabledStates().catch(() => undefined)
     }
-    const localCore = typeof this.runtime.coreStatus === 'function'
-      ? await this.runtime.coreStatus()
-      : await this.coreStatus()
+    const center = await this.checkCenterUpdate(serverUrl, { force }).catch(async () => {
+      const localCore = typeof this.runtime.coreStatus === 'function'
+        ? await this.runtime.coreStatus()
+        : await this.coreStatus()
+      return {
+        activeVersion: localCore.activeVersion ?? this.version,
+        bootstrapVersion: localCore.bootstrapVersion ?? null,
+        pendingVersion: localCore.pending?.version ?? null,
+        latestVersion: null,
+        updateAvailable: false,
+        updateKind: null,
+        downloadUrl: null,
+      }
+    })
     const core = {
-      activeVersion: localCore.activeVersion ?? this.version,
-      pendingVersion: localCore.pending?.version ?? null,
-      latestVersion: null,
-      updateAvailable: false,
-    }
-    if (typeof serverUrl === 'string' && serverUrl.trim() !== ''
-      && typeof this.runtime.coreCheck === 'function') {
-      const source=normalizeServerUrl(serverUrl)
-      let cached=this.coreUpdateCache.get(source)
-      if(force || !cached || Date.now()-cached.at>15*60_000){
-        try{
-          cached={at:Date.now(),value:await this.runtime.coreCheck(source)}
-          if (this.coreUpdateCache.size >= MAX_CORE_UPDATE_CACHE && !this.coreUpdateCache.has(source)) {
-            this.coreUpdateCache.delete(this.coreUpdateCache.keys().next().value)
-          }
-          this.coreUpdateCache.set(source,cached)
-        }catch{/* Retain last confirmed version. */}
-      }
-      if(cached){
-        core.latestVersion=cached.value.latestVersion??null
-        core.updateAvailable=core.latestVersion!==null && compareVersions(core.latestVersion,core.activeVersion)>0
-      }
+      activeVersion: center.activeVersion,
+      bootstrapVersion: center.bootstrapVersion,
+      pendingVersion: center.pendingVersion,
+      latestVersion: center.latestVersion,
+      updateAvailable: center.updateAvailable,
+      updateKind: center.updateKind,
+      downloadUrl: center.downloadUrl,
     }
 
     const items = {}
@@ -2073,7 +2405,7 @@ export class CoreService {
     const unread=(snapshot.unread??[]).filter(id=>!this.ledger.get(id))
     const revoked=(snapshot.catalog?.revocations??[]).filter(v=>this.ledger.get(v.id)?.version===v.version)
     return {
-      attention: core.pendingVersion !== null || core.updateAvailable || Object.keys(items).length > 0 || unread.length>0 || revoked.length>0,
+      attention: core.pendingVersion !== null || core.updateAvailable || Object.keys(items).length > 0 || revoked.length > 0,
       offline: !(typeof serverUrl === 'string' && serverUrl.trim() !== ''),
       core, items, unread, revoked,
       lastSyncedAt:snapshot.lastSyncedAt??null,

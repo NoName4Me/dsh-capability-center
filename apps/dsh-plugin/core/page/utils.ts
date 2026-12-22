@@ -59,21 +59,13 @@ export function isUpdateAvailable(item: Capability, local: LocalState, online: b
   return online && !item.delisted && compareVersions(item.version, current) > 0
 }
 
-export function itemNeedsAttention(
+export function hasCapabilityUpdate(
   item: Capability,
   local: LocalState,
   online: boolean,
   updates: UpdateSummary,
-  refreshRequired: Map<string, RequiredRefresh>,
 ): boolean {
-  if (isUpdateAvailable(item, local, online) || Boolean(updates.items?.[item.id])) return true
-  if (item.revoked && local.installed) return true
-  if (refreshRequired.has(item.id)) return true
-  if (local.activation === "restart-required") return true
-  if (local.installed && local.enabled !== false && local.ready === false && local.healthStatus && local.healthStatus !== "unknown") {
-    return true
-  }
-  return false
+  return isUpdateAvailable(item, local, online) || Boolean(updates.items?.[item.id])
 }
 
 export function statusForCapability(
@@ -81,6 +73,7 @@ export function statusForCapability(
   local: LocalState,
   online: boolean,
   refreshRequired: Map<string, RequiredRefresh>,
+  desktopShell = false,
 ) {
   if (item.revoked) return { tone: "destructive" as const, label: "已撤回", detail: "请更新到安全版本或卸载。" }
   if (!local.installed) return { tone: "secondary" as const, label: item.delisted ? "已下架" : "未安装", detail: local.detail ?? "本机未记录安装。" }
@@ -91,7 +84,9 @@ export function statusForCapability(
   }
   if (local.activation === "restart-required") return { tone: "destructive" as const, label: "等待重启", detail: "安装已保存，运行态尚未生效。" }
   if (refreshRequired.has(item.id) && local.ready) {
-    return { tone: "warning" as const, label: "待刷新", detail: "插件已安装，刷新页面后即可在界面生效。" }
+    return desktopShell
+      ? { tone: "warning" as const, label: "待重启", detail: "插件已安装，重启 DSH 后即可在界面生效。" }
+      : { tone: "warning" as const, label: "待刷新", detail: "插件已安装，刷新页面后即可在界面生效。" }
   }
   const current = local.currentVersion ?? item.version
   if (isUpdateAvailable(item, local, online)) {
@@ -119,11 +114,10 @@ export function matchesStatus(
   local: LocalState,
   online: boolean,
   updates: UpdateSummary,
-  refreshRequired: Map<string, RequiredRefresh>,
 ) {
   if (currentStatus === "installed") return Boolean(local.installed)
   if (currentStatus === "new") return Boolean(updates.unread?.includes(item.id))
-  if (currentStatus === "updates") return itemNeedsAttention(item, local, online, updates, refreshRequired)
+  if (currentStatus === "updates") return hasCapabilityUpdate(item, local, online, updates)
   return true
 }
 
@@ -181,7 +175,7 @@ export function buildFeedbackTemplate(coreVersion?: string | null) {
     "截图",
     "请在此说明并作为附件添加。",
     "",
-    "能力中心核心",
+    "能力中心版本",
     coreVersion ? `v${coreVersion}` : "未知",
   ].join("\r\n").slice(0, 8_000)
 }

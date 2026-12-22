@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Clipboard, ExternalLink, History, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react"
+import { Clipboard, ExternalLink, History, RotateCcw, ShieldCheck, SlidersHorizontal, Wrench } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "@ui/components/ui/alert"
 import { Badge } from "@ui/components/ui/badge"
@@ -19,6 +19,7 @@ import { copyText } from "@ui/lib/copy"
 import {
   type Action,
   type Capability,
+  type ClientSyncState,
   type DraftAttempt,
   type LocalState,
   type Operation,
@@ -38,6 +39,7 @@ interface CapabilityDetailDialogProps {
   draftAttempts: Record<string, DraftAttempt>
   refreshRequired: Map<string, RequiredRefresh>
   refreshBridge: RequiredRefreshBridge
+  clientSync: ClientSyncState
   recoveryRequired: boolean
   canRestart: boolean
   restartPending: boolean
@@ -51,6 +53,7 @@ interface CapabilityDetailDialogProps {
   onUninstall: (item: Capability) => void
   onRequestReload: (item: Capability, refresh: RequiredRefresh) => void
   onRestartHost: () => void
+  onRetryClientSync: () => void
   onOpenTrial: (item: Capability) => void
   onOpenConfig: (item: Capability) => void
 }
@@ -64,6 +67,7 @@ export function CapabilityDetailDialog({
   draftAttempts,
   refreshRequired,
   refreshBridge,
+  clientSync,
   recoveryRequired,
   canRestart,
   restartPending,
@@ -77,6 +81,7 @@ export function CapabilityDetailDialog({
   onUninstall,
   onRequestReload,
   onRestartHost,
+  onRetryClientSync,
   onOpenTrial,
   onOpenConfig,
 }: CapabilityDetailDialogProps) {
@@ -92,7 +97,10 @@ export function CapabilityDetailDialog({
       <DialogContent className="max-w-2xl">
         {selected && (() => {
           const local = localStates[selected.id] ?? {}
-          const status = statusForCapability(selected, local, online, refreshRequired)
+          const status = statusForCapability(selected, local, online, refreshRequired, clientSync.desktopShell)
+          const clientSyncFailure = selected.type === "plugin" && selected.install?.packageName
+            ? clientSync.failures.find(entry => entry.id === selected.install?.packageName)
+            : undefined
           const operation = operations[selected.id]
           const updating = Boolean(operation && !operation.terminal)
           const refresh = refreshRequired.get(selected.id)
@@ -162,6 +170,22 @@ export function CapabilityDetailDialog({
                   </Alert>
                 )}
                 <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
+                {selected.changelog?.trim() && (
+                  <section
+                    className={
+                      hasUpdate
+                        ? "rounded-lg border border-[var(--info-border)] bg-[var(--info-bg)] p-3.5 text-sm space-y-1.5"
+                        : "rounded-lg border p-3.5 text-sm space-y-1.5"
+                    }
+                  >
+                    <h3 className={hasUpdate ? "text-xs font-semibold text-primary" : "text-xs font-semibold text-foreground"}>
+                      {hasUpdate ? `v${selected.version} 更新内容` : `v${selected.version} 更新日志`}
+                    </h3>
+                    <p className="whitespace-pre-line text-xs leading-5 text-muted-foreground">
+                      {selected.changelog.trim()}
+                    </p>
+                  </section>
+                )}
                 {operation && (
                   <div className="rounded-lg border p-4">
                     <div className="mb-2 flex justify-between gap-2 text-sm">
@@ -262,30 +286,22 @@ export function CapabilityDetailDialog({
                     </div>
                     <p className="text-xs leading-5 text-muted-foreground">{selected.permissions.summary}</p>
                     {selected.permissions.badges.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
+                      <ul className="space-y-1.5 text-xs leading-5 text-muted-foreground">
                         {selected.permissions.badges.map(badge => (
-                          <Badge
-                            key={badge.id}
-                            variant={badge.tone === "safe"
-                              ? "success"
-                              : badge.tone === "elevated"
-                                ? "warning"
-                                : badge.tone === "medium"
-                                  ? "secondary"
-                                  : "outline"}
-                            title={badge.reason}
-                          >
-                            {badge.label}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-                    {selected.permissions.badges.length > 0 && (
-                      <ul className="space-y-1 text-xs leading-5 text-muted-foreground">
-                        {selected.permissions.badges.map(badge => (
-                          <li key={badge.id}>
-                            <span className="font-medium text-foreground">{badge.label}：</span>
-                            {badge.reason}
+                          <li key={badge.id} className="flex items-start gap-2">
+                            <Badge
+                              variant={badge.tone === "safe"
+                                ? "success"
+                                : badge.tone === "elevated"
+                                  ? "warning"
+                                  : badge.tone === "medium"
+                                    ? "secondary"
+                                    : "outline"}
+                              className="mt-0.5 shrink-0"
+                            >
+                              {badge.label}
+                            </Badge>
+                            <span>{badge.reason}</span>
                           </li>
                         ))}
                       </ul>
@@ -326,60 +342,62 @@ export function CapabilityDetailDialog({
                 </details>
 
                 {canSwitchVersion && (
-                  <section className="rounded-lg border p-4 text-sm space-y-2.5">
-                    <div className="flex items-center gap-2 font-medium">
+                  <details className="rounded-lg border p-4 text-sm">
+                    <summary className="flex cursor-pointer items-center gap-2 font-medium">
                       <History className="size-4 text-muted-foreground" />
                       <span>切换或回退已发布版本</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      当前本机为 v{currentVer}；如新版存在环境兼容问题，可显式切换到目录中其他已发布版本（支持回滚保护）。
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label="选择目标版本"
-                        className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs text-foreground"
-                        value={chosenVersion}
-                        disabled={updating || recoveryRequired}
-                        onChange={event => {
-                          setTargetVersion(event.target.value)
-                          setConfirmingSwitch(false)
-                        }}
-                      >
-                        {switchableVersions.map(ver => (
-                          <option key={ver} value={ver}>v{ver}</option>
-                        ))}
-                      </select>
-                      {!confirmingSwitch ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={updating || recoveryRequired || !chosenVersion}
-                          onClick={() => setConfirmingSwitch(true)}
+                    </summary>
+                    <div className="mt-3 space-y-2.5">
+                      <p className="text-xs text-muted-foreground">
+                        当前本机为 v{currentVer}；如新版存在环境兼容问题，可显式切换到目录中其他已发布版本（支持回滚保护）。
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="选择目标版本"
+                          className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs text-foreground"
+                          value={chosenVersion}
+                          disabled={updating || recoveryRequired}
+                          onChange={event => {
+                            setTargetVersion(event.target.value)
+                            setConfirmingSwitch(false)
+                          }}
                         >
-                          切换至 v{chosenVersion}
-                        </Button>
-                      ) : (
-                        <>
+                          {switchableVersions.map(ver => (
+                            <option key={ver} value={ver}>v{ver}</option>
+                          ))}
+                        </select>
+                        {!confirmingSwitch ? (
                           <Button
                             type="button"
                             size="sm"
-                            variant="destructive"
+                            variant="outline"
                             disabled={updating || recoveryRequired || !chosenVersion}
-                            onClick={() => {
-                              setConfirmingSwitch(false)
-                              onSwitchVersion(selected, chosenVersion)
-                            }}
+                            onClick={() => setConfirmingSwitch(true)}
                           >
-                            确认从 v{currentVer} 切换至 v{chosenVersion}
+                            切换至 v{chosenVersion}
                           </Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmingSwitch(false)}>
-                            取消
-                          </Button>
-                        </>
-                      )}
+                        ) : (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={updating || recoveryRequired || !chosenVersion}
+                              onClick={() => {
+                                setConfirmingSwitch(false)
+                                onSwitchVersion(selected, chosenVersion)
+                              }}
+                            >
+                              确认从 v{currentVer} 切换至 v{chosenVersion}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmingSwitch(false)}>
+                              取消
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </section>
+                  </details>
                 )}
               </div>
 
@@ -411,6 +429,12 @@ export function CapabilityDetailDialog({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {clientSyncFailure && (
+                    <Button size="sm" variant="outline" disabled={clientSync.syncing} onClick={onRetryClientSync}>
+                      <RotateCcw />
+                      重试热加载
+                    </Button>
+                  )}
                   {local.activation === "restart-required" && canRestart && (
                     <Button size="sm" onClick={onRestartHost} disabled={restartPending}>
                       {restartPending ? "正在重启" : "重启 DSH"}
@@ -420,9 +444,13 @@ export function CapabilityDetailDialog({
                     <span className="text-xs text-muted-foreground">请退出并重新打开 DSH</span>
                   )}
                   {refresh && local.ready && (
-                    refreshBridge.reload
-                      ? <Button size="sm" onClick={() => onRequestReload(selected, refresh)}>刷新页面生效</Button>
-                      : <span className="text-xs text-muted-foreground">已生效，请手动刷新页面</span>
+                    clientSync.desktopShell
+                      ? (canRestart
+                        ? <Button size="sm" onClick={onRestartHost} disabled={restartPending}>{restartPending ? "正在重启" : "重启 DSH"}</Button>
+                        : <span className="text-xs text-muted-foreground">请退出并重新打开 DSH</span>)
+                      : (refreshBridge.reload
+                        ? <Button size="sm" onClick={() => onRequestReload(selected, refresh)}>刷新页面生效</Button>
+                        : <span className="text-xs text-muted-foreground">已生效，请手动刷新页面</span>)
                   )}
                   {!refresh && !local.installed && !selected.revoked && !selected.delisted && (
                     <Button

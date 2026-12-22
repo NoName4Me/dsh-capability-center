@@ -1,9 +1,9 @@
-import { Clipboard, Download, Wrench } from "lucide-react"
+import { Clipboard, RefreshCw, RotateCcw, Wrench } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription, AlertTitle } from "@ui/components/ui/alert"
 import { Button } from "@ui/components/ui/button"
 import { copyText } from "@ui/lib/copy"
-import type { CoreCheck, RequiredRefreshBridge, StatusFilter, UpdateSummary } from "../types"
+import type { Capability, ClientSyncState, CoreCheck, StatusFilter } from "../types"
 
 interface StatusBannersProps {
   preview: boolean
@@ -11,21 +11,12 @@ interface StatusBannersProps {
   recoveryRequired: boolean
   recoveryMessages: string[]
   resolvingRecovery: boolean
-  updates: UpdateSummary
-  unread: number
-  updateCount: number
   revokedCount: number
-  statusFilter: StatusFilter
-  updatableCount: number
-  batchUpdating: boolean
-  showCoreBanner: boolean
-  noticeTitle: string
+  showCoreErrorBanner: boolean
   coreError: { title: string; detail: string } | null
-  corePending?: string
   coreCheck: CoreCheck | null
-  activeCoreVersion?: string | null
-  coreBusy: "check" | "stage" | "activate" | null
-  refreshBridge: RequiredRefreshBridge
+  clientSync: ClientSyncState
+  restartRequiredItems: Capability[]
   canRestart: boolean
   restartPending: boolean
   restartError: string
@@ -33,11 +24,8 @@ interface StatusBannersProps {
   catalogResetBusy: boolean
   onResolveRecovery: () => void
   onSetStatusFilter: (next: StatusFilter) => void
-  onMarkNewRead: () => void
-  onUpdateAll: () => void
-  onStageCore: () => void
-  onActivateCore: () => void
   onRestartHost: () => void
+  onRetryClientSync: () => void
   onRetryStatus: () => void
   onResetCatalogCache: () => void
   onOpenSettings: () => void
@@ -49,21 +37,12 @@ export function StatusBanners({
   recoveryRequired,
   recoveryMessages,
   resolvingRecovery,
-  updates,
-  unread,
-  updateCount,
   revokedCount,
-  statusFilter,
-  updatableCount,
-  batchUpdating,
-  showCoreBanner,
-  noticeTitle,
+  showCoreErrorBanner,
   coreError,
-  corePending,
   coreCheck,
-  activeCoreVersion,
-  coreBusy,
-  refreshBridge,
+  clientSync,
+  restartRequiredItems,
   canRestart,
   restartPending,
   restartError,
@@ -71,17 +50,14 @@ export function StatusBanners({
   catalogResetBusy,
   onResolveRecovery,
   onSetStatusFilter,
-  onMarkNewRead,
-  onUpdateAll,
-  onStageCore,
-  onActivateCore,
   onRestartHost,
+  onRetryClientSync,
   onRetryStatus,
   onResetCatalogCache,
   onOpenSettings,
 }: StatusBannersProps) {
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4 space-y-3 empty:hidden">
       {preview && (
         <Alert variant="info">
           <AlertTitle>本地预览</AlertTitle>
@@ -125,67 +101,79 @@ export function StatusBanners({
           </AlertDescription>
         </Alert>
       )}
-      {(unread > 0 || updateCount > 0 || revokedCount > 0 || updates.stale) && (
-        <Alert variant={revokedCount > 0 ? "destructive" : "info"}>
-          <AlertTitle>目录动态</AlertTitle>
+      {revokedCount > 0 && (
+        <Alert variant="destructive">
+          <AlertTitle>存在已撤回能力</AlertTitle>
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
-            <span>
-              {[
-                unread ? `${unread} 项新能力` : "",
-                updateCount ? `${updateCount} 项可更新` : "",
-                revokedCount ? `${revokedCount} 项被撤回（请尽快升级或卸载）` : "",
-                updates.stale ? "正在使用上次确认的数据" : "",
-              ].filter(Boolean).join(" · ")}
-            </span>
-            <span className="flex flex-wrap items-center gap-2">
-              {unread > 0 && (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => onSetStatusFilter("new")}>查看上新</Button>
-                  <Button variant="ghost" size="sm" onClick={onMarkNewRead}>全部已读</Button>
-                </>
-              )}
-              {(updateCount > 0 || revokedCount > 0) && statusFilter !== "updates" && (
-                <Button variant="outline" size="sm" onClick={() => onSetStatusFilter("updates")}>
-                  查看待处理
-                </Button>
-              )}
-              {updatableCount > 1 && !recoveryRequired && (
-                <Button size="sm" disabled={batchUpdating} onClick={onUpdateAll}>
-                  {batchUpdating ? "正在批量更新…" : `全部更新 (${updatableCount})`}
-                </Button>
-              )}
-            </span>
+            <span>{revokedCount} 项已安装能力已被服务端安全撤回，请尽快升级或卸载。</span>
+            <Button variant="outline" size="sm" onClick={() => onSetStatusFilter("installed")}>
+              查看已安装
+            </Button>
           </AlertDescription>
         </Alert>
       )}
-      {showCoreBanner && noticeTitle && (
-        <Alert variant={coreError ? "destructive" : "info"}>
-          <AlertTitle>{noticeTitle}</AlertTitle>
+      {!preview && clientSync.syncing && (
+        <Alert variant="info">
+          <AlertTitle>正在热同步插件界面</AlertTitle>
+          <AlertDescription className="flex items-center gap-2">
+            <RefreshCw className="size-3.5 animate-spin" />
+            <span>DSH 正在将新安装或更新的插件界面热加载到当前窗口，无需刷新或重启。</span>
+          </AlertDescription>
+        </Alert>
+      )}
+      {!preview && clientSync.failures.length > 0 && (
+        <Alert variant="warning">
+          <AlertTitle>部分插件界面热加载失败</AlertTitle>
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
             <span>
-              {coreError?.detail ?? (corePending
-                ? "核心更新包已下载完成，激活后生效。"
-                : `当前版本 v${coreCheck?.currentVersion ?? activeCoreVersion ?? "未知"}，可下载并切换到新版本。`)}
+              {clientSync.failures.map(item => `${item.id}（${item.message}）`).join("；")}
             </span>
-            <span className="flex flex-wrap items-center gap-2">
-              {coreCheck?.updateAvailable && !corePending && (
-                <Button size="sm" onClick={onStageCore} disabled={coreBusy !== null}>
-                  <Download />
-                  {coreBusy === "stage" ? "正在下载…" : "下载更新"}
-                </Button>
-              )}
-              {corePending && refreshBridge.coreActivation && (
-                <Button size="sm" onClick={onActivateCore} disabled={coreBusy !== null}>
-                  {coreBusy === "activate" ? "正在切换" : "刷新生效"}
-                </Button>
-              )}
-              {corePending && !refreshBridge.coreActivation && canRestart && (
-                <Button size="sm" onClick={onRestartHost} disabled={restartPending}>
-                  {restartPending ? "正在重启" : "重启 DSH"}
-                </Button>
-              )}
+            <Button size="sm" variant="outline" disabled={clientSync.syncing} onClick={onRetryClientSync}>
+              <RotateCcw />
+              重试热加载
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {!preview && restartRequiredItems.length > 0 && (
+        <Alert variant="warning">
+          <AlertTitle>有 {restartRequiredItems.length} 项能力需要重启 DSH 后生效</AlertTitle>
+          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
+            <span>
+              {restartRequiredItems.slice(0, 3).map(item => item.name).join("、")}
+              {restartRequiredItems.length > 3 ? ` 等 ${restartRequiredItems.length} 项` : ""}
+              {canRestart
+                ? " 的宿主运行态需要重启后接管；可先完成其他安装，再统一重启一次。"
+                : " 的宿主运行态需要重启后接管；当前 DSH 未向插件开放自动重启接口，请在全部操作完成后完全退出并重新打开 DSH。"}
             </span>
-            {restartError && <span className="text-xs">{restartError}</span>}
+            {canRestart && (
+              <Button size="sm" onClick={onRestartHost} disabled={restartPending}>
+                {restartPending ? "正在重启…" : "立即重启 DSH"}
+              </Button>
+            )}
+            {restartError && <span className="text-xs text-destructive">{restartError}</span>}
+          </AlertDescription>
+        </Alert>
+      )}
+      {showCoreErrorBanner && coreError && (
+        <Alert variant="destructive">
+          <AlertTitle>{coreError.title}</AlertTitle>
+          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
+            <span>{coreError.detail}</span>
+            {coreCheck?.downloadUrl && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  if (await copyText(coreCheck.downloadUrl!)) {
+                    toast.success("更新地址已复制，可在 DSH 插件页粘贴安装")
+                  }
+                }}
+              >
+                <Clipboard />
+                复制更新地址
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}

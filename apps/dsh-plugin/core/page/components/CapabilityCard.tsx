@@ -1,5 +1,5 @@
 import { memo } from "react"
-import { ChevronRight, ExternalLink, SlidersHorizontal } from "lucide-react"
+import { ChevronRight, ExternalLink, RotateCcw, SlidersHorizontal } from "lucide-react"
 import { Badge } from "@ui/components/ui/badge"
 import { Button } from "@ui/components/ui/button"
 import { Card, CardContent } from "@ui/components/ui/card"
@@ -9,6 +9,7 @@ import { cn } from "@ui/lib/utils"
 import {
   type Action,
   type Capability,
+  type ClientSyncFailure,
   type DraftAttempt,
   type LocalState,
   type Operation,
@@ -28,6 +29,9 @@ interface CapabilityCardProps {
   draft?: DraftAttempt
   refresh?: RequiredRefresh
   refreshBridge: RequiredRefreshBridge
+  desktopShell: boolean
+  clientSyncFailure?: ClientSyncFailure
+  clientSyncing: boolean
   recoveryRequired: boolean
   canRestart: boolean
   restartPending: boolean
@@ -41,6 +45,7 @@ interface CapabilityCardProps {
   onUninstall: (item: Capability) => void
   onRequestReload: (item: Capability, refresh: RequiredRefresh) => void
   onRestartHost: () => void
+  onRetryClientSync: () => void
   onOpenTrial: (item: Capability) => void
   onOpenConfig: (item: Capability) => void
 }
@@ -54,6 +59,9 @@ export const CapabilityCard = memo(function CapabilityCard({
   draft,
   refresh,
   refreshBridge,
+  desktopShell,
+  clientSyncFailure,
+  clientSyncing,
   recoveryRequired,
   canRestart,
   restartPending,
@@ -67,10 +75,11 @@ export const CapabilityCard = memo(function CapabilityCard({
   onUninstall,
   onRequestReload,
   onRestartHost,
+  onRetryClientSync,
   onOpenTrial,
   onOpenConfig,
 }: CapabilityCardProps) {
-  const status = statusForCapability(item, local, online, refreshRequired)
+  const status = statusForCapability(item, local, online, refreshRequired, desktopShell)
   const updating = Boolean(operation && !operation.terminal)
   const hasUpdate = Boolean(local.installed && isUpdateAvailable(item, local, online))
   const lockedByComposite = Boolean(local.dependencyOwners?.length) && local.enabled !== false
@@ -109,6 +118,11 @@ export const CapabilityCard = memo(function CapabilityCard({
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
             </div>
             <p className="mt-3 line-clamp-2 text-sm leading-6 text-muted-foreground">{item.description}</p>
+            {hasUpdate && item.changelog?.trim() && (
+              <p className="mt-2 line-clamp-1 rounded-md border border-[var(--info-border)] bg-[var(--info-bg)] px-2.5 py-1 text-xs text-primary">
+                v{item.version} 更新：{item.changelog.trim().replace(/\s+/gu, " ")}
+              </p>
+            )}
             {item.type === "composite" && item.dependencies?.length ? (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <span>包含：</span>
@@ -133,6 +147,9 @@ export const CapabilityCard = memo(function CapabilityCard({
           )}
           {operation?.status === "failed" && (
             <p className="mt-3 text-xs text-destructive">{operation.error ?? operation.phase}</p>
+          )}
+          {clientSyncFailure && (
+            <p className="mt-3 text-xs text-destructive">界面热加载失败：{clientSyncFailure.message}</p>
           )}
           {draft && (
             <p className={cn("mt-3 text-xs", draft.status === "error" ? "text-destructive" : "text-muted-foreground")}>
@@ -160,15 +177,29 @@ export const CapabilityCard = memo(function CapabilityCard({
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {refresh && local.ready && (
-                refreshBridge.reload
-                  ? <Button size="sm" onClick={() => onRequestReload(item, refresh)}>刷新页面生效</Button>
-                  : <span className="text-xs text-muted-foreground">已生效，请手动刷新页面</span>
-              )}
-              {!refresh && local.activation === "restart-required" && canRestart && (
-                <Button size="sm" variant="outline" onClick={onRestartHost} disabled={restartPending}>
-                  {restartPending ? "正在重启" : "重启 DSH"}
+              {clientSyncFailure && (
+                <Button size="sm" variant="outline" disabled={clientSyncing} onClick={onRetryClientSync}>
+                  <RotateCcw />
+                  重试加载
                 </Button>
+              )}
+              {refresh && local.ready && (
+                desktopShell
+                  ? (canRestart
+                    ? <Button size="sm" onClick={onRestartHost} disabled={restartPending}>{restartPending ? "正在重启" : "重启 DSH"}</Button>
+                    : <span className="text-xs text-muted-foreground">需重启 DSH 生效</span>)
+                  : (refreshBridge.reload
+                    ? <Button size="sm" onClick={() => onRequestReload(item, refresh)}>刷新页面生效</Button>
+                    : <span className="text-xs text-muted-foreground">已生效，请手动刷新页面</span>)
+              )}
+              {!refresh && local.activation === "restart-required" && (
+                canRestart
+                  ? (
+                    <Button size="sm" variant="outline" onClick={onRestartHost} disabled={restartPending}>
+                      {restartPending ? "正在重启" : "重启 DSH"}
+                    </Button>
+                  )
+                  : <span className="text-xs text-muted-foreground">需重启 DSH</span>
               )}
               {!refresh && !local.installed && !item.revoked && !item.delisted && (
                 <Button

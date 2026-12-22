@@ -3,10 +3,9 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { gunzipSync } from 'node:zlib'
 import { promisify } from 'node:util'
-import { readZip } from '../../packages/protocol/archive.js'
-import { MAX_UPLOAD_BYTES, readNpmManifest, validateBundle } from '../../packages/publisher/index.js'
+import { parseTarGz, readZip } from '../../packages/protocol/archive.js'
+import { MAX_NPM_UNPACKED_BYTES, MAX_UPLOAD_BYTES, readNpmManifest, validateBundle } from '../../packages/publisher/index.js'
 
 const execFileAsync = promisify(execFile)
 const NPM_SPEC = /^(?:npm:)?(?:@[a-z0-9][a-z0-9._-]{0,100}\/)?[a-z0-9][a-z0-9._-]{0,100}(?:@[^\s]+)?$/i
@@ -116,30 +115,35 @@ function inferRemoteFilename(finalUrl, contentDisposition, bytes) {
   return 'downloaded.bin'
 }
 
-function extractTarGzToDirSync(tgzBytes, destDir) {
-  const tar = gunzipSync(tgzBytes)
+function extractTarGzEntries(tgzBytes) {
+  const entries = parseTarGz(tgzBytes, { maxUnpackedBytes: MAX_NPM_UNPACKED_BYTES })
   const files = []
-  for (let offset = 0; offset + 512 <= tar.length;) {
-    const header = tar.subarray(offset, offset + 512)
-    if (header.every(x => x === 0)) break
-    const field = (a, b) => header.subarray(a, b).toString('utf8').split('\0')[0]
-    const name = field(0, 100)
-    const prefix = field(345, 500)
-    const relPath = prefix ? `${prefix}/${name}` : name
-    const rawSize = field(124, 136).trim()
-    const size = /^[0-7]+$/.test(rawSize) ? parseInt(rawSize, 8) : 0
-    const type = field(156, 157)
-    const start = offset + 512
-    if (type !== '5' && relPath && !relPath.includes('..')) {
-      files.push({ relPath: relPath.replace(/^\/+/, ''), body: tar.subarray(start, start + size) })
-    }
-    offset = start + Math.ceil(size / 512) * 512
+  for (const entry of entries) {
+    if (entry.type !== '' && entry.type !== '0') continue
+    const relPath = entry.path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+    if (!relPath || relPath.split('/').some(part => part === '' || part === '.' || part === '..')) continue
+    files.push({ relPath, body: entry.body })
   }
   return files
 }
 
 async function hydrateTarballDepsIfNeeded(tgzPath, workDir, onStatus) {
   const bytes = await readFile(tgzPath)
+  const files = extractTarGzEntries(bytes)
+  const pkgEntry = files.find(entry => entry.relPath === 'package/package.json')
+  if (!pkgEntry) return tgzPath
+  let pkg
+  try {
+    pkg = JSON.parse(pkgEntry.body.toString('utf8'))
+  } catch {
+    return tgzPath
+  }
+  const looksLikePlugin = Boolean(
+    pkg?.dsh?.bundle?.patch
+    || files.some(entry => entry.relPath === 'package/cordis.patch.yml'),
+  )
+  if (!looksLikePlugin) return tgzPath
+
   const manifest = readNpmManifest(bytes)
   const required = Object.keys({ ...(manifest.dependencies ?? {}), ...(manifest.optionalDependencies ?? {}) })
   const externalPeers = Object.keys(manifest.peerDependencies ?? {}).filter(name => (
@@ -165,7 +169,6 @@ async function hydrateTarballDepsIfNeeded(tgzPath, workDir, onStatus) {
   const missingNames = [...new Set([...required, ...externalPeers])]
   onStatus?.(`检测到插件存在未内联依赖（${missingNames.join(', ')}），正在拉取离线依赖…`)
   const unpackRoot = join(workDir, 'unpacked')
-  const files = extractTarGzToDirSync(bytes, unpackRoot)
   for (const file of files) {
     const target = join(unpackRoot, file.relPath)
     await mkdir(resolve(target, '..'), { recursive: true })

@@ -1576,3 +1576,246 @@ test('POST /api/recovery/resolve archives stuck recovery journals and unlocks ca
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('plugin install detects pure-backend vs client bundles and host client-hmr live sync', async () => {
+  const { gzipSync } = await import('node:zlib')
+  function makeTgz(pkgJson) {
+    const content = Buffer.from(JSON.stringify(pkgJson))
+    const header = Buffer.alloc(512)
+    header.write('package/package.json', 0, 'utf8')
+    header.write('0000644\0', 100, 'utf8')
+    header.write('0000000\0', 108, 'utf8')
+    header.write('0000000\0', 116, 'utf8')
+    header.write(`${content.length.toString(8).padStart(11, '0')}\0`, 124, 'utf8')
+    header.write('00000000000\0', 136, 'utf8')
+    header.fill(0x20, 148, 156)
+    header.write('0', 156, 'utf8')
+    header.write('ustar\0', 257, 'utf8')
+    header.write('00', 263, 'utf8')
+    let sum = 0
+    for (const byte of header) sum += byte
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'utf8')
+    const pad = Buffer.alloc((512 - (content.length % 512)) % 512)
+    return gzipSync(Buffer.concat([header, content, pad, Buffer.alloc(1024)]))
+  }
+
+  const backendTgz = makeTgz({
+    name: 'dsh-cc-backend-only',
+    version: '1.0.0',
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+  })
+  const clientTgz = makeTgz({
+    name: 'dsh-cc-with-client',
+    version: '1.0.0',
+    dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
+  })
+  const makeItem = (id, packageName, path, bytes) => ({
+    id,
+    type: 'plugin',
+    name: id,
+    version: '1.0.0',
+    description: 'fixture',
+    compatibility: { dsh: '0.2.1-rc.2', os: [process.platform], arch: [process.arch] },
+    dependencies: [],
+    install: { packageName },
+    artifact: { path, bytes: bytes.length, sha256: sha256(bytes) },
+    checks: [{ type: 'plugin-bundle' }],
+    usage: { steps: ['安装', '使用'], inputs: '无', output: '无', example: '无' },
+    trial: { prompt: '试用' },
+  })
+  const backendItem = makeItem('backend-only', 'dsh-cc-backend-only', 'packages/dsh-cc-backend-only-1.0.0.tgz', backendTgz)
+  const clientItem = makeItem('with-client', 'dsh-cc-with-client', 'packages/dsh-cc-with-client-1.0.0.tgz', clientTgz)
+
+  const home = await tempRoot('capability-center-client-hmr-')
+  const server = await startFileServer(new Map([
+    ['/catalog.json', Buffer.from(JSON.stringify(catalog([backendItem, clientItem])))],
+    ['/packages/dsh-cc-backend-only-1.0.0.tgz', backendTgz],
+    ['/packages/dsh-cc-with-client-1.0.0.tgz', clientTgz],
+  ]))
+  let hmrActive = false
+  const context = fakeContext({
+    skills: runtimeSkills(),
+    installBundle: async (spec, installOptions, bundles) => {
+      const packageName = spec.includes('dsh-cc-with-client') ? 'dsh-cc-with-client' : 'dsh-cc-backend-only'
+      bundles.set(packageName, {
+        name: packageName,
+        installed: true,
+        enabled: installOptions?.enabled !== false,
+        version: '1.0.0',
+        rows: [{ entryId: `entry-${packageName}` }],
+      })
+      return { application: 'applied', changed: true, stage: 'install', target: packageName }
+    },
+    listPlugins: async bundles => [
+      ...[...bundles.values()].map(bundle => ({
+        entryId: `entry-${bundle.name}`,
+        enabled: bundle.enabled !== false,
+        fiberPhase: 'active',
+      })),
+      ...(hmrActive ? [{
+        entryId: 'entry-client-hmr',
+        moduleName: '@deepseek-ai/dsh-client-hmr',
+        patchId: 'client-hmr',
+        enabled: true,
+        fiberPhase: 'active',
+      }] : []),
+    ],
+    removeBundle: async (name, bundles) => {
+      bundles.delete(name)
+      return { application: 'applied', changed: true, stage: 'remove', target: name }
+    },
+  })
+  const strictContext = new Proxy(context, {
+    get(target, prop, receiver) {
+      if (prop === 'clientModules') {
+        throw new Error('cannot get property "clientModules" without inject')
+      }
+      if (prop === 'get') {
+        return key => (key === 'clientModules' ? undefined : Reflect.get(target, key, receiver))
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  const service = serviceFor(home, strictContext)
+  try {
+    await service.initialize()
+
+    // 1) Without client-hmr: pure backend plugin needs NO client refresh; client plugin DOES need refresh.
+    const statusNoHmr = await service.inspect(server.base)
+    assert.equal(statusNoHmr.refreshBridge.clientLiveSync, false)
+
+    const backendInstalled = await installFull(service, server.base, 'backend-only')
+    assert.equal(backendInstalled.status, 'ready', backendInstalled.error)
+    assert.equal(backendInstalled.output.hasClient, false)
+    assert.equal(backendInstalled.output.requiresClientRefresh, false)
+
+    const clientInstalledNoHmr = await installFull(service, server.base, 'with-client')
+    assert.equal(clientInstalledNoHmr.status, 'ready', clientInstalledNoHmr.error)
+    assert.equal(clientInstalledNoHmr.output.hasClient, true)
+    assert.equal(clientInstalledNoHmr.output.clientLiveSync, false)
+    assert.equal(clientInstalledNoHmr.output.requiresClientRefresh, true)
+
+    // Uninstall client plugin and enable host client-hmr
+    assert.equal((await wait(service, service.startAction(server.base, 'with-client', 'uninstall'))).status, 'ready')
+    hmrActive = true
+
+    const statusWithHmr = await service.inspect(server.base)
+    assert.equal(statusWithHmr.refreshBridge.clientLiveSync, true)
+
+    const clientInstalledWithHmr = await installFull(service, server.base, 'with-client')
+    assert.equal(clientInstalledWithHmr.status, 'ready', clientInstalledWithHmr.error)
+    assert.equal(clientInstalledWithHmr.output.hasClient, true)
+    assert.equal(clientInstalledWithHmr.output.clientLiveSync, true)
+    assert.equal(clientInstalledWithHmr.output.requiresClientRefresh, false)
+  } finally {
+    await service.dispose()
+    await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('unified center update detects newer bootstrap packages, bypasses cache on force refresh, and supports one-click bootstrap upgrade', async () => {
+  const { gzipSync } = await import('node:zlib')
+  function makeBootstrapTgz(version) {
+    const content = Buffer.from(JSON.stringify({
+      name: 'dsh-cc-bootstrap',
+      version,
+      engines: { dsh: '>=0.2.1-rc.2 <0.4.0' },
+    }))
+    const header = Buffer.alloc(512)
+    header.write('package/package.json', 0, 'utf8')
+    header.write('0000644\0', 100, 'utf8')
+    header.write('0000000\0', 108, 'utf8')
+    header.write('0000000\0', 116, 'utf8')
+    header.write(`${content.length.toString(8).padStart(11, '0')}\0`, 124, 'utf8')
+    header.write('00000000000\0', 136, 'utf8')
+    header.fill(0x20, 148, 156)
+    header.write('0', 156, 'utf8')
+    header.write('ustar\0', 257, 'utf8')
+    header.write('00', 263, 'utf8')
+    let sum = 0
+    for (const byte of header) sum += byte
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'utf8')
+    const pad = Buffer.alloc((512 - (content.length % 512)) % 512)
+    return gzipSync(Buffer.concat([header, content, pad, Buffer.alloc(1024)]))
+  }
+
+  const bootstrap106 = makeBootstrapTgz('1.0.6')
+  const home = await tempRoot('capability-center-unified-update-')
+  const server = await startFileServer(new Map([
+    ['/catalog.json', Buffer.from(JSON.stringify(catalog([])))],
+    ['/bootstrap-index.json', Buffer.from(JSON.stringify({
+      schemaVersion: 1,
+      packages: [{ name: 'dsh-cc-bootstrap-1.0.5.tgz', version: '1.0.5', bytes: 100 }],
+    }))],
+    ['/bootstrap/dsh-cc-bootstrap-1.0.6.tgz', bootstrap106],
+  ]))
+  const calls = []
+  const context = fakeContext({
+    skills: runtimeSkills(),
+    removeBundle: async name => {
+      calls.push(['remove', name])
+      return { application: 'applied', changed: true, stage: 'remove', target: name }
+    },
+    installBundle: async spec => {
+      calls.push(['install', spec])
+      return { application: 'applied', changed: true, stage: 'install', target: 'dsh-cc-bootstrap' }
+    },
+  })
+  const service = new CoreService(context, {
+    version: '1.0.5',
+    bootstrapVersion: '1.0.5',
+    dataRoot: join(home, 'dsh-cc'),
+    http: { readBoundedUrl },
+    dshHome: home,
+    coreCheck: async () => ({
+      currentVersion: '1.0.5',
+      latestVersion: '1.0.5',
+      updateAvailable: false,
+    }),
+  })
+  try {
+    await service.initialize()
+    const first = await service.inspect(server.base)
+    assert.equal(first.updates.core.updateAvailable, false)
+
+    // Newly published unread catalog items should not trigger sidebar attention badge.
+    const brandNewZip = await readFile(await createSkillArchive(
+      join(home, 'brand-new-1.0.0.zip'),
+      'brand-new',
+      '---\nname: brand-new\ndescription: new skill\n---\nbody\n',
+    ))
+    server.routes.set('/packages/brand-new-1.0.0.zip', brandNewZip)
+    server.routes.set('/catalog.json', Buffer.from(JSON.stringify(catalog([
+      skillItem('brand-new', '1.0.0', 'packages/brand-new-1.0.0.zip', brandNewZip),
+    ], 2))))
+    const afterNew = await service.updateSummary(server.base, { force: true })
+    assert.deepEqual(afterNew.unread, ['brand-new'])
+    assert.equal(afterNew.attention, false)
+
+    // Publish newer bootstrap 1.0.6 on server; cached inspect stays false, force inspect detects it immediately!
+    server.routes.set('/bootstrap-index.json', Buffer.from(JSON.stringify({
+      schemaVersion: 1,
+      packages: [{ name: 'dsh-cc-bootstrap-1.0.6.tgz', version: '1.0.6', bytes: bootstrap106.length }],
+    })))
+    const cached = await service.inspect(server.base)
+    assert.equal(cached.updates.core.updateAvailable, false)
+
+    const forced = await service.inspect(server.base, { force: true })
+    assert.equal(forced.updates.attention, true)
+    assert.equal(forced.updates.core.updateAvailable, true)
+    assert.equal(forced.updates.core.latestVersion, '1.0.6')
+    assert.equal(forced.updates.core.updateKind, 'bootstrap')
+
+    const prepared = await service.prepareBootstrapUpgrade(server.base, '1.0.6')
+    assert.equal(prepared.version, '1.0.6')
+    await prepared.apply()
+    assert.deepEqual(calls.map(([op]) => op), ['remove', 'install'])
+    assert.equal(calls[0][1], 'dsh-cc-bootstrap')
+    assert.match(calls[1][1], /dsh-cc-bootstrap-1\.0\.6\.tgz$/u)
+  } finally {
+    await service.dispose()
+    await server.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

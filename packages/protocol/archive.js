@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { crc32 as nativeCrc32, inflateRawSync } from 'node:zlib'
+import { crc32 as nativeCrc32, gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
 
 const MAX_FILES = 512
 const MAX_UNPACKED_BYTES = 48 * 1024 * 1024
 const MAX_FILE_BYTES = 12 * 1024 * 1024
+const MAX_TAR_PAX_BYTES = 64 * 1024
 
 export class ArchiveError extends Error {
   constructor(code, message) {
@@ -142,4 +143,235 @@ export function zipFingerprint(files) {
     hash.update('\0')
   }
   return hash.digest('hex')
+}
+
+function parsePaxRecords(buf) {
+  const records = Object.create(null)
+  let pos = 0
+  while (pos < buf.length) {
+    const sp = buf.indexOf(0x20, pos)
+    if (sp <= pos) throw new ArchiveError('invalid-archive', '无效 tar PAX 扩展头')
+    const lenStr = buf.subarray(pos, sp).toString('ascii')
+    if (!/^[1-9]\d*$/.test(lenStr)) throw new ArchiveError('invalid-archive', '无效 tar PAX 长度')
+    const recLen = Number(lenStr)
+    const end = pos + recLen
+    if (!Number.isSafeInteger(recLen) || end > buf.length || end <= sp + 1 || buf[end - 1] !== 0x0a) {
+      throw new ArchiveError('invalid-archive', '无效 tar PAX 记录')
+    }
+    const eq = buf.indexOf(0x3d, sp + 1)
+    if (eq > sp + 1 && eq < end - 1) {
+      const key = buf.subarray(sp + 1, eq).toString('utf8')
+      if (key === 'path' || key === 'size') {
+        records[key] = buf.subarray(eq + 1, end - 1).toString('utf8')
+      }
+    }
+    pos = end
+  }
+  return records
+}
+
+function parseTarHeaderSize(header) {
+  if ((header[124] & 0x80) !== 0) {
+    if ((header[124] & 0x40) !== 0) throw new ArchiveError('invalid-archive', '无效 tar 长度')
+    let value = header[124] & 0x7f
+    for (let i = 125; i < 136; i += 1) {
+      value = value * 256 + header[i]
+      if (!Number.isSafeInteger(value)) throw new ArchiveError('invalid-archive', '无效 tar 长度')
+    }
+    return value
+  }
+  const raw = header.subarray(124, 136).toString('utf8').split('\0')[0].trim()
+  if (!/^[0-7]+$/.test(raw)) throw new ArchiveError('invalid-archive', '无效 tar 长度')
+  return parseInt(raw, 8)
+}
+
+export function parseTarGz(bytes, { maxUnpackedBytes = 512 * 1024 * 1024 } = {}) {
+  let tar
+  try {
+    tar = gunzipSync(bytes, { maxOutputLength: maxUnpackedBytes })
+  } catch (error) {
+    throw new ArchiveError(
+      'archive-too-large',
+      `解压后的 tar 制品失败或超过 ${Math.round(maxUnpackedBytes / 1024 / 1024)} MiB：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  const entries = []
+  let globalPax = null
+  let nextPax = null
+  let nextLongName = null
+
+  for (let offset = 0; offset + 512 <= tar.length;) {
+    const header = tar.subarray(offset, offset + 512)
+    if (header.every(x => x === 0)) break
+    const field = (a, b) => header.subarray(a, b).toString('utf8').split('\0')[0]
+    const name = field(0, 100)
+    const prefix = field(345, 500)
+    const ustarPath = prefix ? `${prefix}/${name}` : name
+    const type = field(156, 157)
+    const headerSize = parseTarHeaderSize(header)
+    const start = offset + 512
+
+    if (type === 'x' || type === 'g' || type === 'L') {
+      if (!Number.isSafeInteger(headerSize) || headerSize > MAX_TAR_PAX_BYTES || start + headerSize > tar.length) {
+        throw new ArchiveError('invalid-archive', '无效 tar 扩展头长度')
+      }
+      const payload = tar.subarray(start, start + headerSize)
+      if (type === 'x') {
+        nextPax = Object.assign(nextPax ?? Object.create(null), parsePaxRecords(payload))
+      } else if (type === 'g') {
+        globalPax = Object.assign(globalPax ?? Object.create(null), parsePaxRecords(payload))
+      } else {
+        nextLongName = payload.toString('utf8').replace(/\0+$/, '')
+      }
+      offset = start + Math.ceil(headerSize / 512) * 512
+      continue
+    }
+
+    const pax = nextPax || globalPax ? { ...(globalPax ?? {}), ...(nextPax ?? {}) } : null
+    const longName = nextLongName
+    nextPax = null
+    nextLongName = null
+
+    let size = headerSize
+    if (pax?.size !== undefined) {
+      if (!/^\d+$/.test(pax.size)) throw new ArchiveError('invalid-archive', '无效 tar 长度')
+      size = Number(pax.size)
+    }
+    if (!Number.isSafeInteger(size) || start + size > tar.length) {
+      throw new ArchiveError('invalid-archive', 'tar 条目长度越界')
+    }
+
+    const path = pax?.path ?? longName ?? ustarPath
+    const body = type === '5' ? Buffer.alloc(0) : tar.subarray(start, start + size)
+    entries.push({ path, type, size, body })
+    offset = start + Math.ceil(size / 512) * 512
+  }
+  return entries
+}
+
+function buildUstarHeader(filePath, size, { mode = 0o644, mtime = 0 } = {}) {
+  const header = Buffer.alloc(512, 0)
+  let name = filePath
+  let prefix = ''
+  if (Buffer.byteLength(name, 'utf8') > 100) {
+    const slash = filePath.lastIndexOf('/')
+    if (slash <= 0) throw new ArchiveError('unsafe-archive', `tar 路径过长：${filePath}`)
+    prefix = filePath.slice(0, slash)
+    name = filePath.slice(slash + 1)
+    if (Buffer.byteLength(name, 'utf8') > 100 || Buffer.byteLength(prefix, 'utf8') > 155) {
+      throw new ArchiveError('unsafe-archive', `tar 路径过长：${filePath}`)
+    }
+  }
+  header.write(name, 0, 100, 'utf8')
+  header.write(`${mode.toString(8).padStart(7, '0')}\0`, 100, 8, 'ascii')
+  header.write('0000000\0', 108, 8, 'ascii')
+  header.write('0000000\0', 116, 8, 'ascii')
+  if (!Number.isSafeInteger(size) || size < 0 || size > 0o77777777777) {
+    throw new ArchiveError('invalid-archive', 'tar 条目大小无效')
+  }
+  header.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii')
+  header.write(`${Math.max(0, Math.floor(mtime)).toString(8).padStart(11, '0')}\0`, 136, 12, 'ascii')
+  header.fill(0x20, 148, 156)
+  header.write('0', 156, 1, 'ascii')
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  if (prefix) header.write(prefix, 345, 155, 'utf8')
+  let sum = 0
+  for (let i = 0; i < 512; i += 1) sum += header[i]
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
+  return header
+}
+
+export function patchTarGzFiles(bytes, updates, { maxUnpackedBytes = 512 * 1024 * 1024 } = {}) {
+  const replaceMap = new Map()
+  for (const [rawPath, rawBody] of updates instanceof Map ? updates : Object.entries(updates ?? {})) {
+    const normalized = String(rawPath).replace(/^\.\//u, '')
+    if (!safeRelativePath(normalized)) {
+      throw new ArchiveError('unsafe-archive', `tar 写入路径不安全：${rawPath}`)
+    }
+    replaceMap.set(normalized, Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody))
+  }
+  if (replaceMap.size === 0) return Buffer.from(bytes)
+
+  let tar
+  try {
+    tar = gunzipSync(bytes, { maxOutputLength: maxUnpackedBytes })
+  } catch (error) {
+    throw new ArchiveError(
+      'archive-too-large',
+      `解压后的 tar 制品失败或超过 ${Math.round(maxUnpackedBytes / 1024 / 1024)} MiB：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+
+  const chunks = []
+  let globalPax = null
+  let nextPax = null
+  let nextLongName = null
+  let pendingHeaderStart = null
+
+  for (let offset = 0; offset + 512 <= tar.length;) {
+    const header = tar.subarray(offset, offset + 512)
+    if (header.every(x => x === 0)) break
+    const field = (a, b) => header.subarray(a, b).toString('utf8').split('\0')[0]
+    const name = field(0, 100)
+    const prefix = field(345, 500)
+    const ustarPath = prefix ? `${prefix}/${name}` : name
+    const type = field(156, 157)
+    const headerSize = parseTarHeaderSize(header)
+    const start = offset + 512
+
+    if (type === 'x' || type === 'g' || type === 'L') {
+      if (!Number.isSafeInteger(headerSize) || headerSize > MAX_TAR_PAX_BYTES || start + headerSize > tar.length) {
+        throw new ArchiveError('invalid-archive', '无效 tar 扩展头长度')
+      }
+      const payload = tar.subarray(start, start + headerSize)
+      const nextOffset = start + Math.ceil(headerSize / 512) * 512
+      if (type === 'x') {
+        if (pendingHeaderStart === null) pendingHeaderStart = offset
+        nextPax = Object.assign(nextPax ?? Object.create(null), parsePaxRecords(payload))
+      } else if (type === 'g') {
+        globalPax = Object.assign(globalPax ?? Object.create(null), parsePaxRecords(payload))
+        chunks.push(tar.subarray(offset, nextOffset))
+      } else {
+        if (pendingHeaderStart === null) pendingHeaderStart = offset
+        nextLongName = payload.toString('utf8').replace(/\0+$/, '')
+      }
+      offset = nextOffset
+      continue
+    }
+
+    const pax = nextPax || globalPax ? { ...(globalPax ?? {}), ...(nextPax ?? {}) } : null
+    const longName = nextLongName
+    const blockStart = pendingHeaderStart ?? offset
+    nextPax = null
+    nextLongName = null
+    pendingHeaderStart = null
+
+    let size = headerSize
+    if (pax?.size !== undefined) {
+      if (!/^\d+$/.test(pax.size)) throw new ArchiveError('invalid-archive', '无效 tar 长度')
+      size = Number(pax.size)
+    }
+    if (!Number.isSafeInteger(size) || start + size > tar.length) {
+      throw new ArchiveError('invalid-archive', 'tar 条目长度越界')
+    }
+
+    const blockEnd = start + Math.ceil(size / 512) * 512
+    const entryPath = (pax?.path ?? longName ?? ustarPath).replace(/^\.\//u, '')
+    if (!replaceMap.has(entryPath)) {
+      chunks.push(tar.subarray(blockStart, blockEnd))
+    }
+    offset = blockEnd
+  }
+
+  for (const [filePath, body] of replaceMap) {
+    chunks.push(buildUstarHeader(filePath, body.byteLength))
+    if (body.byteLength > 0) {
+      chunks.push(body)
+      const pad = (512 - (body.byteLength % 512)) % 512
+      if (pad > 0) chunks.push(Buffer.alloc(pad, 0))
+    }
+  }
+  chunks.push(Buffer.alloc(1024, 0))
+  return gzipSync(Buffer.concat(chunks))
 }

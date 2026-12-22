@@ -68,6 +68,7 @@ function App() {
   const [audit, setAudit] = useState<AuditRecord[]>([])
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null)
   const [bootstrapPackages, setBootstrapPackages] = useState<PlatformPackage[]>([])
+  const [bootstrapCatalogUrl, setBootstrapCatalogUrl] = useState<string | null>(null)
   const [coreReleases, setCoreReleases] = useState<CoreReleaseIndex["releases"]>([])
   const [health, setHealth] = useState<AdminHealthReport | null>(null)
   const [healthBusy, setHealthBusy] = useState(false)
@@ -112,7 +113,7 @@ function App() {
         .then(readJson<PublicCatalog>)
         .catch(() => null),
       fetch("/bootstrap-index.json", { cache: "no-store" })
-        .then(readJson<{ packages?: PlatformPackage[] }>)
+        .then(readJson<{ packages?: PlatformPackage[]; catalogUrl?: string }>)
         .catch(() => null),
       fetch("/core-release-index.json", { cache: "no-store" })
         .then(readJson<CoreReleaseIndex>)
@@ -125,6 +126,7 @@ function App() {
     setStats(admin.stats ?? null)
     setCatalog(publicCatalog)
     setBootstrapPackages(Array.isArray(bootstrapInfo?.packages) ? bootstrapInfo.packages : [])
+    setBootstrapCatalogUrl(typeof bootstrapInfo?.catalogUrl === "string" && bootstrapInfo.catalogUrl.trim() !== "" ? bootstrapInfo.catalogUrl : null)
     setCoreReleases(Array.isArray(coreInfo?.releases) ? coreInfo.releases : [])
     setTelemetryOverview(overviewData)
     setCapabilityTelemetry(capTelemetryData?.byCapability ?? {})
@@ -712,6 +714,7 @@ function App() {
                     telemetryOverview={telemetryOverview}
                     capabilityTelemetry={capabilityTelemetry}
                     latestBootstrap={latestBootstrap}
+                    bootstrapCatalogUrl={bootstrapCatalogUrl}
                     latestCoreRelease={latestCoreRelease}
                     audit={audit}
                     health={health}

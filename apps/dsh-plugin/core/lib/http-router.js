@@ -104,6 +104,28 @@ export async function routeCoreRequest(service, req, res, route, url) {
       sendJson(res, 200, await service.coreStatus())
       return true
     }
+    if (route === '/api/center/check') {
+      if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      const server = url.searchParams.get('server') ?? service.catalogSync.source
+      sendJson(res, 200, await service.checkCenterUpdate(server, { force: true }))
+      return true
+    }
+    if (route === '/api/center/upgrade-bootstrap') {
+      if (req.method !== 'POST') throw Object.assign(new Error('Method not allowed'), { status: 405 })
+      const body = await bodyJson(req)
+      const prepared = await service.prepareBootstrapUpgrade(body.serverUrl, body.version)
+      res.once?.('finish', () => {
+        setTimeout(() => {
+          void prepared.apply()
+        }, 120).unref?.()
+      })
+      sendJson(res, 202, {
+        upgrading: true,
+        version: prepared.version,
+        packageUrl: prepared.packageUrl,
+      })
+      return true
+    }
     if (route === '/api/config') {
       if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
       const configuredUrl = String(process.env.CAPABILITY_CENTER_CATALOG_URL ?? '').trim()
@@ -169,6 +191,7 @@ export async function routeCoreRequest(service, req, res, route, url) {
       if (req.method !== 'GET') throw Object.assign(new Error('Method not allowed'), { status: 405 })
       sendJson(res, 200, await service.inspect(
         url.searchParams.get('offline') === '1' ? '' : (url.searchParams.get('server') ?? service.catalogSync.source),
+        { force: url.searchParams.get('force') === '1' },
       ))
       return true
     }

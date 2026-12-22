@@ -38,6 +38,7 @@ interface OverviewViewProps {
   telemetryOverview: TelemetryOverview | null
   capabilityTelemetry: Record<string, CapabilityTelemetrySummary>
   latestBootstrap: PlatformPackage | null
+  bootstrapCatalogUrl: string | null
   latestCoreRelease: CoreReleaseIndex["releases"][number] | null
   audit: AuditRecord[]
   health: AdminHealthReport | null
@@ -61,6 +62,7 @@ export function OverviewView({
   telemetryOverview,
   capabilityTelemetry,
   latestBootstrap,
+  bootstrapCatalogUrl,
   latestCoreRelease,
   audit,
   health,
@@ -180,19 +182,25 @@ export function OverviewView({
                 </Badge>
               </div>
               {latestBootstrap ? (() => {
-                const bootstrapUrl = `${window.location.origin}/bootstrap/${latestBootstrap.name}`
+                const publicOrigin = bootstrapCatalogUrl ? bootstrapCatalogUrl.replace(/\/+$/u, "") : window.location.origin
+                const bootstrapUrl = `${publicOrigin}/bootstrap/dsh-cc-bootstrap.tgz`
                 return (
                   <>
                     <p className="text-xs leading-5 text-muted-foreground">
-                      员工首次接入时，在 DSH 桌面端插件管理中填入下方插件地址安装一次即可（{formatBytes(latestBootstrap.bytes)}），后续核心与能力更新均在能力中心内完成。
+                      员工首次接入时，在 DSH 桌面端插件管理中填入下方固定地址安装一次即可，始终自动下发最新版本 v{latestBootstrap.version}（{formatBytes(latestBootstrap.bytes)}），后续更新均在能力中心内完成。
                     </p>
+                    {bootstrapCatalogUrl && (
+                      <p className="text-[11px] leading-4 text-[var(--tertiary-foreground)]">
+                        已按服务端环境变量注入终端默认地址：<code className="dsh-code text-foreground">{bootstrapCatalogUrl}</code>
+                      </p>
+                    )}
                     <div className="flex items-start gap-2 rounded-md border border-border bg-card px-2.5 py-2">
                       <Link2 className="mt-0.5 size-3.5 shrink-0 text-[var(--tertiary-foreground)]" />
                       <code
                         className="dsh-code min-w-0 flex-1 select-all break-words text-[11px] leading-4 text-foreground"
                         title={bootstrapUrl}
                       >
-                        {window.location.origin}/bootstrap/<wbr />{latestBootstrap.name}
+                        {publicOrigin}/bootstrap/<wbr />dsh-cc-bootstrap.tgz
                       </code>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -209,7 +217,7 @@ export function OverviewView({
                         复制插件地址
                       </Button>
                       <Button size="sm" variant="ghost" asChild>
-                        <a href={`/bootstrap/${latestBootstrap.name}`} download>
+                        <a href="/bootstrap/dsh-cc-bootstrap.tgz" download={latestBootstrap.name}>
                           <Download />
                           下载 TGZ
                         </a>

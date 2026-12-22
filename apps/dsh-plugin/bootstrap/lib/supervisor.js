@@ -237,6 +237,7 @@ export class EngineSupervisor {
     this.lifecycleQueue = Promise.resolve()
     this.inFlightHandles = new Set()
     this.seed = undefined
+    this.bootstrapVersion = undefined
     this.lastLaunchError = null
     this.feedbackEmail = typeof feedbackEmail === 'string' && feedbackEmail.trim() !== ''
       ? feedbackEmail.trim()
@@ -302,6 +303,10 @@ export class EngineSupervisor {
       const catalogConfig = await readJson(join(this.packageRoot, 'catalog-config.json'), {})
       this.defaultCatalogUrl = catalogConfig.catalogUrl
         ? normalizeServerUrl(catalogConfig.catalogUrl)
+        : undefined
+      const bootstrapPkg = await readJson(join(this.packageRoot, 'package.json'), {})
+      this.bootstrapVersion = typeof bootstrapPkg.version === 'string' && bootstrapPkg.version.trim() !== ''
+        ? bootstrapPkg.version.trim()
         : undefined
       const seed = await this.ensureSeed()
       this.seed = seed
@@ -464,6 +469,7 @@ export class EngineSupervisor {
       let candidateEngine
       const runtime = {
         version: manifest.version,
+        bootstrapVersion: this.bootstrapVersion,
         dataRoot: this.root,
         http: this.http,
         hostVersion: detectHostVersion(this.ctx),
@@ -790,6 +796,7 @@ export class EngineSupervisor {
       ...state,
       lastFailure: state.lastFailure ?? this.lastLaunchError ?? null,
       activeVersion: this.engine?.version ?? null,
+      bootstrapVersion: this.bootstrapVersion ?? null,
       ready: this.engine !== undefined,
       protocolVersion: CORE_PROTOCOL_VERSION,
       targetDsh: this.hostVersion(),

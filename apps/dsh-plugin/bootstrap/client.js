@@ -15,6 +15,10 @@ window.__ModuleLoader__.load({
     const CONFIGURABLE_PLUGINS = 'dsh-cc/configurable-plugins';
     const GET_CONFIGURABLE_PLUGINS = 'dsh-cc/get-configurable-plugins';
     const OPEN_PLUGIN_CONFIG = 'dsh-cc/open-plugin-config';
+    const CLIENT_SYNC_STATE = 'dsh-cc/client-sync-state';
+    const GET_CLIENT_SYNC_STATE = 'dsh-cc/get-client-sync-state';
+    const RETRY_CLIENT_SYNC = 'dsh-cc/retry-client-sync';
+    const PLUGIN_REFRESH_CLEARED = 'dsh-cc/plugin-refresh-cleared';
     const SERVER_STORAGE_KEY = 'dsh-cc.serverUrl';
     const REFRESH_PENDING_KEY = 'dsh-cc.refresh-pending';
     const REFRESH_CLAIM_KEY = 'dsh-cc.refresh-claim';
@@ -27,6 +31,7 @@ window.__ModuleLoader__.load({
     const UPDATES_MESSAGE_KEYS = new Set(['type', 'origin']);
     const GET_CONFIGURABLE_KEYS = new Set(['type', 'origin']);
     const OPEN_CONFIG_KEYS = new Set(['type', 'packageName', 'title', 'origin']);
+    const CLIENT_SYNC_REQUEST_KEYS = new Set(['type', 'origin']);
     const DRAFT_TIMEOUT_MS = 15_000;
     const UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
     const UPDATE_CHECK_DEBOUNCE_MS = 250;
@@ -97,6 +102,24 @@ window.__ModuleLoader__.load({
         && PACKAGE_NAME.test(value.packageName)
         && typeof value.title === 'string'
         && value.title.length <= 120
+        && value.origin === window.location.origin;
+    }
+
+    function isGetClientSyncMessage(value) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+      const keys = Object.keys(value);
+      return keys.length === CLIENT_SYNC_REQUEST_KEYS.size
+        && keys.every(key => CLIENT_SYNC_REQUEST_KEYS.has(key))
+        && value.type === GET_CLIENT_SYNC_STATE
+        && value.origin === window.location.origin;
+    }
+
+    function isRetryClientSyncMessage(value) {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+      const keys = Object.keys(value);
+      return keys.length === CLIENT_SYNC_REQUEST_KEYS.size
+        && keys.every(key => CLIENT_SYNC_REQUEST_KEYS.has(key))
+        && value.type === RETRY_CLIENT_SYNC
         && value.origin === window.location.origin;
     }
 
@@ -302,6 +325,58 @@ window.__ModuleLoader__.load({
           }
         }
 
+        function clientEntries() {
+          try {
+            const modules = typeof ctx.get === 'function' ? ctx.get('modules') : ctx.modules;
+            return modules?.entries;
+          } catch {
+            return undefined;
+          }
+        }
+
+        function clientSyncPayload() {
+          const entries = clientEntries();
+          const stateSource = entries?.state;
+          const snapshot = typeof stateSource?.getSnapshot === 'function' ? stateSource.getSnapshot() : undefined;
+          const failures = Array.isArray(snapshot?.failures)
+            ? snapshot.failures
+                .filter(entry => entry && typeof entry.id === 'string')
+                .map(entry => ({
+                  id: entry.id.slice(0, 128),
+                  message: String(entry.message ?? '').slice(0, 400),
+                }))
+            : [];
+          return {
+            type: CLIENT_SYNC_STATE,
+            desktopShell: isDesktopShell(),
+            liveSyncSupported: Boolean(stateSource && typeof entries?.retry === 'function'),
+            syncing: snapshot?.syncing === true,
+            failures,
+          };
+        }
+
+        function postClientSyncState(targetWindow = frameWindow) {
+          if (!targetWindow || typeof targetWindow.postMessage !== 'function') return;
+          try {
+            targetWindow.postMessage(clientSyncPayload(), window.location.origin);
+          } catch {
+            // The frame may not be ready yet or may have closed.
+          }
+        }
+
+        function postPluginRefreshCleared(itemId, version, targetWindow = frameWindow) {
+          if (!targetWindow || typeof targetWindow.postMessage !== 'function') return;
+          try {
+            targetWindow.postMessage({
+              type: PLUGIN_REFRESH_CLEARED,
+              itemId,
+              version,
+            }, window.location.origin);
+          } catch {
+            // The frame may not be ready yet or may have closed.
+          }
+        }
+
         async function checkForUpdates() {
           if (bridgeDisposed || typeof window.fetch !== 'function') return;
           checkController?.abort();
@@ -344,7 +419,7 @@ window.__ModuleLoader__.load({
               if (notice.target === 'core') {
                 if (payload?.core?.ready !== true
                   || payload.core.activeVersion !== notice.version) continue;
-                message = `能力中心核心 v${notice.version} 已生效。`;
+                message = `能力中心 v${notice.version} 已更新并生效。`;
                 removeSession(PLUGIN_REFRESH_KEY);
               } else {
                 const item = payload?.plugins?.[notice.itemId];
@@ -395,6 +470,7 @@ window.__ModuleLoader__.load({
           if (isDesktopShell()) {
             removeSession(REFRESH_PENDING_KEY);
             removePluginRefresh(itemId, version);
+            postPluginRefreshCleared(itemId, version);
             const verb = action === 'install' ? '已安装' : '已更新';
             refreshNoticeStore.set({
               message: `${itemId} v${version} ${verb}，请退出并重新打开 DSH 后生效。`,
@@ -504,6 +580,21 @@ window.__ModuleLoader__.load({
             postConfigurablePlugins(event.source);
             return;
           }
+          if (isGetClientSyncMessage(event.data)) {
+            postClientSyncState(event.source);
+            return;
+          }
+          if (isRetryClientSyncMessage(event.data)) {
+            const entries = clientEntries();
+            if (typeof entries?.retry === 'function') {
+              Promise.resolve(entries.retry()).catch(() => undefined).finally(() => {
+                if (!bridgeDisposed) postClientSyncState(event.source);
+              });
+            } else {
+              postClientSyncState(event.source);
+            }
+            return;
+          }
           if (isOpenPluginConfigMessage(event.data)) {
             pluginConfigStore.set({
               packageName: event.data.packageName,
@@ -542,6 +633,12 @@ window.__ModuleLoader__.load({
                 postConfigurablePlugins();
               })
             : undefined;
+          const entriesState = clientEntries()?.state;
+          const unsubscribeClientSync = typeof entriesState?.subscribe === 'function'
+            ? entriesState.subscribe(() => {
+                postClientSyncState();
+              })
+            : undefined;
           if (restoredNotice !== undefined) {
             void verifyRefreshNotice(restoredNotice);
           }
@@ -556,6 +653,7 @@ window.__ModuleLoader__.load({
             clearTimeout(checkDebounce);
             clearTimeout(toastTimer);
             if (typeof unsubscribeConfigSlot === 'function') unsubscribeConfigSlot();
+            if (typeof unsubscribeClientSync === 'function') unsubscribeClientSync();
             window.removeEventListener('message', onMessage);
             window.removeEventListener('storage', onStorage);
             window.removeEventListener('online', onOnline);
@@ -684,7 +782,10 @@ window.__ModuleLoader__.load({
           },
           h('iframe', {
             ref: node => { frameWindow = node?.contentWindow ?? undefined; },
-            onLoad: () => { postConfigurablePlugins(); },
+            onLoad: () => {
+              postConfigurablePlugins();
+              postClientSyncState();
+            },
             src: frameSrc,
             title: '能力中心',
             style: {

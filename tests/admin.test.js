@@ -4,11 +4,12 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { gzipSync } from 'node:zlib'
 import { Store } from '../apps/admin/store.js'
 import { createAdmin } from '../apps/admin/server.js'
 import { pluginDescriptor, sha256 } from '../packages/protocol/index.js'
+import { parseTarGz } from '../packages/protocol/archive.js'
 import { makeCapabilityZip, zipFiles } from '../packages/publisher/pack.js'
 import { readCapabilityUpload, validateBundle } from '../packages/publisher/index.js'
 const token='test-admin-token-at-least-24-characters'
@@ -136,28 +137,72 @@ test('核心也只通过上传与发布提供更新索引',()=>{
  store.change(item.id,item.version,'revoke');assert.equal(store.coreIndex().releases.length,0)
  }finally{store.close();rmSync(root,{recursive:true,force:true})}
 })
-test('引导包走独立只读通道，不进入能力目录',async()=>{
+test('引导包走独立只读通道，支持无版本号最新版与缺失版本回退',async()=>{
  const root=mkdtempSync(join(tmpdir(),'dsh-bootstrap-')),store=new Store(root)
  const server=createAdmin({store,token})
  await new Promise(r=>server.listen(0,'127.0.0.1',r))
  const base='http://127.0.0.1:'+server.address().port
- const name='dsh-cc-bootstrap-1.0.0.tgz',body=Buffer.from('fake-tgz-bytes')
+ const v1Name='dsh-cc-bootstrap-1.0.0.tgz',v1Body=Buffer.from('fake-tgz-bytes-1.0.0')
+ const v2Name='dsh-cc-bootstrap-1.0.6.tgz',v2Body=Buffer.from('fake-tgz-bytes-1.0.6')
  try{
   assert.deepEqual(store.platformPackages(),[])
-  assert.equal((await fetch(base+'/bootstrap/'+name)).status,404)
-  writeFileSync(join(root,'bootstrap',name),body)
+  assert.equal((await fetch(base+'/bootstrap/dsh-cc-bootstrap.tgz')).status,404)
+  assert.equal((await fetch(base+'/bootstrap/'+v1Name)).status,404)
+  assert.equal((await fetch(base+'/bootstrap/dsh-cc-bootstrap-9.9.9.tgz')).status,404)
+
+  writeFileSync(join(root,'bootstrap',v1Name),v1Body)
   const index=await (await fetch(base+'/bootstrap-index.json')).json()
   assert.equal(index.schemaVersion,1)
-  assert.deepEqual(index.packages.map(p=>[p.name,p.version,p.bytes]),[[name,'1.0.0',body.length]])
-  const download=await fetch(base+'/bootstrap/'+name)
-  assert.equal(download.status,200)
-  assert.equal(download.headers.get('content-type'),'application/octet-stream')
-  assert.deepEqual(Buffer.from(await download.arrayBuffer()),body)
-  // 平台包不进能力目录，也不受管理令牌保护。
+  assert.deepEqual(index.packages.map(p=>[p.name,p.version,p.bytes]),[[v1Name,'1.0.0',v1Body.length]])
+
+  const exactV1=await fetch(base+'/bootstrap/'+v1Name)
+  assert.equal(exactV1.status,200)
+  assert.equal(exactV1.headers.get('content-type'),'application/octet-stream')
+  assert.equal(exactV1.headers.get('x-dsh-cc-bootstrap-version'),'1.0.0')
+  assert.equal(exactV1.headers.get('x-dsh-cc-bootstrap-fallback'),null)
+  assert.deepEqual(Buffer.from(await exactV1.arrayBuffer()),v1Body)
+
+  const latestV1=await fetch(base+'/bootstrap/dsh-cc-bootstrap.tgz')
+  assert.equal(latestV1.status,200)
+  assert.equal(latestV1.headers.get('x-dsh-cc-bootstrap-version'),'1.0.0')
+  assert.equal(latestV1.headers.get('x-dsh-cc-bootstrap-fallback'),null)
+  assert.match(latestV1.headers.get('content-disposition')??'',/dsh-cc-bootstrap-1\.0\.0\.tgz/u)
+  assert.deepEqual(Buffer.from(await latestV1.arrayBuffer()),v1Body)
+  const v1Etag=latestV1.headers.get('etag')
+
+  // 上传更高版本后，无版本号地址和不存在的版本均自动返回最新 1.0.6，既有旧版本仍精确返回。
+  writeFileSync(join(root,'bootstrap',v2Name),v2Body)
+  const latestV2=await fetch(base+'/bootstrap/dsh-cc-bootstrap.tgz',{headers:{'if-none-match':v1Etag}})
+  assert.equal(latestV2.status,200)
+  assert.equal(latestV2.headers.get('x-dsh-cc-bootstrap-version'),'1.0.6')
+  assert.equal(latestV2.headers.get('x-dsh-cc-bootstrap-fallback'),null)
+  assert.match(latestV2.headers.get('content-disposition')??'',/dsh-cc-bootstrap-1\.0\.6\.tgz/u)
+  assert.deepEqual(Buffer.from(await latestV2.arrayBuffer()),v2Body)
+
+  const fallbackMissing=await fetch(base+'/bootstrap/dsh-cc-bootstrap-9.9.9.tgz')
+  assert.equal(fallbackMissing.status,200)
+  assert.equal(fallbackMissing.headers.get('x-dsh-cc-bootstrap-version'),'1.0.6')
+  assert.equal(fallbackMissing.headers.get('x-dsh-cc-bootstrap-fallback'),'latest')
+  assert.match(fallbackMissing.headers.get('content-disposition')??'',/dsh-cc-bootstrap-1\.0\.6\.tgz/u)
+  assert.deepEqual(Buffer.from(await fallbackMissing.arrayBuffer()),v2Body)
+
+  const stillExactV1=await fetch(base+'/bootstrap/'+v1Name)
+  assert.equal(stillExactV1.status,200)
+  assert.equal(stillExactV1.headers.get('x-dsh-cc-bootstrap-version'),'1.0.0')
+  assert.deepEqual(Buffer.from(await stillExactV1.arrayBuffer()),v1Body)
+
+  // 下载统计按实际下发的版本记账，不会记录不存在的 9.9.9。
+  const stats=store.downloadStats()
+  assert.equal(stats.byVersion.some(r=>r.id==='dsh-cc-bootstrap'&&r.version==='9.9.9'),false)
+  assert.equal(stats.byVersion.find(r=>r.id==='dsh-cc-bootstrap'&&r.version==='1.0.6')?.count,2)
+  assert.equal(stats.byVersion.find(r=>r.id==='dsh-cc-bootstrap'&&r.version==='1.0.0')?.count,3)
+
+  // 平台包不进能力目录，也不受管理令牌保护；非法或越界路径仍返回 404。
   assert.equal(store.catalog().items.length,0)
-  assert.equal((await fetch(base+'/bootstrap/dsh-cc-bootstrap-9.9.9.tgz')).status,404)
   assert.equal((await fetch(base+'/bootstrap/..%2Fcatalog.sqlite')).status,404)
+  assert.equal((await fetch(base+'/bootstrap/dsh-cc-bootstrap-..tgz')).status,404)
   assert.equal((await fetch(base+'/bootstrap/notes.txt')).status,404)
+  assert.equal((await fetch(base+'/bootstrap/')).status,404)
  }finally{
   await new Promise(r=>server.close(r))
   store.close()
@@ -435,6 +480,136 @@ test('一键下架能力原子下架全部已发布版本并校验组合引用',
  }finally{
   await new Promise(r=>server.close(r))
   store.close()
+  rmSync(root,{recursive:true,force:true})
+ }
+})
+
+test('服务端配置 CAPABILITY_CENTER_CATALOG_URL 时动态注入引导包默认地址且不改磁盘原包',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'dsh-bootstrap-url-'))
+ const pkgDir=join(root,'pkg')
+ const dataDir=join(root,'data')
+ mkdirSync(pkgDir,{recursive:true})
+ const packBootstrap=(version,oldCatalogUrl)=>{
+  const manifest={
+   name:'dsh-cc-bootstrap',
+   version,
+   description:'bootstrap fixture',
+   files:['package.json','cordis.patch.yml','index.js',...(oldCatalogUrl?['catalog-config.json']:[])],
+   engines:{dsh:'>=0.2.1-rc.2'},
+   dsh:{bundle:{patch:'./cordis.patch.yml'}},
+  }
+  writeFileSync(join(pkgDir,'package.json'),JSON.stringify(manifest))
+  writeFileSync(join(pkgDir,'cordis.patch.yml'),'plugins: []\n')
+  writeFileSync(join(pkgDir,'index.js'),'export const ok = true\n')
+  if(oldCatalogUrl){
+   writeFileSync(join(pkgDir,'catalog-config.json'),JSON.stringify({catalogUrl:oldCatalogUrl})+'\n')
+  }else{
+   rmSync(join(pkgDir,'catalog-config.json'),{force:true})
+  }
+  const [packed]=JSON.parse(execFileSync('npm',['pack','--ignore-scripts','--json','--pack-destination',root],{cwd:pkgDir,encoding:'utf8'}))
+  return readFileSync(join(root,packed.filename))
+ }
+ try{
+  const rawWithoutConfig=packBootstrap('1.0.0',null)
+  const rawWithOldConfig=packBootstrap('1.1.0','http://old.example.invalid/')
+  assert.throws(()=>new Store(dataDir,{catalogUrl:'not-a-valid-url'}),/服务器地址必须是完整/u)
+
+  const store1=new Store(dataDir,{catalogUrl:'https://cap.intranet.example'})
+  const server1=createAdmin({store:store1,token})
+  await new Promise(r=>server1.listen(0,'127.0.0.1',r))
+  const base1='http://127.0.0.1:'+server1.address().port
+  let etag1
+  try{
+   const up1=await fetch(base1+'/api/admin/bootstrap?filename=dsh-cc-bootstrap-1.0.0.tgz',{
+    method:'POST',headers:{authorization:'Bearer '+token},body:rawWithoutConfig,
+   })
+   assert.equal(up1.status,201)
+   const up2=await fetch(base1+'/api/admin/bootstrap?filename=dsh-cc-bootstrap-1.1.0.tgz',{
+    method:'POST',headers:{authorization:'Bearer '+token},body:rawWithOldConfig,
+   })
+   assert.equal(up2.status,201)
+
+   // 磁盘原件保持未修改
+   assert.deepEqual(readFileSync(join(dataDir,'bootstrap','dsh-cc-bootstrap-1.0.0.tgz')),rawWithoutConfig)
+   assert.deepEqual(readFileSync(join(dataDir,'bootstrap','dsh-cc-bootstrap-1.1.0.tgz')),rawWithOldConfig)
+
+   const index=await (await fetch(base1+'/bootstrap-index.json')).json()
+   assert.equal(index.catalogUrl,'https://cap.intranet.example/')
+   assert.equal(index.packages.length,2)
+
+   // 最新版（覆盖原 catalog-config.json，不产生重复条目）
+   const resLatest=await fetch(base1+'/bootstrap/dsh-cc-bootstrap.tgz')
+   assert.equal(resLatest.status,200)
+   etag1=resLatest.headers.get('etag')
+   const latestBytes=Buffer.from(await resLatest.arrayBuffer())
+   assert.equal(latestBytes.byteLength,index.packages[0].bytes)
+   const latestEntries=parseTarGz(latestBytes)
+   const latestConfigs=latestEntries.filter(e=>e.path.replace(/^\.\//u,'')==='package/catalog-config.json')
+   assert.equal(latestConfigs.length,1)
+   assert.deepEqual(JSON.parse(latestConfigs[0].body.toString('utf8')),{catalogUrl:'https://cap.intranet.example/'})
+   assert.equal(latestEntries.some(e=>e.path.replace(/^\.\//u,'')==='package/package.json'),true)
+   assert.equal(latestEntries.some(e=>e.path.replace(/^\.\//u,'')==='package/index.js'),true)
+
+   // 旧版（原本无 catalog-config.json，动态补入）
+   const resOld=await fetch(base1+'/bootstrap/dsh-cc-bootstrap-1.0.0.tgz')
+   assert.equal(resOld.status,200)
+   const oldBytes=Buffer.from(await resOld.arrayBuffer())
+   assert.equal(oldBytes.byteLength,index.packages[1].bytes)
+   const oldEntries=parseTarGz(oldBytes)
+   const oldConfigs=oldEntries.filter(e=>e.path.replace(/^\.\//u,'')==='package/catalog-config.json')
+   assert.equal(oldConfigs.length,1)
+   assert.deepEqual(JSON.parse(oldConfigs[0].body.toString('utf8')),{catalogUrl:'https://cap.intranet.example/'})
+
+   // 校验 HEAD / 304 / Range 206 在动态注入包上依然正常工作
+   const headRes=await fetch(base1+'/bootstrap/dsh-cc-bootstrap.tgz',{method:'HEAD'})
+   assert.equal(headRes.status,200)
+   assert.equal(Number(headRes.headers.get('content-length')),latestBytes.byteLength)
+   assert.equal((await fetch(base1+'/bootstrap/dsh-cc-bootstrap.tgz',{headers:{'if-none-match':etag1}})).status,304)
+   const rangeRes=await fetch(base1+'/bootstrap/dsh-cc-bootstrap.tgz',{headers:{range:'bytes=0-15'}})
+   assert.equal(rangeRes.status,206)
+   assert.deepEqual(Buffer.from(await rangeRes.arrayBuffer()),latestBytes.subarray(0,16))
+  }finally{
+   await new Promise(r=>server1.close(r))
+   store1.close()
+  }
+
+  // 以不同 CAPABILITY_CENTER_CATALOG_URL 启动独立 server.js 进程，验证环境变量生效、ETag 变化与启动日志
+  const child=spawn(process.execPath,[new URL('../apps/admin/server.js',import.meta.url).pathname],{
+   env:{
+    ...process.env,
+    CAPABILITY_CENTER_ADMIN_TOKEN:token,
+    CAPABILITY_CENTER_ADMIN_DATA:dataDir,
+    CAPABILITY_CENTER_ADMIN_HOST:'127.0.0.1',
+    CAPABILITY_CENTER_ADMIN_PORT:'0',
+    CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG:'1',
+    CAPABILITY_CENTER_CATALOG_URL:'http://10.20.30.40:8780',
+   },
+   stdio:['ignore','pipe','pipe'],
+  })
+  let output=''
+  try{
+   const base2=await new Promise((resolveReady,rejectReady)=>{
+    const timer=setTimeout(()=>rejectReady(new Error('server 启动超时:\n'+output)),15_000)
+    child.stdout.on('data',chunk=>{
+     output+=chunk.toString()
+     const match=/Distribution URL: (http:\/\/\S+\/)/u.exec(output)
+     if(match&&output.includes('能力中心插件包文件:')){clearTimeout(timer);resolveReady(match[1])}
+    })
+    child.stderr.on('data',chunk=>{output+=chunk.toString()})
+    child.on('exit',code=>{clearTimeout(timer);rejectReady(new Error(`server 提前退出（${code}）:\n${output}`))})
+   })
+   assert.match(output,/终端能力中心地址: http:\/\/10\.20\.30\.40:8780\//u)
+   assert.match(output,/能力中心插件包地址（最新版 v1\.1\.0）: http:\/\/10\.20\.30\.40:8780\/bootstrap\/dsh-cc-bootstrap\.tgz/u)
+   const res2=await fetch(new URL('bootstrap/dsh-cc-bootstrap.tgz',base2))
+   assert.equal(res2.status,200)
+   assert.notEqual(res2.headers.get('etag'),etag1)
+   const bytes2=Buffer.from(await res2.arrayBuffer())
+   const cfg2=parseTarGz(bytes2).find(e=>e.path.replace(/^\.\//u,'')==='package/catalog-config.json')
+   assert.deepEqual(JSON.parse(cfg2.body.toString('utf8')),{catalogUrl:'http://10.20.30.40:8780/'})
+  }finally{
+   child.kill('SIGTERM')
+  }
+ }finally{
   rmSync(root,{recursive:true,force:true})
  }
 })

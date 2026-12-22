@@ -43,6 +43,7 @@ CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
    - 设置强随机 `CAPABILITY_CENTER_ADMIN_TOKEN`（至少 24 字符）；
    - **删除** `CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG=1`；
    - 设置 `CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE` 指向 `catalog-private.pem`；
+   - 如构建部署包时未预先写入终端地址（或内网地址/反代域名变更），可在启动时设置 `CAPABILITY_CENTER_CATALOG_URL`（例如 `CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ sh start.sh`），服务端下发引导包时会自动将默认目录地址注入 `catalog-config.json`（不修改磁盘原包，无需重新构建引导包）；
    - 外层挂接 Nginx / Caddy 提供内网 HTTPS 反向代理，并在代理层限制管理接口 `/api/admin/*` 与管理首页 `/` 的访问来源，对外只放开只读目录、核心索引、引导包与制品路由（`/catalog.json`、`/core-release-index.json`、`/bootstrap-index.json`、`/bootstrap/*`、`/packages/*`、`/core/*`、`/healthz`）。
 3. 运行 `sh start.sh` 启动服务。首次默认会在 `data/token.txt` 生成管理员令牌。
 4. 浏览器打开管理台，使用令牌登录后进入「上传版本」，把 `uploads/` 下所有 `*.upload.zip` 拖入批量校验（后台在 `worker_threads` 工作线程校验，不阻塞终端拉取目录），在概览或能力详情核对草稿并发布。
@@ -52,8 +53,10 @@ CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
 在新终端执行一次引导包安装即可（直接从内网服务拉取，无需管理员令牌，无需拷 `.tgz`）：
 
 ```sh
-dsh plugin --profile web add --offline https://capabilities.intranet.example/bootstrap/dsh-cc-bootstrap-<版本>.tgz
+dsh plugin --profile web add --offline https://capabilities.intranet.example/bootstrap/dsh-cc-bootstrap.tgz
 ```
+
+- 上述无版本号地址始终自动返回服务端最新已上传的引导包；指定版本号的地址（`/bootstrap/dsh-cc-bootstrap-<版本>.tgz`）仍受支持，且在请求的版本不存在时会自动回退返回最新版。
 
 - 终端通过环境变量 `CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE` 信任发布方公钥；在 DSH 运行时若额外设置 `CAPABILITY_CENTER_CATALOG_URL` 会覆盖并锁定分发地址。
 - 首次以 URL 安装时建议断公网并清空 pnpm 缓存验证无外网回源；如终端暂时无法通过 HTTP 访问服务，再退回拷贝 `.tgz` 使用本地绝对路径离线安装。
@@ -118,7 +121,7 @@ dsh plugin --profile web add --offline https://capabilities.intranet.example/boo
   1. 在 `apps/dsh-plugin/bootstrap/package.json`（及按需同步 `core/manifest.json`）递增版本；
   2. 携带 `CAPABILITY_CENTER_CATALOG_URL`（及可选公钥/反馈邮箱环境变量）运行 `pnpm build center`；
   3. 登录管理台「概览」页，在引导包卡片点击 **「上传新引导包 (.tgz)」**，上传 `dist/capabilities/center/dsh-cc-bootstrap-<版本>.tgz`；
-  4. **新接入终端**直接通过 `/bootstrap/dsh-cc-bootstrap-<版本>.tgz` 安装最新版；**存量终端**仅在确实需要引导壳本身的新宿主特性时，才需重新执行一次 `dsh plugin --profile web add --offline https://capabilities.intranet.example/bootstrap/dsh-cc-bootstrap-<版本>.tgz`（已有核心状态与本地账本保留）。
+  4. **新接入终端**直接通过固定地址 `/bootstrap/dsh-cc-bootstrap.tgz` 安装最新版（无需修改安装文档中的版本号）；**存量终端**在能力中心内即可直接收到更新提示并一键更新，或重新执行一次 `dsh plugin --profile web add --offline https://capabilities.intranet.example/bootstrap/dsh-cc-bootstrap.tgz`（已有核心状态与本地账本保留）。
 
 ---
 
@@ -145,7 +148,7 @@ pnpm dev
 | `CAPABILITY_CENTER_ADMIN_TOKEN` | 管理台登录令牌（至少 24 字符）。`pnpm dev` 留空自动生成并写入 `.dev/admin-token` |
 | `CAPABILITY_CENTER_ADMIN_DATA` | 数据目录路径（默认 `./.admin-data`，部署包默认 `./data`） |
 | `CAPABILITY_CENTER_ADMIN_HOST` / `CAPABILITY_CENTER_ADMIN_PORT` | 服务监听地址与端口（默认 `127.0.0.1` / `8780`） |
-| `CAPABILITY_CENTER_CATALOG_URL` | 构建时写入引导包的默认目录地址；若设在 DSH 运行时会强制锁定该地址 |
+| `CAPABILITY_CENTER_CATALOG_URL` | 构建时写入引导包的默认目录地址；服务端运行 `start.sh` 时设置同样会在下发引导包时动态注入该默认地址（不改磁盘原包）；若设在 DSH 终端运行时则会强制锁定该地址 |
 | `CAPABILITY_CENTER_CATALOG_SIGNING_KEY_FILE` | 管理台 Ed25519 私钥 PEM 路径（签名 `catalog.json` 与 `core-release-index.json`） |
 | `CAPABILITY_CENTER_CATALOG_PUBLIC_KEY_FILE` | 终端 Ed25519 公钥 PEM 路径（校验目录签名） |
 | `CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG` | 设为 `1` 时仅用于隔离联调允许未签名目录；**生产环境必须移除** |

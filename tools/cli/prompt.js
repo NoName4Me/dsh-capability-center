@@ -71,7 +71,10 @@ function printManifestCheck(log, { defaults, opts }) {
   log(`│ 显示名称：${opts.name}`)
   log(`│ 版本号  ：${c.bold(opts.version)} ${defaults.hasUpstreamVersion && opts.version === defaults.version ? c.dim('(与上游保持一致)') : ''}`)
   if (defaults.packageName) log(`│ npm 包名：${defaults.packageName}`)
-  if (defaults.kind === 'plugin') log(`│ 能力分类：${opts.category === 'mcp' ? 'MCP 工具插件 (mcp)' : '常规插件'}`)
+  if (defaults.kind === 'plugin') {
+    log(`│ 能力分类：${opts.category === 'mcp' ? 'MCP 工具插件 (mcp)' : '常规插件'}`)
+    if (defaults.hasBundledSkill) log(`│ 内置技能：检测到 SKILL.md（随插件一并打包）`)
+  }
   log(`│ DSH 兼容：${opts.dshRange || defaults.dshRange}`)
   log(`│ 简介    ：${opts.description}`)
   if (opts.changelog) log(`│ 更新说明：${opts.changelog}`)

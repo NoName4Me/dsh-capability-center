@@ -79,14 +79,18 @@ node -e "const m=+process.versions.node.split('.')[0];if(m<22)process.exit(1)" \
   || { echo "Node.js 版本过低，需要 22 或更高（建议 24）。当前 $(node -v)" >&2; exit 1; }
 mkdir -p data
 [ -f data/token.txt ] || node -e "require('fs').writeFileSync('data/token.txt',require('crypto').randomBytes(32).toString('hex'))"
-CAPABILITY_CENTER_ADMIN_TOKEN=$(cat data/token.txt)
+CAPABILITY_CENTER_ADMIN_TOKEN=\${CAPABILITY_CENTER_ADMIN_TOKEN:-$(cat data/token.txt)}
 CAPABILITY_CENTER_ADMIN_HOST=\${CAPABILITY_CENTER_ADMIN_HOST:-127.0.0.1}
 CAPABILITY_CENTER_ADMIN_PORT=\${CAPABILITY_CENTER_ADMIN_PORT:-8780}
 CAPABILITY_CENTER_ADMIN_DATA=\${CAPABILITY_CENTER_ADMIN_DATA:-$(pwd)/data}
 CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG=\${CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG:-1}
+CAPABILITY_CENTER_CATALOG_URL=\${CAPABILITY_CENTER_CATALOG_URL:-}
 export CAPABILITY_CENTER_ADMIN_TOKEN CAPABILITY_CENTER_ADMIN_HOST CAPABILITY_CENTER_ADMIN_PORT
-export CAPABILITY_CENTER_ADMIN_DATA CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG
+export CAPABILITY_CENTER_ADMIN_DATA CAPABILITY_CENTER_ALLOW_UNSIGNED_CATALOG CAPABILITY_CENTER_CATALOG_URL
 echo "管理台地址: http://$CAPABILITY_CENTER_ADMIN_HOST:$CAPABILITY_CENTER_ADMIN_PORT/"
+if [ -n "$CAPABILITY_CENTER_CATALOG_URL" ]; then
+  echo "终端能力中心地址: $CAPABILITY_CENTER_CATALOG_URL"
+fi
 echo "管理员令牌: data/token.txt"
 exec node app/server.js
 `
@@ -101,6 +105,9 @@ function readme({ files, uploads }) {
     '  sh start.sh',
     '  首次运行会在 data/token.txt 生成管理员令牌，管理台默认 http://127.0.0.1:8780/',
     '  需要同网段其他机器访问时，先设置 CAPABILITY_CENTER_ADMIN_HOST=0.0.0.0 并放行防火墙端口',
+    '  如需在启动时直接指定终端默认连接的能力中心地址（无需重新构建引导包），可传入：',
+    '    CAPABILITY_CENTER_ADMIN_HOST=0.0.0.0 CAPABILITY_CENTER_CATALOG_URL=http://<服务器IP>:8780/ sh start.sh',
+    '  服务端下发引导包时会自动将该地址注入引导包的默认配置。',
     '',
     '二、增量升级服务端',
     '  先备份并停服，保留 data/ 与定制的 start.sh/私钥，仅整目录替换 app/ 后重启即可。',
@@ -111,8 +118,9 @@ function readme({ files, uploads }) {
     uploads ? '  本包已附带 uploads/ 目录，可直接上传其中的 ZIP。' : '  上传包请单独复制到本机。',
     '',
     '四、终端安装',
-    '  引导插件已放在 data/bootstrap/，启动后可直接在 DSH 桌面端插件管理中填入以下 URL 安装：',
-    '    http://<本机IP>:8780/bootstrap/dsh-cc-bootstrap-<版本>.tgz',
+    '  引导插件已放在 data/bootstrap/，启动后可直接在 DSH 桌面端插件管理中填入以下固定 URL 安装最新版：',
+    '    http://<本机IP>:8780/bootstrap/dsh-cc-bootstrap.tgz',
+    '  （带版本号的历史地址仍受支持，若请求的版本不存在将自动回退到最新已上传版本。）',
     '  也可在管理台「概览」页一键复制插件地址或下载 .tgz 本地导入。',
     '  可访问 /bootstrap-index.json 查看当前可用的引导包版本。',
     '  DSH 运行时不需要管理员令牌。',

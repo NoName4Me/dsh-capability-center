@@ -4,6 +4,7 @@ import {
   Blocks,
   CircleAlert,
   CircleHelp,
+  Download,
   MessageSquare,
   RefreshCw,
   Search,
@@ -49,14 +50,18 @@ import { StatusBanners } from "./components/StatusBanners"
 import { useHostTheme } from "./hooks/useHostTheme"
 import {
   AI_FILTER_KEY,
+  CLIENT_SYNC_STATE,
   CONFIGURABLE_PLUGINS,
   DRAFT_ACK_TIMEOUT_MS,
+  GET_CLIENT_SYNC_STATE,
   GET_CONFIGURABLE_PLUGINS,
   OFFLINE_STORAGE_KEY,
   OPEN_DRAFT,
   OPEN_DRAFT_ACK,
   OPEN_PLUGIN_CONFIG,
+  PLUGIN_REFRESH_CLEARED,
   RELOAD_DSH,
+  RETRY_CLIENT_SYNC,
   STORAGE_KEY,
   UPDATES_CHANGED,
   baseTypeFilters,
@@ -64,6 +69,7 @@ import {
   type Action,
   type AiSearchState,
   type Capability,
+  type ClientSyncState,
   type CoreCheck,
   type CoreStatus,
   type DraftAttempt,
@@ -85,8 +91,8 @@ import { formatBytes } from "@ui/lib/format"
 import {
   buildFeedbackTemplate,
   devDistributionUrl,
+  hasCapabilityUpdate,
   isUpdateAvailable,
-  itemNeedsAttention,
   matchesStatus as matchStatusFilter,
   matchesType,
   readRequiredRefreshes,
@@ -129,13 +135,26 @@ function App() {
   const [settingsError, setSettingsError] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [uninstallTarget, setUninstallTarget] = useState<Capability | null>(null)
+  const [restoreConfirm, setRestoreConfirm] = useState<{
+    backup: unknown
+    toInstallCount: number
+    toToggleCount: number
+    matchedCount: number
+    unavailableCount: number
+  } | null>(null)
   const [operations, setOperations] = useState<Record<string, Operation>>({})
   const [batchUpdating, setBatchUpdating] = useState(false)
   const [core, setCore] = useState<CoreStatus | null>(null)
   const [coreCheck, setCoreCheck] = useState<CoreCheck | null>(null)
-  const [coreBusy, setCoreBusy] = useState<"check" | "stage" | "activate" | null>(null)
+  const [coreBusy, setCoreBusy] = useState<"check" | "stage" | "activate" | "bootstrap" | null>(null)
   const [coreError, setCoreError] = useState<{ title: string; detail: string } | null>(null)
   const [refreshBridge, setRefreshBridge] = useState<RequiredRefreshBridge>({})
+  const [clientSync, setClientSync] = useState<ClientSyncState>({
+    desktopShell: false,
+    liveSyncSupported: false,
+    syncing: false,
+    failures: [],
+  })
   const [refreshRequired, setRefreshRequired] = useState(readRequiredRefreshes)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [feedbackEmail, setFeedbackEmail] = useState<string | null>(null)
@@ -154,12 +173,16 @@ function App() {
   const [diagBusy, setDiagBusy] = useState(false)
   const [backupBusy, setBackupBusy] = useState(false)
   const [catalogResetBusy, setCatalogResetBusy] = useState(false)
+  const [catalogResetConfirmOpen, setCatalogResetConfirmOpen] = useState(false)
   const pendingDrafts = useRef(new Map<string, { itemId: string; timer: number }>())
   const aiSearchAbort = useRef<AbortController | null>(null)
   const operationsRef = useRef(operations)
   operationsRef.current = operations
   const refreshRequiredRef = useRef(refreshRequired)
   refreshRequiredRef.current = refreshRequired
+  const clientLiveSyncActive = refreshBridge.clientLiveSync === true || clientSync.liveSyncSupported
+  const clientLiveSyncRef = useRef(clientLiveSyncActive)
+  clientLiveSyncRef.current = clientLiveSyncActive
 
   const activeServerUrl = serverUrl
 
@@ -179,23 +202,33 @@ function App() {
         reload: payload.refreshBridge.reload === true,
         coreActivation: payload.refreshBridge.coreActivation === true,
         nativeRestart: payload.refreshBridge.nativeRestart === true,
+        clientLiveSync: payload.refreshBridge.clientLiveSync === true,
       })
     }
     if (payload.core) setCore(previous => ({ ...previous, ...payload.core }))
-    if (payload.updates?.core?.updateAvailable && payload.updates.core.latestVersion) {
-      setCoreCheck({
-        updateAvailable: true,
-        currentVersion: payload.updates.core.activeVersion,
-        latestVersion: payload.updates.core.latestVersion,
-      })
+    if (payload.updates?.core) {
+      if (payload.updates.core.updateAvailable && payload.updates.core.latestVersion) {
+        setCoreCheck({
+          updateAvailable: true,
+          currentVersion: payload.updates.core.activeVersion,
+          latestVersion: payload.updates.core.latestVersion,
+          updateKind: payload.updates.core.updateKind ?? "core",
+          downloadUrl: payload.updates.core.downloadUrl ?? null,
+        })
+      } else {
+        setCoreCheck(previous => (previous?.updateAvailable ? null : previous))
+      }
     }
     setError(null)
   }
 
-  async function loadStatus(url = activeServerUrl, background = false) {
+  async function loadStatus(url = activeServerUrl, background = false, force = false) {
     if (!background) setLoading(true)
     try {
-      const suffix = url ? `?server=${encodeURIComponent(url)}` : ""
+      const params = new URLSearchParams()
+      if (url) params.set("server", url)
+      if (force) params.set("force", "1")
+      const suffix = params.toString() ? `?${params.toString()}` : ""
       applyStatus(await requestJson<StatusPayload>(`/dsh-cc/api/status${suffix}`, {
         headers: { accept: "application/json" },
       }))
@@ -224,6 +257,7 @@ function App() {
           reload: payload.refreshBridge.reload === true,
           coreActivation: payload.refreshBridge.coreActivation === true,
           nativeRestart: payload.refreshBridge.nativeRestart === true,
+          clientLiveSync: payload.refreshBridge.clientLiveSync === true,
         })
       }
     } catch (cause) {
@@ -298,11 +332,13 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!refreshBridge.reload) {
-      setRefreshRequired(new Map())
-      writeRequiredRefreshes(new Map())
+    if (!refreshBridge.reload || clientLiveSyncActive) {
+      if (refreshRequiredRef.current.size > 0) {
+        setRefreshRequired(new Map())
+        writeRequiredRefreshes(new Map())
+      }
     }
-  }, [refreshBridge.reload])
+  }, [refreshBridge.reload, clientLiveSyncActive])
 
   useEffect(() => {
     function handleHostMessage(event: MessageEvent<unknown>) {
@@ -314,6 +350,39 @@ function App() {
           ? message.packageNames.filter((name): name is string => typeof name === "string" && name.length > 0)
           : []
         setConfigurablePackages(new Set(names))
+        return
+      }
+      if (message.type === CLIENT_SYNC_STATE) {
+        const record = message as {
+          desktopShell?: unknown
+          liveSyncSupported?: unknown
+          syncing?: unknown
+          failures?: unknown
+        }
+        const failures = Array.isArray(record.failures)
+          ? record.failures
+              .filter((entry): entry is { id: string; message: string } => (
+                Boolean(entry) && typeof entry === "object"
+                && typeof (entry as { id?: unknown }).id === "string"
+                && typeof (entry as { message?: unknown }).message === "string"
+              ))
+          : []
+        setClientSync({
+          desktopShell: record.desktopShell === true,
+          liveSyncSupported: record.liveSyncSupported === true,
+          syncing: record.syncing === true,
+          failures,
+        })
+        return
+      }
+      if (message.type === PLUGIN_REFRESH_CLEARED) {
+        const itemId = "itemId" in message && typeof message.itemId === "string" ? message.itemId : ""
+        if (itemId && refreshRequiredRef.current.has(itemId)) {
+          const next = new Map(refreshRequiredRef.current)
+          next.delete(itemId)
+          setRefreshRequired(next)
+          writeRequiredRefreshes(next)
+        }
         return
       }
       if (message.type !== OPEN_DRAFT_ACK) return
@@ -341,6 +410,7 @@ function App() {
     window.addEventListener("message", handleHostMessage)
     if (window.parent !== window) {
       window.parent.postMessage({ type: GET_CONFIGURABLE_PLUGINS, origin: window.location.origin }, window.location.origin)
+      window.parent.postMessage({ type: GET_CLIENT_SYNC_STATE, origin: window.location.origin }, window.location.origin)
     }
     return () => window.removeEventListener("message", handleHostMessage)
   }, [])
@@ -376,8 +446,8 @@ function App() {
   const statusCounts = useMemo(() => ({
     installed: publicCatalog.filter(item => Boolean(localStates[item.id]?.installed)).length,
     new: publicCatalog.filter(item => Boolean(updates.unread?.includes(item.id))).length,
-    updates: publicCatalog.filter(item => itemNeedsAttention(item, localStates[item.id] ?? {}, online, updates, refreshRequired)).length,
-  }), [publicCatalog, localStates, updates, refreshRequired, online])
+    updates: publicCatalog.filter(item => hasCapabilityUpdate(item, localStates[item.id] ?? {}, online, updates)).length,
+  }), [publicCatalog, localStates, updates, online])
 
   const updatableItems = useMemo(
     () => publicCatalog.filter(item => isUpdateAvailable(item, localStates[item.id] ?? {}, online)),
@@ -464,7 +534,7 @@ function App() {
   }
 
   function matchesStatus(item: Capability, currentStatus: StatusFilter) {
-    return matchStatusFilter(item, currentStatus, localStates[item.id] ?? {}, online, updates, refreshRequired)
+    return matchStatusFilter(item, currentStatus, localStates[item.id] ?? {}, online, updates)
   }
 
   const visibleItems = useMemo(() => {
@@ -474,11 +544,19 @@ function App() {
       matchesType(item, typeFilter) && matchesStatus(item, statusFilter)
     ))
     if (!normalized) {
-      if (!sortByDownloads) return filtered
-      return [...filtered].sort((left, right) => (
-        ((downloads[right.id] ?? 0) - (downloads[left.id] ?? 0))
-        || left.name.localeCompare(right.name, "zh-CN")
-      ))
+      if (sortByDownloads) {
+        return [...filtered].sort((left, right) => (
+          ((downloads[right.id] ?? 0) - (downloads[left.id] ?? 0))
+          || left.name.localeCompare(right.name, "zh-CN")
+        ))
+      }
+      if (statusFilter === "installed") {
+        return [...filtered].sort((left, right) => (
+          Number(hasCapabilityUpdate(right, localStates[right.id] ?? {}, online, updates))
+          - Number(hasCapabilityUpdate(left, localStates[left.id] ?? {}, online, updates))
+        ))
+      }
+      return filtered
     }
     if (aiFilter) {
       if (aiSearch.query === searchQuery && aiSearch.status === "ready") {
@@ -506,21 +584,29 @@ function App() {
     }
   }
 
-  async function markNewRead() {
-    if (!activeServerUrl) return
+  const markNewRead = useCallback(async (ids?: string[], silent = false) => {
+    const targetIds = ids ?? (updates.unread ?? [])
+    if (!activeServerUrl || targetIds.length === 0) return
     try {
       const next = await requestJson<UpdateSummary>("/dsh-cc/api/updates/read", {
         method: "POST",
         headers: { "content-type": "application/json", "x-dsh-cc": "1" },
-        body: JSON.stringify({ serverUrl: activeServerUrl, ids: updates.unread ?? [] }),
+        body: JSON.stringify({ serverUrl: activeServerUrl, ids: targetIds }),
       })
       setUpdates(next)
-      if (statusFilter === "new") setStatusFilter("all")
+      if (statusFilter === "new" && (next.unread?.length ?? 0) === 0) setStatusFilter("all")
       notifyHost()
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause))
+      if (!silent) toast.error(cause instanceof Error ? cause.message : String(cause))
     }
-  }
+  }, [activeServerUrl, statusFilter, updates.unread])
+
+  const openCapabilityDetail = useCallback((id: string) => {
+    setSelectedId(id)
+    if (!preview && updates.unread?.includes(id)) {
+      void markNewRead([id], true)
+    }
+  }, [markNewRead, preview, updates.unread])
 
   async function saveServer(event: React.FormEvent) {
     event.preventDefault()
@@ -628,20 +714,43 @@ function App() {
       })
       await loadStatus(activeServerUrl, true)
       if (
-        refreshBridge.reload
-        && operation.status === "ready"
+        operation.status === "ready"
         && operation.activation === "applied"
         && ["install", "update", "switch-version"].includes(operation.action)
         && item.type === "plugin"
       ) {
-        const next = new Map(refreshRequiredRef.current)
-        next.set(item.id, {
-          action: operation.action === "install" ? "install" : "update",
-          version: typeof extraBody?.targetVersion === "string" ? extraBody.targetVersion : item.version,
-          at: Date.now(),
-        })
-        setRefreshRequired(next)
-        writeRequiredRefreshes(next)
+        const output = operation.output as {
+          hasClient?: boolean
+          clientLiveSync?: boolean
+          requiresClientRefresh?: boolean
+        } | undefined
+        const verb = operation.action === "install" ? "安装" : "更新"
+        const liveSynced = clientLiveSyncRef.current || output?.clientLiveSync === true
+        const needsClientRefresh = output?.requiresClientRefresh !== undefined
+          ? output.requiresClientRefresh
+          : (output?.hasClient !== false && !liveSynced)
+        if (needsClientRefresh && refreshBridge.reload) {
+          const next = new Map(refreshRequiredRef.current)
+          next.set(item.id, {
+            action: operation.action === "install" ? "install" : "update",
+            version: typeof extraBody?.targetVersion === "string" ? extraBody.targetVersion : item.version,
+            at: Date.now(),
+          })
+          setRefreshRequired(next)
+          writeRequiredRefreshes(next)
+        } else {
+          if (refreshRequiredRef.current.has(item.id)) {
+            const next = new Map(refreshRequiredRef.current)
+            next.delete(item.id)
+            setRefreshRequired(next)
+            writeRequiredRefreshes(next)
+          }
+          if (output?.hasClient === false) {
+            toast.success(`${item.name} 已${verb}并立即生效`)
+          } else if (liveSynced) {
+            toast.success(`${item.name} 已${verb}，界面已自动热加载生效`)
+          }
+        }
       }
       notifyHost()
       return operation
@@ -692,9 +801,14 @@ function App() {
     }
   }
 
-  async function resetCatalogCache() {
+  function resetCatalogCache() {
     if (catalogResetBusy || preview || !activeServerUrl) return
-    if (!window.confirm("重置目录缓存会清除本机记录的目录修订号基准并立即重新拉取目录（不会影响已安装能力）。仅在确认内网服务器已迁移或重建时执行，确认继续？")) return
+    setCatalogResetConfirmOpen(true)
+  }
+
+  async function confirmResetCatalogCache() {
+    if (catalogResetBusy || preview || !activeServerUrl) return
+    setCatalogResetConfirmOpen(false)
     setCatalogResetBusy(true)
     try {
       const payload = await requestJson<StatusPayload>("/dsh-cc/api/catalog/reset-cache", {
@@ -803,19 +917,30 @@ function App() {
         )
         return
       }
-      const summaryLines = [
-        `即将按清单恢复能力：`,
-        toInstallCount > 0 ? `- 待安装：${toInstallCount} 项` : "",
-        toToggleCount > 0 ? `- 待同步启停状态：${toToggleCount} 项` : "",
-        matchedCount > 0 ? `- 本机已匹配：${matchedCount} 项` : "",
-        unavailableCount > 0 ? `- 当前目录不可用（跳过）：${unavailableCount} 项` : "",
-        "确认继续？",
-      ].filter(Boolean).join("\n")
-      if (!window.confirm(summaryLines)) return
+      setRestoreConfirm({
+        backup: parsed,
+        toInstallCount,
+        toToggleCount,
+        matchedCount,
+        unavailableCount,
+      })
+    } catch (cause) {
+      toast.error(`导入恢复失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  async function confirmProfileRestore() {
+    if (!restoreConfirm || backupBusy || preview) return
+    const pending = restoreConfirm
+    setRestoreConfirm(null)
+    setBackupBusy(true)
+    try {
       const result = await requestJson<ProfileRestoreResult>("/dsh-cc/api/profile/restore", {
         method: "POST",
         headers: { "content-type": "application/json", "x-dsh-cc": "1" },
-        body: JSON.stringify({ backup: parsed, serverUrl: activeServerUrl, dryRun: false }),
+        body: JSON.stringify({ backup: pending.backup, serverUrl: activeServerUrl, dryRun: false }),
       })
       await loadStatus(activeServerUrl, true)
       notifyHost()
@@ -890,6 +1015,11 @@ function App() {
     }))
     await runAction(item, enabled ? "enable" : "disable")
   }, [runAction])
+
+  const retryClientSync = useCallback(() => {
+    if (window.parent === window) return
+    window.parent.postMessage({ type: RETRY_CLIENT_SYNC, origin: window.location.origin }, window.location.origin)
+  }, [])
 
   const requestReload = useCallback((item: Capability, refresh: RequiredRefresh) => {
     if (window.parent === window) {
@@ -1009,49 +1139,114 @@ function App() {
     setCoreBusy("check")
     setCoreError(null)
     try {
-      setCoreCheck(await requestJson<CoreCheck>(`/dsh-cc/api/core/check?server=${encodeURIComponent(activeServerUrl)}`, {
+      const result = await requestJson<CoreCheck>(`/dsh-cc/api/center/check?server=${encodeURIComponent(activeServerUrl)}`, {
         headers: { accept: "application/json" },
-      }))
-    } catch (cause) {
-      setCoreError({ title: "检查失败", detail: cause instanceof Error ? cause.message : String(cause) })
-    } finally {
-      setCoreBusy(null)
-    }
-  }
-
-  async function stageCore() {
-    if (!activeServerUrl || coreBusy) return
-    setCoreBusy("stage")
-    setCoreError(null)
-    try {
-      const payload = await requestJson<{ version: string; refreshRequired?: boolean }>("/dsh-cc/api/core/stage", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-dsh-cc": "1" },
-        body: JSON.stringify({ serverUrl: activeServerUrl }),
       })
-      setCore(previous => ({ ...previous, pending: { version: payload.version } }))
-      if (payload.refreshRequired) setRefreshBridge(previous => ({ ...previous, coreActivation: true }))
-      setCoreCheck(null)
+      setCoreCheck(result)
+      if (result.updateAvailable && result.latestVersion) {
+        toast.info(`发现能力中心新版本 v${result.latestVersion}`)
+      } else {
+        toast.success(`当前能力中心 v${result.currentVersion} 已是最新版本`)
+      }
     } catch (cause) {
-      setCoreError({ title: "下载失败", detail: cause instanceof Error ? cause.message : String(cause) })
+      setCoreError({ title: "检查更新失败", detail: cause instanceof Error ? cause.message : String(cause) })
     } finally {
       setCoreBusy(null)
     }
   }
 
-  async function activateCore() {
-    const pending = core?.pending
-    if (!pending?.version || coreBusy) return
-    setCoreBusy("activate")
+  async function upgradeCenter() {
+    if (coreBusy) return
     setCoreError(null)
+    if (coreCheck?.updateAvailable && coreCheck.updateKind === "bootstrap" && coreCheck.latestVersion) {
+      if (!activeServerUrl) return
+      const targetVersion = coreCheck.latestVersion
+      setCoreBusy("bootstrap")
+      try {
+        const res = await requestJson<{ upgrading: boolean; version: string; packageUrl?: string }>("/dsh-cc/api/center/upgrade-bootstrap", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+          body: JSON.stringify({ serverUrl: activeServerUrl, version: targetVersion }),
+        })
+        toast.info(`正在更新能力中心至 v${res.version}，请稍候…`)
+        const deadline = Date.now() + 25_000
+        while (Date.now() < deadline) {
+          await new Promise(resolve => window.setTimeout(resolve, 1_000))
+          try {
+            const status = await requestJson<CoreStatus>("/dsh-cc/api/core/status", {
+              headers: { accept: "application/json" },
+            })
+            if (status.activeVersion === res.version || status.bootstrapVersion === res.version) {
+              setCore(status)
+              setCoreCheck(null)
+              if (window.parent !== window) {
+                window.parent.postMessage({
+                  type: RELOAD_DSH,
+                  target: "core",
+                  itemId: "dsh-cc-core",
+                  version: res.version.slice(0, 80),
+                  action: "activate",
+                  origin: window.location.origin,
+                }, window.location.origin)
+              } else {
+                window.location.reload()
+              }
+              return
+            }
+          } catch {
+            // Host reloads the plugin briefly during in-place upgrade; keep polling.
+          }
+        }
+        setCoreError({
+          title: "更新等待超时",
+          detail: "能力中心正在后台更新或当前宿主需手动安装更新包；请稍后刷新，或点击“复制更新地址”在 DSH 插件页安装。",
+        })
+      } catch (cause) {
+        setCoreError({ title: "更新失败", detail: cause instanceof Error ? cause.message : String(cause) })
+      } finally {
+        setCoreBusy(null)
+      }
+      return
+    }
+
+    let targetVersion = core?.pending?.version ?? null
+    const needsStage = !targetVersion || Boolean(
+      coreCheck?.updateAvailable && coreCheck.latestVersion && coreCheck.latestVersion !== targetVersion,
+    )
     try {
+      let canActivate = refreshBridge.coreActivation === true
+      if (needsStage) {
+        if (!activeServerUrl) return
+        setCoreBusy("stage")
+        const staged = await requestJson<{ version: string; refreshRequired?: boolean }>("/dsh-cc/api/core/stage", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-dsh-cc": "1" },
+          body: JSON.stringify({ serverUrl: activeServerUrl }),
+        })
+        targetVersion = staged.version
+        setCore(previous => ({ ...previous, pending: { version: staged.version } }))
+        if (staged.refreshRequired) {
+          canActivate = true
+          setRefreshBridge(previous => ({ ...previous, coreActivation: true }))
+        }
+      }
+      if (!targetVersion) return
+      if (!canActivate) {
+        setCoreCheck(null)
+        toast.success(`能力中心 v${targetVersion} 已下载，将在下次启动 DSH 时生效`)
+        return
+      }
+      setCoreBusy("activate")
       const payload = await requestJson<{ activated: boolean; activeVersion: string; version: string }>("/dsh-cc/api/core/activate", {
         method: "POST",
         headers: { "content-type": "application/json", "x-dsh-cc": "1" },
-        body: JSON.stringify({ version: pending.version }),
+        body: JSON.stringify({ version: targetVersion }),
       })
-      if (!payload.activated || payload.activeVersion !== payload.version) throw new Error("宿主未确认候选核心已接管。")
+      if (!payload.activated || payload.activeVersion !== payload.version) {
+        throw new Error("能力中心新版本未能完成切换。")
+      }
       setCore(previous => ({ ...previous, activeVersion: payload.activeVersion, version: payload.activeVersion, pending: null }))
+      setCoreCheck(null)
       if (window.parent !== window) {
         window.parent.postMessage({
           type: RELOAD_DSH,
@@ -1063,7 +1258,7 @@ function App() {
         }, window.location.origin)
       }
     } catch (cause) {
-      setCoreError({ title: "切换失败", detail: cause instanceof Error ? cause.message : String(cause) })
+      setCoreError({ title: "更新失败", detail: cause instanceof Error ? cause.message : String(cause) })
       await loadCoreStatus()
     } finally {
       setCoreBusy(null)
@@ -1098,7 +1293,6 @@ function App() {
   }
 
   const unread = updates.unread?.length ?? 0
-  const updateCount = updatableItems.length || Object.keys(updates.items ?? {}).length
   const revokedCount = updates.revoked?.length ?? 0
   const activeCoreVersion = core?.activeVersion ?? core?.version
   const corePending = core?.pending?.version
@@ -1112,6 +1306,7 @@ function App() {
   const aiSearchFailed = aiSearchCurrent && aiSearch.status === "error"
   const aiSearchStopped = aiSearchCurrent && aiSearch.status === "stopped"
   const aiCanClear = normalizedQuery !== "" && !aiSearchLoading && (aiSearchReady || aiSearchFailed || aiSearchStopped)
+  const aiCanSend = aiFilter && normalizedQuery !== "" && !aiSearchLoading && !aiCanClear
   const aiStatusText = aiSearchLoading
     ? "AI 正在读取能力清单并筛选…"
     : aiSearchReady
@@ -1121,23 +1316,30 @@ function App() {
         : aiSearchStopped
           ? "已停止 AI 筛选，可重新发送或清空"
           : normalizedQuery
-            ? "按回车或点击发送，让 DSH 默认模型筛选"
+            ? "按回车或点击右侧发送按钮，让 DSH 默认模型筛选"
             : "输入任务后按回车或点击发送"
 
   const coreCheckSummary = coreCheck
     ? coreCheck.updateAvailable && coreCheck.latestVersion
-      ? `发现核心 ${coreCheck.latestVersion}`
+      ? `发现能力中心新版本 v${coreCheck.latestVersion}`
       : coreCheck.latestVersion === null
-        ? "目录没有兼容的核心版本"
+        ? "目录没有兼容当前环境的版本"
         : compareVersions(coreCheck.currentVersion, coreCheck.latestVersion) > 0
-          ? `当前核心 ${coreCheck.currentVersion} 高于目录版本`
-          : `核心 ${coreCheck.currentVersion} 已是最新版本`
+          ? `当前版本 v${coreCheck.currentVersion} 高于目录版本`
+          : `当前版本 v${coreCheck.currentVersion} 已是最新版本`
     : ""
 
-  const showCoreBanner = !preview && Boolean(corePending || coreError || coreCheck?.updateAvailable)
-  const noticeTitle = corePending
-    ? `核心 ${corePending} 已暂存`
-    : coreError?.title ?? (coreCheck?.updateAvailable ? `发现核心 ${coreCheck.latestVersion}` : "")
+  const restartRequiredItems = useMemo(
+    () => publicCatalog.filter(item => localStates[item.id]?.activation === "restart-required"),
+    [publicCatalog, localStates],
+  )
+  const clientSyncFailureByPackage = useMemo(
+    () => new Map(clientSync.failures.map(entry => [entry.id, entry])),
+    [clientSync.failures],
+  )
+  const hasCenterUpdate = Boolean(coreCheck?.updateAvailable || corePending)
+  const centerNeedsRestartOnly = Boolean(corePending && !coreCheck?.updateAvailable && !refreshBridge.coreActivation && canRestart)
+  const showCoreErrorBanner = !preview && Boolean(coreError)
 
   return (
     <>
@@ -1152,16 +1354,49 @@ function App() {
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <span className={cn("size-1.5 rounded-full", online ? "bg-[var(--success)]" : "bg-muted-foreground")} />
                 {preview ? "本地预览" : loading ? "正在同步" : online ? "目录已连接" : "目录不可用"}
-                {activeCoreVersion && <span>· 核心 v{activeCoreVersion}</span>}
+                {activeCoreVersion && <span>· v{activeCoreVersion}</span>}
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {!preview && hasCenterUpdate && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 border-[var(--info-border)] bg-[var(--info-bg)] px-3 text-xs font-medium text-primary hover:bg-[var(--info-bg)]/80"
+                disabled={coreBusy !== null || restartPending}
+                onClick={() => {
+                  if (centerNeedsRestartOnly) void restartHost()
+                  else void upgradeCenter()
+                }}
+                title={coreCheck?.latestVersion
+                  ? `能力中心有新版本 v${coreCheck.latestVersion}，点击更新`
+                  : corePending
+                    ? `能力中心新版本 v${corePending} 已就绪，点击更新`
+                    : "能力中心有新版本，点击更新"}
+              >
+                <span className="size-1.5 rounded-full bg-[#d92d20]" aria-hidden="true" />
+                <Download className="size-3.5" />
+                <span>
+                  {coreBusy === "stage"
+                    ? "正在下载…"
+                    : coreBusy === "activate"
+                      ? "正在应用…"
+                      : coreBusy === "bootstrap"
+                        ? "正在更新…"
+                        : restartPending
+                          ? "正在重启…"
+                          : centerNeedsRestartOnly
+                            ? "有新版本，重启生效"
+                            : "有新版本，点击更新"}
+                </span>
+              </Button>
+            )}
             <Button
               variant="outline"
               size="icon"
               onClick={() => {
-                void loadStatus()
+                void loadStatus(activeServerUrl, false, true)
                 void loadExternalSkills()
               }}
               disabled={loading || externalSkillsLoading}
@@ -1200,21 +1435,12 @@ function App() {
           recoveryRequired={recoveryRequired}
           recoveryMessages={recoveryMessages}
           resolvingRecovery={resolvingRecovery}
-          updates={updates}
-          unread={unread}
-          updateCount={updateCount}
           revokedCount={revokedCount}
-          statusFilter={statusFilter}
-          updatableCount={updatableItems.length}
-          batchUpdating={batchUpdating}
-          showCoreBanner={showCoreBanner}
-          noticeTitle={noticeTitle}
+          showCoreErrorBanner={showCoreErrorBanner}
           coreError={coreError}
-          corePending={corePending}
           coreCheck={coreCheck}
-          activeCoreVersion={activeCoreVersion}
-          coreBusy={coreBusy}
-          refreshBridge={refreshBridge}
+          clientSync={clientSync}
+          restartRequiredItems={restartRequiredItems}
           canRestart={canRestart}
           restartPending={restartPending}
           restartError={restartError}
@@ -1222,11 +1448,8 @@ function App() {
           catalogResetBusy={catalogResetBusy}
           onResolveRecovery={() => void resolveRecoveryLock()}
           onSetStatusFilter={setStatusFilter}
-          onMarkNewRead={() => void markNewRead()}
-          onUpdateAll={() => void updateAllCapabilities()}
-          onStageCore={() => void stageCore()}
-          onActivateCore={() => void activateCore()}
           onRestartHost={() => void restartHost()}
+          onRetryClientSync={retryClientSync}
           onRetryStatus={() => void loadStatus()}
           onResetCatalogCache={() => void resetCatalogCache()}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -1284,19 +1507,43 @@ function App() {
                 </span>
               )}
             </div>
-            {activeView === "catalog" && (typeFilter !== "all" || statusFilter !== "all" || normalizedQuery !== "") && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-muted-foreground"
-                onClick={() => {
-                  setTypeFilter("all")
-                  setStatusFilter("all")
-                  clearAiSearch()
-                }}
-              >
-                重置筛选
-              </Button>
+            {activeView === "catalog" && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(statusFilter === "installed" || statusFilter === "updates") && updatableItems.length > 1 && !recoveryRequired && (
+                  <Button
+                    size="sm"
+                    className="h-7 px-2.5 text-xs"
+                    disabled={batchUpdating}
+                    onClick={() => void updateAllCapabilities()}
+                  >
+                    {batchUpdating ? "正在批量更新…" : `全部更新 (${updatableItems.length})`}
+                  </Button>
+                )}
+                {statusFilter === "new" && unread > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => void markNewRead()}
+                  >
+                    全部已读
+                  </Button>
+                )}
+                {(typeFilter !== "all" || statusFilter !== "all" || normalizedQuery !== "") && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => {
+                      setTypeFilter("all")
+                      setStatusFilter("all")
+                      clearAiSearch()
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 
@@ -1339,7 +1586,7 @@ function App() {
                 {aiFilter ? (
                   <Button
                     type={aiSearchLoading || aiCanClear ? "button" : "submit"}
-                    variant="ghost"
+                    variant={aiCanSend ? "default" : "ghost"}
                     size="icon"
                     className="absolute right-1 top-1/2 z-[3] size-8 -translate-y-1/2 rounded-md"
                     onClick={aiSearchLoading
@@ -1357,7 +1604,7 @@ function App() {
                       ? "停止 AI 筛选"
                       : aiCanClear
                         ? "清空"
-                        : "发送"}
+                        : "按回车或点击发送"}
                   >
                     {aiSearchLoading ? <Square className="fill-current" /> : aiCanClear ? <X /> : <Send />}
                   </Button>
@@ -1380,7 +1627,13 @@ function App() {
                   id="ai-search-status"
                   className={cn(
                     "mt-1.5 text-xs leading-5",
-                    aiSearchReady ? "text-[var(--success)]" : aiSearchFailed ? "text-destructive" : "text-muted-foreground",
+                    aiSearchReady
+                      ? "text-[var(--success)]"
+                      : aiSearchFailed
+                        ? "text-destructive"
+                        : aiCanSend
+                          ? "font-medium text-primary"
+                          : "text-muted-foreground",
                   )}
                   aria-live="polite"
                   title={aiSearchFailed ? aiSearch.error : undefined}
@@ -1442,14 +1695,17 @@ function App() {
               {statusFilters.map(entry => {
                 const count = statusCounts[entry.value]
                 const active = statusFilter === entry.value
+                if (entry.value !== "installed" && count === 0 && !active) return null
+                const showInstalledDot = entry.value === "installed" && statusCounts.updates > 0
                 return (
                   <button
                     key={entry.value}
                     type="button"
                     aria-pressed={active}
+                    title={showInstalledDot ? `有 ${statusCounts.updates} 项已安装能力有新版本` : undefined}
                     onClick={() => setStatusFilter(current => current === entry.value ? "all" : entry.value)}
                     className={cn(
-                      "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       active
                         ? "border-[var(--info-border)] bg-[var(--info-bg)] font-semibold text-primary"
                         : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -1462,6 +1718,12 @@ function App() {
                     )}>
                       {count}
                     </span>
+                    {showInstalledDot && (
+                      <span
+                        className="absolute -right-1 -top-1 size-2 rounded-full bg-[#d92d20] ring-2 ring-background"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 )
               })}
@@ -1528,6 +1790,9 @@ function App() {
                   draft={draftAttempts[item.id]}
                   refresh={refreshRequired.get(item.id)}
                   refreshBridge={refreshBridge}
+                  desktopShell={clientSync.desktopShell}
+                  clientSyncFailure={item.type === "plugin" && item.install?.packageName ? clientSyncFailureByPackage.get(item.install.packageName) : undefined}
+                  clientSyncing={clientSync.syncing}
                   recoveryRequired={recoveryRequired}
                   canRestart={canRestart}
                   restartPending={restartPending}
@@ -1535,12 +1800,13 @@ function App() {
                   refreshRequired={refreshRequired}
                   hasConfig={Boolean(item.type === "plugin" && item.install?.packageName && configurablePackages.has(item.install.packageName))}
                   downloadCount={downloads[item.id] ?? 0}
-                  onSelect={setSelectedId}
+                  onSelect={openCapabilityDetail}
                   onToggle={(item, enabled) => void toggleCapability(item, enabled)}
                   onRunAction={(target, action) => void runAction(target, action)}
                   onUninstall={setUninstallTarget}
                   onRequestReload={requestReload}
                   onRestartHost={() => void restartHost()}
+                  onRetryClientSync={retryClientSync}
                   onOpenTrial={target => void openTrial(target)}
                   onOpenConfig={openPluginConfig}
                 />
@@ -1561,6 +1827,7 @@ function App() {
         activeCoreVersion={activeCoreVersion}
         coreError={coreError}
         coreCheckSummary={coreCheckSummary}
+        hasCenterUpdate={hasCenterUpdate}
         activeServerUrl={activeServerUrl}
         coreBusy={coreBusy}
         storage={storage}
@@ -1569,6 +1836,7 @@ function App() {
         backupBusy={backupBusy}
         catalogResetBusy={catalogResetBusy}
         onCheckCore={() => void checkCore()}
+        onUpgradeCenter={() => void upgradeCenter()}
         onRunGc={() => void runStorageGc()}
         onResetCatalogCache={() => void resetCatalogCache()}
         onCopyDiagnostics={() => void copyDiagnostics()}
@@ -1587,6 +1855,7 @@ function App() {
         draftAttempts={draftAttempts}
         refreshRequired={refreshRequired}
         refreshBridge={refreshBridge}
+        clientSync={clientSync}
         recoveryRequired={recoveryRequired}
         canRestart={canRestart}
         restartPending={restartPending}
@@ -1600,6 +1869,7 @@ function App() {
         onUninstall={setUninstallTarget}
         onRequestReload={requestReload}
         onRestartHost={() => void restartHost()}
+        onRetryClientSync={retryClientSync}
         onOpenTrial={target => void openTrial(target)}
         onOpenConfig={openPluginConfig}
       />
@@ -1621,6 +1891,56 @@ function App() {
               }}
             >
               确认卸载
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={restoreConfirm !== null} onOpenChange={open => !open && setRestoreConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>按清单恢复能力</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>将按所选清单同步本机能力与启停状态：</p>
+                <ul className="list-disc space-y-1 pl-5 text-foreground">
+                  {restoreConfirm && restoreConfirm.toInstallCount > 0 && (
+                    <li>待安装：{restoreConfirm.toInstallCount} 项</li>
+                  )}
+                  {restoreConfirm && restoreConfirm.toToggleCount > 0 && (
+                    <li>待同步启停状态：{restoreConfirm.toToggleCount} 项</li>
+                  )}
+                  {restoreConfirm && restoreConfirm.matchedCount > 0 && (
+                    <li className="text-muted-foreground">本机已匹配：{restoreConfirm.matchedCount} 项</li>
+                  )}
+                  {restoreConfirm && restoreConfirm.unavailableCount > 0 && (
+                    <li className="text-muted-foreground">当前目录不可用（将跳过）：{restoreConfirm.unavailableCount} 项</li>
+                  )}
+                </ul>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void confirmProfileRestore()}>
+              确认恢复
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={catalogResetConfirmOpen} onOpenChange={setCatalogResetConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重置目录缓存</AlertDialogTitle>
+            <AlertDialogDescription>
+              会清除本机记录的目录修订号基准并立即重新拉取目录，不会影响已安装能力。仅在确认内网服务器已迁移或重建时执行。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void confirmResetCatalogCache()}>
+              确认重置
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
