@@ -2,11 +2,12 @@
   "id": "office-enhancement",
   "type": "skill",
   "name": "Office 增强",
-  "version": "1.1.2",
+  "version": "1.1.3",
+  "scenarios": ["文档办公"],
   "description": "本地处理 PDF、Word、Excel、PowerPoint：PDF 合并加书签、水印、页码与文字提取，Word 版本比对、中文校对与模板填充，Excel 结构检查、按列拆分与对比；Windows 上可调用本机 Office/WPS 转换旧格式。",
   "compatibility": {
     "dsh": ">=0.2.1-rc.2 <0.4.0",
-    "python": ">=3.11.0 <3.13.0",
+    "python": ">=3.11.0 <4.0.0",
     "os": ["win32", "darwin", "linux"],
     "arch": ["x64", "arm64"]
   },
@@ -45,15 +46,15 @@
   ],
   "usage": {
     "steps": [
-      "安装时创建隔离 Python 环境，只额外安装固定版本 pypdf。",
-      "在对话中使用 office-enhancement 技能处理本地 PDF、Word、Excel 和 PowerPoint 文件。",
-      "Windows 上需要域、公式或复杂排版保真时，安全探测并使用本机 Microsoft Office 或 WPS；不需要时继续使用 DSH 内置引擎。"
+      "在能力中心安装并启用后，即可在 DSH 对话中直接调用。",
+      "提供需要处理的本地文件路径（支持 PDF、Word、Excel、PowerPoint 及老旧 Office/WPS 格式）和具体要求。",
+      "助手会在本地安全处理并生成新文件，不覆盖原文件；在 Windows 上如需旧格式转换、域更新或公式重算，会自动调用本机 Office 或 WPS 辅助完成。"
     ],
-    "inputs": "本地 PDF、Word、Excel、PowerPoint、WPS/老旧 Office 格式、UTF-8 JSON 占位数据和本地图片。",
-    "output": "新的本地文件及可复核的操作摘要。",
-    "example": "比对两版 Word 文档生成修订稿、按某一列把 Excel 拆成多个文件、合并 PDF 并加书签和页码，或在 Windows 上把 .doc/.xls 转成新格式。"
+    "inputs": "本地 PDF、Word、Excel、PowerPoint 或老旧 Office/WPS 文件，以及模板填充所需的文字数据或图片。",
+    "output": "新生成的本地文档文件（不覆盖原文件）及可复核的处理摘要。",
+    "example": "合并多个 PDF 并添加书签与页码、比对两版 Word 文档生成修订稿、按部门列拆分 Excel，或在 Windows 上将 .doc/.xls 转换为新格式。"
   },
   "trial": {
-    "prompt": "请使用 office-enhancement 技能和技能末尾注入的 DSH_PYTHON，执行 scripts/office_smoke.py。\n本次试用只使用临时夹具，并如实报告版本与文件操作结果。"
+    "prompt": "请使用 Office 增强能力帮助我处理本地办公文档。\n你可以协助我处理 PDF（合并、拆分、加书签、水印、页码与文字提取）、Word（版本比对、中文校对、模板填充）、Excel（结构检查、按列拆分、对账对比）和 PowerPoint（模板填充）；在 Windows 上还可协助转换老旧 Office/WPS 格式。\n请先询问我要处理的文件路径和具体需求，再开始执行。"
   }
 }

@@ -23,6 +23,7 @@ export interface Capability {
   version: string
   type: CapabilityType
   category?: "mcp"
+  scenarios?: string[]
   description: string
   changelog?: string
   hidden?: boolean
@@ -222,6 +223,7 @@ export interface ExternalSkillDetail extends ExternalSkill {
 export const STORAGE_KEY = "dsh-cc.serverUrl"
 export const OFFLINE_STORAGE_KEY = "dsh-cc.offline"
 export const AI_FILTER_KEY = "capability-center.ai-filter"
+export const ADVANCED_MODE_KEY = "dsh-cc.advancedMode"
 export const PLUGIN_REFRESH_KEY = "dsh-cc.plugin-refresh-required"
 export const DEV_DISTRIBUTION_META = "dsh-cc-dev-distribution-url"
 export const OPEN_DRAFT = "dsh-cc/open-draft"

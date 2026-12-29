@@ -22,8 +22,47 @@ const TELEMETRY_MAX_ITEMS = 200
 const TELEMETRY_MAX_USAGE = 500
 const TELEMETRY_MAX_FAILURES = 50
 const PLATFORM_DOWNLOAD_IDS = new Set(['dsh-cc-bootstrap', 'dsh-cc-core'])
+export const DEFAULT_SCENARIO_PRESETS = ['文档办公', '信息检索', '图像识字', '数据处理', '效率工具']
 const artifactRefs = item => [item.artifact, ...(item.runtime?.assets ?? [])].filter(Boolean)
 const releaseArtifactPath = /^packages\/([a-z0-9][a-z0-9-]{0,63})\/([^/]+)\//
+
+function normalizeScenarioList(list, { max = 20, label = '业务场景标签' } = {}) {
+  if (!Array.isArray(list)) throw new Error(`${label}必须是数组`)
+  const result = []
+  const seen = new Set()
+  for (const raw of list) {
+    if (typeof raw !== 'string') throw new Error(`${label}只能包含文本`)
+    const tag = raw.trim()
+    if (!tag) continue
+    if (tag.length > 24) throw new Error(`${label}单个标签不能超过 24 个字符`)
+    if (seen.has(tag)) continue
+    seen.add(tag)
+    result.push(tag)
+    if (result.length > max) throw new Error(`${label}最多配置 ${max} 个`)
+  }
+  return result
+}
+
+function normalizeLlmBaseUrl(raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return ''
+  let parsed
+  try {
+    parsed = new URL(text)
+  } catch {
+    throw new Error('大模型接口地址格式无效，请填写完整的 http:// 或 https:// 地址')
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('大模型接口地址仅支持 http 或 https 协议')
+  }
+  return parsed.toString().replace(/\/+$/u, '')
+}
+
+function maskApiKey(key) {
+  if (typeof key !== 'string' || key.length === 0) return ''
+  if (key.length <= 8) return '****'
+  return `${key.slice(0, 4)}****${key.slice(-4)}`
+}
 
 function boundedString(value, maxLen = 64, fallback = 'unknown') {
   if (typeof value !== 'string') return fallback
@@ -61,13 +100,13 @@ export class Store {
   constructor(root,{privateKey,catalogUrl}={}) {
     this.root=root; this.privateKey=privateKey
     const trimmedUrl=typeof catalogUrl==='string'?catalogUrl.trim():''
-    this.catalogUrl=trimmedUrl?normalizeServerUrl(trimmedUrl):undefined
+    this._envCatalogUrl=trimmedUrl?normalizeServerUrl(trimmedUrl):undefined
     this._bootstrapCache=new Map()
     mkdirSync(join(root,'packages'),{recursive:true})
     mkdirSync(join(root,'uploads'),{recursive:true})
     mkdirSync(join(root,'bootstrap'),{recursive:true})
     this.db=new DatabaseSync(join(root,'catalog.sqlite'))
-    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE INDEX IF NOT EXISTS idx_versions_state ON versions(state); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS download_stats(id TEXT NOT NULL, version TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS terminals(id TEXT PRIMARY KEY, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, platform TEXT NOT NULL, arch TEXT NOT NULL, dsh TEXT NOT NULL, core TEXT NOT NULL, bootstrap TEXT NOT NULL, recovery_required INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS idx_terminals_last_seen ON terminals(last_seen); CREATE TABLE IF NOT EXISTS terminal_items(terminal_id TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, health TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(terminal_id, item_id)); CREATE INDEX IF NOT EXISTS idx_terminal_items_item ON terminal_items(item_id, version); CREATE TABLE IF NOT EXISTS usage_daily(terminal_id TEXT NOT NULL, date TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, sessions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(terminal_id, date, item_id, version)); CREATE INDEX IF NOT EXISTS idx_usage_daily_item_date ON usage_daily(item_id, date); CREATE INDEX IF NOT EXISTS idx_usage_daily_date ON usage_daily(date); CREATE TABLE IF NOT EXISTS terminal_failures(terminal_id TEXT NOT NULL, at TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, action TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(terminal_id, at, item_id, action)); CREATE INDEX IF NOT EXISTS idx_terminal_failures_at ON terminal_failures(at); CREATE INDEX IF NOT EXISTS idx_terminal_failures_item ON terminal_failures(item_id, at);")
+    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS versions(id TEXT, version TEXT, item TEXT NOT NULL, state TEXT NOT NULL, created TEXT NOT NULL, first_published TEXT, published TEXT, PRIMARY KEY(id,version)); CREATE INDEX IF NOT EXISTS idx_versions_state ON versions(state); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL); CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('revision',0); CREATE TABLE IF NOT EXISTS upload_receipts(id TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS download_stats(id TEXT NOT NULL, version TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, last_at TEXT NOT NULL, PRIMARY KEY(id,version)); CREATE TABLE IF NOT EXISTS terminals(id TEXT PRIMARY KEY, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, platform TEXT NOT NULL, arch TEXT NOT NULL, dsh TEXT NOT NULL, core TEXT NOT NULL, bootstrap TEXT NOT NULL, recovery_required INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS idx_terminals_last_seen ON terminals(last_seen); CREATE TABLE IF NOT EXISTS terminal_items(terminal_id TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, health TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(terminal_id, item_id)); CREATE INDEX IF NOT EXISTS idx_terminal_items_item ON terminal_items(item_id, version); CREATE TABLE IF NOT EXISTS usage_daily(terminal_id TEXT NOT NULL, date TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, sessions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(terminal_id, date, item_id, version)); CREATE INDEX IF NOT EXISTS idx_usage_daily_item_date ON usage_daily(item_id, date); CREATE INDEX IF NOT EXISTS idx_usage_daily_date ON usage_daily(date); CREATE TABLE IF NOT EXISTS terminal_failures(terminal_id TEXT NOT NULL, at TEXT NOT NULL, item_id TEXT NOT NULL, version TEXT NOT NULL, action TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(terminal_id, at, item_id, action)); CREATE INDEX IF NOT EXISTS idx_terminal_failures_at ON terminal_failures(at); CREATE INDEX IF NOT EXISTS idx_terminal_failures_item ON terminal_failures(item_id, at); CREATE TABLE IF NOT EXISTS admin_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated TEXT NOT NULL); CREATE TABLE IF NOT EXISTS capability_overrides(id TEXT PRIMARY KEY, scenarios TEXT, trial_enabled INTEGER, trial_prompt TEXT, updated TEXT NOT NULL);")
     this._lastTelemetryPruneAt = 0
     this._cache = {
       revision: -1,
@@ -220,6 +259,100 @@ export class Store {
       return { id, state: 'delisted', delistedVersions: rows.map(row => row.version) }
     })
   }
+  _cleanupReleaseDirs(id,versions){
+    for(const version of versions){
+      for(const rootName of ['packages','uploads']){
+        rmSync(join(this.root,rootName,id,version),{recursive:true,force:true})
+      }
+    }
+    for(const rootName of ['packages','uploads']){
+      const parentDir=join(this.root,rootName,id)
+      try{if(readdirSync(parentDir).length===0)rmSync(parentDir,{recursive:true,force:true})}catch{/* Ignore */}
+    }
+  }
+  _deleteVersionsInTx(id,selectRows,auditAction){
+    if(typeof id!=='string'||!ID.test(id))throw new Error('无效能力 ID')
+    const result=this.transaction(()=>{
+      const rows=selectRows()
+      const affectsPublic=rows.some(row=>row.state==='published'||row.state==='revoked')
+      const delVersion=this.db.prepare('DELETE FROM versions WHERE id=? AND version=?')
+      const delReceipt=this.db.prepare('DELETE FROM upload_receipts WHERE id=? AND version=?')
+      const delDownload=this.db.prepare('DELETE FROM download_stats WHERE id=? AND version=?')
+      const delTerminalItem=this.db.prepare('DELETE FROM terminal_items WHERE item_id=? AND version=?')
+      const delUsage=this.db.prepare('DELETE FROM usage_daily WHERE item_id=? AND version=?')
+      const delFailure=this.db.prepare('DELETE FROM terminal_failures WHERE item_id=? AND version=?')
+      for(const row of rows){
+        delVersion.run(id,row.version)
+        delReceipt.run(id,row.version)
+        delDownload.run(id,row.version)
+        delTerminalItem.run(id,row.version)
+        delUsage.run(id,row.version)
+        delFailure.run(id,row.version)
+      }
+      const remaining=Number(this.db.prepare('SELECT COUNT(*) AS c FROM versions WHERE id=?').get(id)?.c??0)
+      if(remaining===0){
+        this.db.prepare('DELETE FROM download_stats WHERE id=?').run(id)
+        this.db.prepare('DELETE FROM terminal_items WHERE item_id=?').run(id)
+        this.db.prepare('DELETE FROM usage_daily WHERE item_id=?').run(id)
+        this.db.prepare('DELETE FROM terminal_failures WHERE item_id=?').run(id)
+        this.db.prepare('DELETE FROM capability_overrides WHERE id=?').run(id)
+      }
+      if(affectsPublic){
+        const nextRevision=this.nextRevisionValue()
+        this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(nextRevision)
+        try{
+          this.catalog()
+        }catch(err){
+          if(err?.code==='missing-dependency'||err?.code==='dependency-version-mismatch'||String(err?.message??'').includes('依赖')){
+            throw new Error(`无法删除：仍有已发布的组合能力引用 ${id}（${err.message}），请先下架或删除对应组合能力`)
+          }
+          throw err
+        }
+      }
+      for(const row of rows)this.audit(auditAction,id,row.version)
+      if(affectsPublic)this.invalidateCache()
+      return {
+        id,
+        deletedVersions:rows.map(row=>row.version),
+        remainingVersions:remaining,
+        deletedCapability:remaining===0,
+      }
+    })
+    this._cache.downloadStatsBytes=null
+    this._cache.downloadStatsEtag=null
+    this._cleanupReleaseDirs(id,result.deletedVersions)
+    return result
+  }
+  deleteVersion(id,version){
+    if(typeof version!=='string')throw new Error('缺少要删除的版本号')
+    return this.deleteVersions(id,[version])
+  }
+  deleteVersions(id,versions){
+    if(!Array.isArray(versions))throw new Error('缺少要删除的版本号')
+    const unique=[...new Set(versions)]
+    if(unique.length===0)throw new Error('缺少要删除的版本号')
+    if(unique.length>200)throw new Error('单次最多删除 200 个版本')
+    for(const version of unique){
+      if(typeof version!=='string'||!VERSION.test(version))throw new Error('无效版本号')
+    }
+    return this._deleteVersionsInTx(id,()=>{
+      const select=this.db.prepare('SELECT id,version,state FROM versions WHERE id=? AND version=?')
+      const rows=[]
+      for(const version of unique){
+        const row=select.get(id,version)
+        if(!row)throw new Error(unique.length===1?'未知版本':'包含未知版本，无法删除')
+        rows.push(row)
+      }
+      return rows
+    },'delete-version')
+  }
+  deleteCapability(id){
+    return this._deleteVersionsInTx(id,()=>{
+      const rows=this.db.prepare('SELECT id,version,state FROM versions WHERE id=? ORDER BY version').all(id)
+      if(!rows.length)throw new Error('未找到该能力记录')
+      return rows
+    },'delete-capability')
+  }
   deleteDraft(id,version){
     if(typeof id!=='string'||typeof version!=='string')throw new Error('缺少能力 ID 或版本号')
     const removed = this.transaction(()=>{
@@ -231,12 +364,7 @@ export class Store {
       this.audit('delete-draft',id,version)
       return {id,version,deleted:true}
     })
-    for(const rootName of ['packages','uploads']){
-      const releaseDir=join(this.root,rootName,id,version)
-      rmSync(releaseDir,{recursive:true,force:true})
-      const parentDir=join(this.root,rootName,id)
-      try{if(readdirSync(parentDir).length===0)rmSync(parentDir,{recursive:true,force:true})}catch{/* Ignore */}
-    }
+    this._cleanupReleaseDirs(id,[version])
     return removed
   }
   savePlatformPackage(filename,bytes){
@@ -696,11 +824,374 @@ export class Store {
     this.audit('backup','system',`rev-${revision}`)
     return {...manifest,path:targetDir}
   }
+  get catalogUrl(){
+    const row=this.db.prepare("SELECT value FROM admin_settings WHERE key='catalogUrl'").get()
+    if(row&&typeof row.value==='string'){
+      try{
+        const parsed=JSON.parse(row.value)
+        if(typeof parsed==='string'&&parsed.trim()!=='')return parsed
+      }catch{/* Ignore malformed setting */}
+    }
+    return this._envCatalogUrl
+  }
+  _readSetting(key,fallback){
+    const row=this.db.prepare('SELECT value FROM admin_settings WHERE key=?').get(key)
+    if(!row)return fallback
+    try{return JSON.parse(row.value)}catch{return fallback}
+  }
+  getRawSettings(){
+    const configuredCatalogUrl=this._readSetting('catalogUrl','')
+    const rawPresets=this._readSetting('scenarioPresets',null)
+    const scenarioPresets=Array.isArray(rawPresets)&&rawPresets.length>0?rawPresets:[...DEFAULT_SCENARIO_PRESETS]
+    const rawLlm=this._readSetting('llm',null)
+    const llm={
+      enabled:rawLlm?.enabled===true,
+      baseUrl:typeof rawLlm?.baseUrl==='string'?rawLlm.baseUrl:'',
+      model:typeof rawLlm?.model==='string'?rawLlm.model:'',
+      apiKey:typeof rawLlm?.apiKey==='string'?rawLlm.apiKey:'',
+    }
+    return {
+      catalogUrl:typeof configuredCatalogUrl==='string'?configuredCatalogUrl:'',
+      envCatalogUrl:this._envCatalogUrl??'',
+      effectiveCatalogUrl:this.catalogUrl??'',
+      scenarioPresets,
+      llm,
+    }
+  }
+  getScenarioUsageCounts(){
+    const rows=this.db.prepare('SELECT id,version,item FROM versions').all()
+    const latestById=new Map()
+    for(const row of rows){
+      const item=JSON.parse(row.item)
+      if(item.type==='core')continue
+      const prev=latestById.get(row.id)
+      if(!prev||compareVersions(row.version,prev.version)>0)latestById.set(row.id,{version:row.version,item})
+    }
+    const overrides=this.getCapabilityOverrides()
+    const counts={}
+    for(const [id,{item}] of latestById){
+      const effective=this._applyOverride(item,overrides.get(id))
+      for(const tag of effective.scenarios??[]){
+        counts[tag]=(counts[tag]??0)+1
+      }
+    }
+    return counts
+  }
+  getPublicSettings(){
+    const raw=this.getRawSettings()
+    return {
+      catalogUrl:raw.catalogUrl,
+      envCatalogUrl:raw.envCatalogUrl,
+      effectiveCatalogUrl:raw.effectiveCatalogUrl,
+      scenarioPresets:raw.scenarioPresets,
+      scenarioCounts:this.getScenarioUsageCounts(),
+      llm:{
+        enabled:raw.llm.enabled,
+        baseUrl:raw.llm.baseUrl,
+        model:raw.llm.model,
+        hasApiKey:raw.llm.apiKey.length>0,
+        apiKeyMasked:maskApiKey(raw.llm.apiKey),
+      },
+    }
+  }
+  _latestNonCoreCapabilities(){
+    const rows=this.db.prepare('SELECT id,version,state,item FROM versions').all()
+    const latestById=new Map()
+    const publishedIds=new Set()
+    for(const row of rows){
+      const item=JSON.parse(row.item)
+      if(item.type==='core')continue
+      if(row.state==='published')publishedIds.add(row.id)
+      const prev=latestById.get(row.id)
+      if(!prev||compareVersions(row.version,prev.version)>0)latestById.set(row.id,{version:row.version,item})
+    }
+    return {latestById,publishedIds}
+  }
+  renameScenarioTag(oldTag,newTag){
+    const from=String(oldTag??'').trim()
+    const to=String(newTag??'').trim()
+    if(!from||!to)throw new Error('原分类名称和新分类名称均不能为空')
+    if(to.length>24)throw new Error('标准业务场景标签单个不能超过 24 个字符')
+    if(from===to)throw new Error('新分类名称与原名称相同')
+    return this.transaction(()=>{
+      const current=this.getRawSettings()
+      if(!current.scenarioPresets.includes(from))throw new Error('未找到要重命名的分类标签')
+      const nextPresets=[]
+      const seen=new Set()
+      for(const tag of current.scenarioPresets){
+        const mapped=tag===from?to:tag
+        if(seen.has(mapped))continue
+        seen.add(mapped)
+        nextPresets.push(mapped)
+      }
+      const now=new Date().toISOString()
+      this.db.prepare(
+        'INSERT INTO admin_settings(key,value,updated) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated',
+      ).run('scenarioPresets',JSON.stringify(nextPresets),now)
+
+      const {latestById,publishedIds}=this._latestNonCoreCapabilities()
+      const overrides=this.getCapabilityOverrides()
+      const upsertOverride=this.db.prepare(
+        `INSERT INTO capability_overrides(id,scenarios,trial_enabled,trial_prompt,updated)
+         VALUES(?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET
+           scenarios=excluded.scenarios,
+           trial_enabled=excluded.trial_enabled,
+           trial_prompt=excluded.trial_prompt,
+           updated=excluded.updated`,
+      )
+      const affectedIds=[]
+      let anyPublished=false
+      for(const [id,{item}] of latestById){
+        const existingOverride=overrides.get(id)
+        const effective=this._applyOverride(item,existingOverride)
+        if(!Array.isArray(effective.scenarios)||!effective.scenarios.includes(from))continue
+        const nextScenarios=[...new Set(effective.scenarios.map(t=>t===from?to:t))]
+        upsertOverride.run(
+          id,
+          JSON.stringify(nextScenarios),
+          existingOverride?.trialEnabled===null||existingOverride?.trialEnabled===undefined?null:(existingOverride.trialEnabled?1:0),
+          existingOverride?.trialPrompt??null,
+          now,
+        )
+        affectedIds.push(id)
+        if(publishedIds.has(id))anyPublished=true
+      }
+      if(anyPublished){
+        const nextRevision=this.nextRevisionValue()
+        this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(nextRevision)
+        this.invalidateCache()
+        this.catalog()
+      }
+      this.audit('rename-scenario','system',`${from}->${to}`)
+      if(anyPublished)this.invalidateCache()
+      return {
+        settings:this.getPublicSettings(),
+        affectedIds,
+        liveUpdated:anyPublished,
+        revision:this.currentRevision(),
+      }
+    })
+  }
+  deleteScenarioTag(tag,{removeFromCapabilities=false}={}){
+    const target=String(tag??'').trim()
+    if(!target)throw new Error('请指定要删除的分类标签')
+    return this.transaction(()=>{
+      const current=this.getRawSettings()
+      if(!current.scenarioPresets.includes(target))throw new Error('未找到要删除的分类标签')
+      const nextPresets=current.scenarioPresets.filter(t=>t!==target)
+      if(nextPresets.length===0)throw new Error('请至少保留 1 个标准业务场景标签')
+      const now=new Date().toISOString()
+      this.db.prepare(
+        'INSERT INTO admin_settings(key,value,updated) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated',
+      ).run('scenarioPresets',JSON.stringify(nextPresets),now)
+
+      const affectedIds=[]
+      let anyPublished=false
+      if(removeFromCapabilities===true){
+        const {latestById,publishedIds}=this._latestNonCoreCapabilities()
+        const overrides=this.getCapabilityOverrides()
+        const upsertOverride=this.db.prepare(
+          `INSERT INTO capability_overrides(id,scenarios,trial_enabled,trial_prompt,updated)
+           VALUES(?,?,?,?,?)
+           ON CONFLICT(id) DO UPDATE SET
+             scenarios=excluded.scenarios,
+             trial_enabled=excluded.trial_enabled,
+             trial_prompt=excluded.trial_prompt,
+             updated=excluded.updated`,
+        )
+        for(const [id,{item}] of latestById){
+          const existingOverride=overrides.get(id)
+          const effective=this._applyOverride(item,existingOverride)
+          if(!Array.isArray(effective.scenarios)||!effective.scenarios.includes(target))continue
+          const nextScenarios=effective.scenarios.filter(t=>t!==target)
+          upsertOverride.run(
+            id,
+            JSON.stringify(nextScenarios),
+            existingOverride?.trialEnabled===null||existingOverride?.trialEnabled===undefined?null:(existingOverride.trialEnabled?1:0),
+            existingOverride?.trialPrompt??null,
+            now,
+          )
+          affectedIds.push(id)
+          if(publishedIds.has(id))anyPublished=true
+        }
+      }
+      if(anyPublished){
+        const nextRevision=this.nextRevisionValue()
+        this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(nextRevision)
+        this.invalidateCache()
+        this.catalog()
+      }
+      this.audit('delete-scenario','system',removeFromCapabilities?`${target}(级联移除)`:target)
+      if(anyPublished)this.invalidateCache()
+      return {
+        settings:this.getPublicSettings(),
+        affectedIds,
+        liveUpdated:anyPublished,
+        revision:this.currentRevision(),
+      }
+    })
+  }
+  updateSettings(input){
+    if(typeof input!=='object'||input===null||Array.isArray(input))throw new Error('配置参数无效')
+    const current=this.getRawSettings()
+    const nextCatalogUrl=input.catalogUrl!==undefined
+      ?(String(input.catalogUrl??'').trim()?normalizeServerUrl(String(input.catalogUrl).trim()):'')
+      :current.catalogUrl
+    const nextPresets=input.scenarioPresets!==undefined
+      ?normalizeScenarioList(input.scenarioPresets,{max:30,label:'标准业务场景标签'})
+      :current.scenarioPresets
+    if(nextPresets.length===0)throw new Error('请至少保留 1 个标准业务场景标签')
+    let nextLlm=current.llm
+    if(input.llm!==undefined){
+      if(typeof input.llm!=='object'||input.llm===null||Array.isArray(input.llm))throw new Error('大模型配置格式无效')
+      const enabled=input.llm.enabled===true
+      const baseUrl=input.llm.baseUrl!==undefined?normalizeLlmBaseUrl(input.llm.baseUrl):current.llm.baseUrl
+      const model=input.llm.model!==undefined?String(input.llm.model??'').trim().slice(0,128):current.llm.model
+      let apiKey=current.llm.apiKey
+      if(input.llm.clearApiKey===true)apiKey=''
+      else if(typeof input.llm.apiKey==='string'&&input.llm.apiKey.trim()!=='')apiKey=input.llm.apiKey.trim().slice(0,512)
+      if(enabled&&(!baseUrl||!model))throw new Error('启用大模型自动打标签时，请填写完整的接口地址和模型名称')
+      nextLlm={enabled,baseUrl,model,apiKey}
+    }
+    const now=new Date().toISOString()
+    const upsert=this.db.prepare('INSERT INTO admin_settings(key,value,updated) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated')
+    this.transaction(()=>{
+      upsert.run('catalogUrl',JSON.stringify(nextCatalogUrl),now)
+      upsert.run('scenarioPresets',JSON.stringify(nextPresets),now)
+      upsert.run('llm',JSON.stringify(nextLlm),now)
+      this.audit('update-settings','system','settings')
+    })
+    if(nextCatalogUrl!==current.catalogUrl)this._bootstrapCache.clear()
+    return this.getPublicSettings()
+  }
+  getCapabilityOverrides(){
+    const map=new Map()
+    for(const row of this.db.prepare('SELECT id,scenarios,trial_enabled,trial_prompt,updated FROM capability_overrides').all()){
+      let scenarios=null
+      if(typeof row.scenarios==='string'){
+        try{
+          const parsed=JSON.parse(row.scenarios)
+          if(Array.isArray(parsed))scenarios=parsed
+        }catch{/* Ignore */}
+      }
+      map.set(row.id,{
+        scenarios,
+        trialEnabled:row.trial_enabled===null||row.trial_enabled===undefined?null:row.trial_enabled===1,
+        trialPrompt:typeof row.trial_prompt==='string'?row.trial_prompt:null,
+        updated:row.updated,
+      })
+    }
+    return map
+  }
+  getCapabilityOverridesObject(){
+    return Object.fromEntries(this.getCapabilityOverrides())
+  }
+  _applyOverride(item,override){
+    if(!override)return item
+    const next={...item}
+    if(Array.isArray(override.scenarios)){
+      if(override.scenarios.length>0)next.scenarios=[...override.scenarios]
+      else delete next.scenarios
+    }
+    const baseTrial=item.trial?{...item.trial}:undefined
+    const effectivePrompt=typeof override.trialPrompt==='string'&&override.trialPrompt.trim()!==''
+      ?override.trialPrompt.trim()
+      :baseTrial?.prompt
+    const effectiveEnabled=typeof override.trialEnabled==='boolean'
+      ?override.trialEnabled
+      :baseTrial?.enabled
+    if(effectivePrompt){
+      const nextTrial={...(baseTrial??{}),prompt:effectivePrompt}
+      if(effectiveEnabled===false)nextTrial.enabled=false
+      else delete nextTrial.enabled
+      next.trial=nextTrial
+    }else if(effectiveEnabled===false){
+      delete next.trial
+    }
+    return next
+  }
+  updateCapabilityMetadata(id,input){
+    if(typeof id!=='string'||!ID.test(id))throw new Error('无效能力 ID')
+    if(typeof input!=='object'||input===null||Array.isArray(input))throw new Error('能力配置参数无效')
+    return this.transaction(()=>{
+      const rows=this.db.prepare('SELECT version,item,state FROM versions WHERE id=?').all(id)
+      if(!rows.length)throw new Error('未找到该能力记录')
+      const parsedRows=rows.map(r=>({version:r.version,state:r.state,item:JSON.parse(r.item)}))
+      if(parsedRows.some(r=>r.item.type==='core'))throw new Error('核心运行组件不支持运营元数据覆写')
+      const hasPublished=parsedRows.some(r=>r.state==='published')
+      const latestRow=[...parsedRows].sort((a,b)=>compareVersions(b.version,a.version))[0]
+
+      let savedOverride=null
+      if(input.reset===true){
+        this.db.prepare('DELETE FROM capability_overrides WHERE id=?').run(id)
+      }else{
+        const scenarios=input.scenarios===null||input.scenarios===undefined
+          ?null
+          :normalizeScenarioList(input.scenarios,{max:12,label:'业务场景标签'})
+        let trialEnabled=null
+        if(input.trialEnabled!==null&&input.trialEnabled!==undefined){
+          if(typeof input.trialEnabled!=='boolean')throw new Error('「去使用」开关必须是布尔值')
+          trialEnabled=input.trialEnabled
+        }
+        let trialPrompt=null
+        if(input.trialPrompt!==null&&input.trialPrompt!==undefined){
+          if(typeof input.trialPrompt!=='string')throw new Error('试用提示词必须是文本')
+          const trimmed=input.trialPrompt.trim()
+          if(trimmed.length>4000)throw new Error('试用提示词不能超过 4000 个字符')
+          trialPrompt=trimmed||null
+        }
+        const effectivePrompt=trialPrompt??latestRow?.item?.trial?.prompt??''
+        if(trialEnabled===true&&!effectivePrompt){
+          throw new Error('开启「去使用」前请填写试用提示词')
+        }
+        if(scenarios===null&&trialEnabled===null&&trialPrompt===null){
+          this.db.prepare('DELETE FROM capability_overrides WHERE id=?').run(id)
+        }else{
+          const now=new Date().toISOString()
+          this.db.prepare(
+            `INSERT INTO capability_overrides(id,scenarios,trial_enabled,trial_prompt,updated)
+             VALUES(?,?,?,?,?)
+             ON CONFLICT(id) DO UPDATE SET
+               scenarios=excluded.scenarios,
+               trial_enabled=excluded.trial_enabled,
+               trial_prompt=excluded.trial_prompt,
+               updated=excluded.updated`,
+          ).run(
+            id,
+            scenarios===null?null:JSON.stringify(scenarios),
+            trialEnabled===null?null:(trialEnabled?1:0),
+            trialPrompt,
+            now,
+          )
+          savedOverride={scenarios,trialEnabled,trialPrompt,updated:now}
+        }
+      }
+      if(hasPublished){
+        const nextRevision=this.nextRevisionValue()
+        this.db.prepare("UPDATE meta SET value=? WHERE key='revision'").run(nextRevision)
+        this.invalidateCache()
+        this.catalog()
+      }
+      this.audit('update-metadata',id,hasPublished?'live':'staged')
+      if(hasPublished)this.invalidateCache()
+      return {
+        id,
+        override:savedOverride,
+        revision:this.currentRevision(),
+        liveUpdated:hasPublished,
+      }
+    })
+  }
   list(){return this.db.prepare('SELECT versions.*,upload_receipts.sha256 AS upload_sha256,upload_receipts.bytes AS upload_bytes FROM versions LEFT JOIN upload_receipts USING(id,version) ORDER BY created DESC').all().map(row=>({...row,item:JSON.parse(row.item)}))}
   auditList(){return this.db.prepare('SELECT * FROM audit ORDER BY seq DESC LIMIT 200').all()}
   _buildCatalog(){
     const rows=this.db.prepare("SELECT * FROM versions WHERE state='published'").all()
-    const all=rows.map(row=>({...JSON.parse(row.item),firstPublishedAt:row.first_published,publishedAt:row.published})).filter(item=>item.type!=='core')
+    const overrides=this.getCapabilityOverrides()
+    const all=rows
+      .map(row=>({...JSON.parse(row.item),firstPublishedAt:row.first_published,publishedAt:row.published}))
+      .filter(item=>item.type!=='core')
+      .map(item=>this._applyOverride(item,overrides.get(item.id)))
     const latest=new Map()
     for(const item of all)if(!latest.has(item.id)||compareVersions(item.version,latest.get(item.id).version)>0)latest.set(item.id,item)
     const items=[...latest.values()].sort((a,b)=>a.id.localeCompare(b.id))

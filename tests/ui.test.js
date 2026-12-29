@@ -442,7 +442,9 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.doesNotMatch(html, /type="file"/u)
   assert.doesNotMatch(html, /feedback-cancel/u)
   assert.match(app, /\.join\("\\r\\n"\)/u)
-  assert.match(app, /mailto:/u)
+  assert.match(app, /cmmailto:/u)
+  assert.match(app, />复制模板</u)
+  assert.match(app, />去发邮件</u)
   assert.doesNotMatch(app, /window\.open/u)
   assert.doesNotMatch(app, /_blank|_top/u)
   assert.match(client, /shell\.overlay/u)
@@ -494,9 +496,14 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(admin, /核心最新覆盖率/u)
   assert.match(admin, /引导包版本（30日）/u)
   assert.match(admin, /删除草稿/u)
+  assert.match(admin, /删除该能力/u)
+  assert.match(admin, /批量删除/u)
   assert.match(admin, /request<BackupResult>\("backup"/u)
   assert.match(admin, /\/api\/admin\/bootstrap/u)
   assert.match(admin, /request\("delete-draft"/u)
+  assert.match(admin, /"delete-version"/u)
+  assert.match(admin, /"delete-versions"/u)
+  assert.match(admin, /"delete-capability"/u)
   assert.match(admin, /"bump-revision"/u)
   assert.match(admin, /提升修订号/u)
   assert.match(app, /清理过期缓存/u)
@@ -540,4 +547,146 @@ test('UI uses shared shadcn components and exposes catalog management flows', as
   assert.match(fallbackHtml, /href="\/dsh-cc\/fallback\.css"/u)
   assert.match(fallbackHtml, /src="\/dsh-cc\/fallback\.js"/u)
 })
+
+test('official capabilities expose business-oriented usage and trial prompts without developer smoke commands', async () => {
+  const { pluginDescriptor } = await import('../packages/protocol/index.js')
+  const skillMetas = await Promise.all([
+    readFile(join(root, 'capabilities', 'office-enhancement', 'capability.meta.json'), 'utf8'),
+    readFile(join(root, 'capabilities', 'ofd-tools', 'capability.meta.json'), 'utf8'),
+  ])
+  const ocrPkg = JSON.parse(await readFile(join(root, 'capabilities', 'offline-ocr', 'package.json'), 'utf8'))
+  const ocrDesc = pluginDescriptor(ocrPkg)
+
+  const items = [
+    ...skillMetas.map(raw => JSON.parse(raw)),
+    ocrDesc,
+  ]
+
+  for (const item of items) {
+    assert.equal(typeof item.trial?.prompt, 'string', `${item.id} 应包含 trial.prompt`)
+    assert.ok(item.trial.prompt.trim().length > 20, `${item.id} trial.prompt 不应过短`)
+    assert.equal(item.trial.prompt.includes('\\n'), false, `${item.id} trial.prompt 不应包含字面量 \\n`)
+    assert.doesNotMatch(item.trial.prompt, /smoke\.py|DSH_PYTHON|临时夹具/u, `${item.id} trial.prompt 不应包含研发冒烟指令`)
+
+    assert.ok(Array.isArray(item.usage?.steps) && item.usage.steps.length >= 2 && item.usage.steps.length <= 3, `${item.id} usage.steps 应控制在 2~3 步`)
+    const stepsText = item.usage.steps.join('\n')
+    assert.doesNotMatch(stepsText, /pypdf|sqlite3|FTS5|openpyxl|inventory/u, `${item.id} usage.steps 不应暴露底层实现术语`)
+  }
+})
+
+test('openTrial waits for host OPEN_DRAFT_ACK before closing detail dialog and renders failure retry in dialog', async () => {
+  const [mainTsx, detailTsx] = await Promise.all([
+    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'main.tsx'), 'utf8'),
+    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'components', 'CapabilityDetailDialog.tsx'), 'utf8'),
+  ])
+
+  const openTrialMatch = mainTsx.match(/const openTrial = useCallback\(async \(item: Capability\) => \{[\s\S]*?\}, \[activeServerUrl\]\)/u)
+  assert.ok(openTrialMatch, '应找到 openTrial 实现')
+  assert.doesNotMatch(openTrialMatch[0], /setSelectedId\(null\)/u, 'openTrial 发送 OPEN_DRAFT 后不应立即关闭详情弹窗')
+
+  const ackMatch = mainTsx.match(/if \(message\.type !== OPEN_DRAFT_ACK\) return[\s\S]*?toast\.error\(detail\)\s*\}/u)
+  assert.ok(ackMatch, '应找到 OPEN_DRAFT_ACK 处理逻辑')
+  assert.match(ackMatch[0], /setSelectedId\(current => \(current === pending\.itemId \? null : current\)\)/u, 'ACK 成功时才关闭对应详情弹窗')
+  assert.match(ackMatch[0], /toast\.success\(/u, 'ACK 成功时应有明确提示')
+  assert.match(ackMatch[0], /toast\.error\(detail\)/u, 'ACK 失败时应提示错误并保持详情弹窗打开')
+
+  assert.match(detailTsx, /\{draft && \(/u, '详情弹窗应渲染草稿状态提示')
+  assert.match(detailTsx, /draft\.status === "error" && \(/u, '详情弹窗失败时应提供重试按钮')
+  assert.match(detailTsx, /draft\?\.status === "pending" \? "正在打开…" : "去使用"/u, '去使用按钮等待 ACK 时应显示正在打开')
+})
+
+test('admin main page keeps all React hooks before early Login return to prevent React error #310', async () => {
+  const adminMain = await readFile(join(root, 'apps', 'admin', 'page', 'main.tsx'), 'utf8')
+  const earlyReturnIndex = adminMain.indexOf('if (!token) return <Login')
+  assert.ok(earlyReturnIndex > 0, '应找到未登录提前返回 Login 的分支')
+  const afterLoginReturn = adminMain.slice(earlyReturnIndex)
+  assert.doesNotMatch(
+    afterLoginReturn,
+    /\buse(?:State|Effect|Memo|Callback|Ref|Reducer|Context|SyncExternalStore)\s*\(/u,
+    '提前 return <Login /> 之后不得再调用任何 React Hook',
+  )
+})
+
+test('Phase 2 ordinary vs advanced view, business scenarios, demoted external skills, and Python 3.14 compatibility', async () => {
+  const [app, settingsTsx, detailTsx, mainTsx] = await Promise.all([
+    readTreeSources(join(root, 'apps', 'dsh-plugin', 'core', 'page')),
+    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'components', 'SettingsDialog.tsx'), 'utf8'),
+    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'components', 'CapabilityDetailDialog.tsx'), 'utf8'),
+    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'page', 'main.tsx'), 'utf8'),
+  ])
+
+  assert.match(app, /ADVANCED_MODE_KEY/u)
+  assert.match(app, /matchesScenario/u)
+  assert.match(app, /availableScenarioFilters/u)
+  assert.match(settingsTsx, /高级视图/u)
+  assert.match(settingsTsx, /恢复默认地址/u)
+  assert.match(settingsTsx, /管理外部技能/u)
+  assert.match(mainTsx, /返回能力中心/u)
+  assert.match(detailTsx, /发布来源/u)
+  assert.match(detailTsx, /权限与运行边界/u)
+
+  const { pluginDescriptor } = await import('../packages/protocol/index.js')
+  const { satisfies } = await import('../packages/protocol/semver.js')
+  const skillPaths = [
+    join(root, 'capabilities', 'office-enhancement', 'capability.meta.json'),
+    join(root, 'capabilities', 'ofd-tools', 'capability.meta.json'),
+  ]
+  for (const file of skillPaths) {
+    const meta = JSON.parse(await readFile(file, 'utf8'))
+    assert.ok(Array.isArray(meta.scenarios) && meta.scenarios.length > 0, `${meta.id} 应声明业务场景 scenarios`)
+    assert.equal(satisfies('3.14.7', meta.compatibility.python), true, `${meta.id} 应兼容 Python 3.14.7`)
+    assert.equal(satisfies('3.11.0', meta.compatibility.python), true, `${meta.id} 应兼容 Python 3.11.0`)
+  }
+  const ocrPkg = JSON.parse(await readFile(join(root, 'capabilities', 'offline-ocr', 'package.json'), 'utf8'))
+  const ocrDesc = pluginDescriptor(ocrPkg)
+  assert.ok(Array.isArray(ocrDesc.scenarios) && ocrDesc.scenarios.length > 0, 'offline-ocr 应声明业务场景 scenarios')
+})
+
+test('admin settings, capability metadata overrides, AI trial prompt, category governance, and converter rename are wired cleanly', async () => {
+  const [admin, storeCode, serverCode, serviceCode, pkgJson, importUiCode] = await Promise.all([
+    readTreeSources(join(root, 'apps', 'admin', 'page')),
+    readFile(join(root, 'apps', 'admin', 'store.js'), 'utf8'),
+    readFile(join(root, 'apps', 'admin', 'server.js'), 'utf8'),
+    readFile(join(root, 'apps', 'dsh-plugin', 'core', 'service.js'), 'utf8'),
+    readFile(join(root, 'package.json'), 'utf8'),
+    readFile(join(root, 'tools', 'cli', 'import-ui.js'), 'utf8'),
+  ])
+
+  assert.match(admin, /系统设置/u)
+  assert.match(admin, /终端默认分发服务器地址/u)
+  assert.match(admin, /标准业务分类字典/u)
+  assert.match(admin, /大模型运营辅助/u)
+  assert.match(admin, /业务标签与「去使用」配置/u)
+  assert.match(admin, /AI 建议标签/u)
+  assert.match(admin, /AI 建议提示词/u)
+  assert.match(admin, /采纳此建议/u)
+  assert.match(admin, /删除并从能力中级联移除/u)
+  assert.match(admin, /允许终端点击「去使用」/u)
+  assert.match(admin, /恢复包默认/u)
+
+  assert.match(storeCode, /CREATE TABLE IF NOT EXISTS admin_settings/u)
+  assert.match(storeCode, /CREATE TABLE IF NOT EXISTS capability_overrides/u)
+  assert.match(storeCode, /updateCapabilityMetadata\(/u)
+  assert.match(storeCode, /renameScenarioTag\(/u)
+  assert.match(storeCode, /deleteScenarioTag\(/u)
+  assert.match(storeCode, /getScenarioUsageCounts\(/u)
+  assert.match(storeCode, /this\._bootstrapCache\.clear\(\)/u)
+
+  assert.match(serverCode, /\/api\/admin\/settings/u)
+  assert.match(serverCode, /\/api\/admin\/capability-metadata/u)
+  assert.match(serverCode, /\/api\/admin\/scenario-tag/u)
+  assert.match(serverCode, /\/api\/admin\/suggest-tags/u)
+  assert.match(serverCode, /\/api\/admin\/suggest-trial/u)
+  assert.match(serverCode, /\/api\/admin\/test-llm/u)
+  assert.match(serverCode, /!presetSet\.has\(tag\)/u)
+
+  assert.match(serviceCode, /trialAvailable: item\.trial\?\.enabled !== false/u)
+  assert.match(serviceCode, /const effectiveTrial = onlineItem\?\.trial \?\? item\.trial/u)
+  assert.match(serviceCode, /'trial-disabled'/u)
+
+  assert.match(pkgJson, /"convert:ui"/u)
+  assert.match(pkgJson, /"convert:tui"/u)
+  assert.match(importUiCode, /外部能力转换工作台/u)
+})
+
 

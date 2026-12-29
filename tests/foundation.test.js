@@ -15,6 +15,7 @@ import { CoreService } from '../apps/dsh-plugin/core/service.js'
 import { EngineSupervisor } from '../apps/dsh-plugin/bootstrap/lib/supervisor.js'
 import { apply as applyBootstrap } from '../apps/dsh-plugin/bootstrap/index.js'
 import { detectHostDshVersion } from '../packages/protocol/host-env.js'
+import { compatibilityError } from '../packages/protocol/manifest.js'
 import { collectGarbage, inspectStorageUsage } from '../apps/dsh-plugin/core/lib/storage-gc.js'
 import { downloadArtifact } from '../apps/dsh-plugin/core/lib/installers.js'
 import { readBoundedUrl, requestBounded } from '../apps/dsh-plugin/bootstrap/lib/http-transport.js'
@@ -706,5 +707,163 @@ test('bootstrap HTTP 路由同时兼容 DSH 0.2.x connection.requestRejection �
   } finally {
     for (const cleanup of cleanups.reverse()) await cleanup?.()
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('DSH 宿主版本探测支持 profileContext.installAnchor、pluginManager.profile.installAnchor 与 desktop-host process.argv', async () => {
+  const work = await tempRoot('dsh-host-detect-')
+  const oldHome = process.env.DSH_HOME
+  try {
+    const runtimeDir = join(work, 'resources', 'dsh')
+    const dshPkgDir = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh')
+    const dshPkgPath = join(dshPkgDir, 'package.json')
+    const projectDir = join(work, 'user-project')
+    const otherPkgDir = join(work, 'other-pkg')
+    const desktopHostEntry = join(work, 'apps', 'desktop-host', 'lib', 'index.js')
+
+    await mkdir(dshPkgDir, { recursive: true })
+    await mkdir(projectDir, { recursive: true })
+    await mkdir(otherPkgDir, { recursive: true })
+    await mkdir(join(work, 'apps', 'desktop-host', 'lib'), { recursive: true })
+
+    await writeFile(dshPkgPath, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.2' }))
+    await writeFile(join(projectDir, 'package.json'), JSON.stringify({ name: 'user-app', version: '9.9.9' }))
+    await writeFile(join(otherPkgDir, 'package.json'), JSON.stringify({ name: 'other-pkg', version: '9.9.9' }))
+    await writeFile(desktopHostEntry, '// stub')
+
+    await withEnv('DSH_HOST_VERSION', undefined, async () => {
+      // 1a. plain ctx with profileContext.installAnchor
+      assert.deepEqual(
+        detectHostDshVersion({ profileContext: { installAnchor: dshPkgPath } }, undefined, { env: {}, argv: ['node'] }),
+        { version: '0.3.0-rc.2', source: 'profile-install-anchor', detected: true },
+      )
+
+      // 1b. strict Cordis ctx where direct property access throws and only ctx.get() works
+      const makeStrictCtx = (services = {}) => {
+        const effects = []
+        const base = {
+          ...fakeContext({ skills: runtimeSkills() }),
+          effect(fn) {
+            const teardown = fn()
+            if (typeof teardown === 'function') effects.push(teardown)
+          },
+          async dispose() {
+            for (const teardown of effects.splice(0)) await teardown?.()
+          },
+        }
+        const allowed = new Set(['plugin', 'effect', 'get', 'logger', 'skills', 'tools', 'pluginManager', 'llm', 'agentDefaultModel'])
+        const strict = new Proxy(base, {
+          get(target, prop, receiver) {
+            if (prop === 'get') {
+              return name => (Object.hasOwn(services, name) ? services[name] : target[name])
+            }
+            if (typeof prop === 'string' && !allowed.has(prop)) {
+              throw new Error(`cannot get property "${prop}" without inject`)
+            }
+            return Reflect.get(target, prop, receiver)
+          },
+        })
+        strict.plugin = (mod, cfg) => {
+          const fiberCtx = makeStrictCtx(services)
+          const pending = Promise.resolve().then(() => mod.apply(fiberCtx, cfg))
+          return {
+            await: () => pending,
+            dispose: async () => {
+              await fiberCtx.dispose?.()
+            },
+          }
+        }
+        return strict
+      }
+
+      const strictWithProfile = makeStrictCtx({ profileContext: { installAnchor: dshPkgPath } })
+      assert.deepEqual(
+        detectHostDshVersion(strictWithProfile, undefined, { env: {}, argv: ['node'] }),
+        { version: '0.3.0-rc.2', source: 'profile-install-anchor', detected: true },
+      )
+
+      // 2. pluginManager.profile.installAnchor fallback when profileContext is absent
+      assert.deepEqual(
+        detectHostDshVersion(
+          { pluginManager: { profile: { installAnchor: dshPkgPath } } },
+          undefined,
+          { env: {}, argv: ['node'] },
+        ),
+        { version: '0.3.0-rc.2', source: 'profile-install-anchor', detected: true },
+      )
+
+      // 3. non-DSH package.json in installAnchor or argv is ignored
+      assert.deepEqual(
+        detectHostDshVersion(
+          { profileContext: { installAnchor: join(otherPkgDir, 'package.json') } },
+          undefined,
+          { env: {}, argv: ['node', join(otherPkgDir, 'index.js'), projectDir] },
+        ),
+        { version: '0.2.1-rc.2', source: 'fallback', detected: false },
+      )
+
+      // 4. desktop-host argv layout detects runtimeDir @deepseek-ai/dsh and ignores projectDir
+      assert.deepEqual(
+        detectHostDshVersion(
+          {},
+          undefined,
+          { env: {}, argv: ['node', desktopHostEntry, runtimeDir, projectDir] },
+        ),
+        { version: '0.3.0-rc.2', source: 'process-argv', detected: true },
+      )
+
+      // 5. EngineSupervisor + CoreService integration with strict Cordis ctx providing profileContext
+      const home = join(work, 'dsh-home')
+      process.env.DSH_HOME = home
+      const coreManifest = JSON.parse(await readFile(join(root, 'apps', 'dsh-plugin', 'core', 'manifest.json'), 'utf8'))
+      const pkgRoot = join(home, 'bootstrap-pkg')
+      const seedRoot = join(pkgRoot, 'engine-seed')
+      await mkdir(join(seedRoot, 'engine'), { recursive: true })
+      await mkdir(join(seedRoot, 'page'), { recursive: true })
+      await writeFile(join(seedRoot, 'manifest.json'), JSON.stringify(coreManifest))
+      await writeFile(join(seedRoot, 'package.json'), JSON.stringify({ name: 'dsh-cc-core', version: coreManifest.version, type: 'module' }))
+      const serviceModuleUrl = new URL('../apps/dsh-plugin/core/index.js', import.meta.url).href
+      await writeFile(
+        join(seedRoot, 'engine', 'index.js'),
+        `export { apply, inject } from ${JSON.stringify(serviceModuleUrl)}\n`,
+      )
+      await writeFile(join(seedRoot, 'page', 'index.html'), '<!doctype html><title>core</title>')
+      await writeFile(join(seedRoot, 'page', 'app.js'), '')
+      await writeFile(join(seedRoot, 'page', 'styles.css'), '')
+
+      const supervisor = new EngineSupervisor(strictWithProfile, {
+        packageRoot: pkgRoot,
+        devSeed: true,
+      })
+      try {
+        await supervisor.ready
+        const status = await supervisor.status()
+        assert.equal(status.ready, true, `unexpected failure: ${status.lastFailure?.message}`)
+        assert.equal(status.targetDsh, '0.3.0-rc.2')
+        assert.equal(supervisor.engine?.hostEnv?.version, '0.3.0-rc.2')
+        assert.equal(supervisor.engine?.hostEnv?.source, 'runtime')
+        assert.equal(supervisor.engine?.hostEnv?.detected, true)
+        assert.equal(
+          compatibilityError(
+            { compatibility: { dsh: '>=0.2.3-alpha.2 <0.4.0' } },
+            { dsh: status.targetDsh },
+          ),
+          undefined,
+        )
+        assert.equal(
+          compatibilityError(
+            { compatibility: { dsh: '>=0.2.3-alpha.2 <0.4.0' } },
+            { dsh: supervisor.engine.hostEnv.version },
+          ),
+          undefined,
+        )
+      } finally {
+        await supervisor.dispose()
+      }
+    })
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    await rm(work, { recursive: true, force: true })
   }
 })

@@ -14,7 +14,7 @@ const HTML_PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DSH 能力中心 · 外部能力导入工作台</title>
+<title>DSH 能力中心 · 外部能力转换工作台</title>
 <style>
   :root {
     --bg: #f8fafc;
@@ -124,7 +124,7 @@ const HTML_PAGE = `<!doctype html>
 <div class="wrap">
   <header>
     <div>
-      <h1>DSH 能力中心 · 外部能力导入工作台</h1>
+      <h1>DSH 能力中心 · 外部能力转换工作台</h1>
       <p>在外网环境将外部技能包或插件一键转换为标准离线 <code class="mono">.upload.zip</code>，拷入内网管理端即可上传发布。</p>
     </div>
     <span class="pill">仅本机 127.0.0.1 可访问</span>
@@ -662,7 +662,7 @@ function tryOpenBrowser(url) {
 
 export async function startImportUi(options = {}) {
   const { url, close } = await createImportUiServer(options)
-  console.log(`\n◆ DSH 外部能力导入工作台已启动：${url}`)
+  console.log(`\n◆ DSH 外部能力转换工作台已启动：${url}`)
   console.log('  支持拖拽外部技能 / 插件压缩包（.zip / .tgz / .tar.gz），或输入 npm 包名 / URL / GitHub 链接。')
   console.log('  按 Ctrl+C 退出。\n')
   if (!options.noOpen) tryOpenBrowser(url)

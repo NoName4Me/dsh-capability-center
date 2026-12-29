@@ -29,7 +29,7 @@ pnpm dev
 | --- | --- | --- |
 | **首次发布** | `pnpm keygen ./keys` → `pnpm build:deploy` | 将 Linux 部署包 `dist/deploy/` 拷入内网启动加固，管理台上传发布 `uploads/*.upload.zip`；员工在 DSH 桌面端插件管理填入引导包 URL 安装一次 |
 | **增量发能力（官方）** | 升能力版本 → `pnpm build <目标>` | 管理台「上传版本」发布 `.upload.zip`（不停服，终端自动同步） |
-| **增量发能力（第三方）** | `pnpm import:ui` 或 `pnpm import:tui <来源>`（手写走 `cap:init`+`cap:pack`）→ `pnpm cap:inspect <zip>` | 管理台「上传版本」发布 `.upload.zip`（不停服，终端自动同步） |
+| **增量发能力（第三方）** | `pnpm convert:ui` 或 `pnpm convert:tui <来源>`（手写走 `cap:init`+`cap:pack`）→ `pnpm cap:inspect <zip>` | 管理台「上传版本」发布 `.upload.zip`（不停服，终端自动同步） |
 | **增量发管理台** | `pnpm build:deploy --no-uploads` | 先 `node app/backup.js` → 停服 → **保留 `data/` 与私钥/配置**，整目录替换 `app/` → 启动 |
 | **增量发终端核心** | 升 `core/manifest.json` 版本 → `pnpm build center` | 管理台「上传版本」发布 `dsh-cc-core-<版本>.upload.zip`，终端热更新生效（无需重跑 `dsh plugin add`） |
 | **增量发终端引导壳** | 升 `bootstrap/package.json` 版本 → `pnpm build center` | 管理台「概览」上传新 `.tgz` 供新机装机；存量终端仅在改引导壳时重跑一次 `dsh plugin add` |
@@ -39,10 +39,10 @@ pnpm dev
 | 命令 | 用途 |
 | --- | --- |
 | `pnpm dev` | 本地全套联调（管理台 + DSH Web） |
-| `pnpm build [目标\|all]` | 打本仓能力包（默认 `center`，可选 `offline-ocr`/`office-enhancement`/`ofd-tools`/`doc-search`/`all`，输出至 `dist/capabilities/`） |
+| `pnpm build [目标\|all]` | 打本仓能力包（默认 `center`，可选 `offline-ocr`/`office-enhancement`/`ofd-tools`/`all`，输出至 `dist/capabilities/`） |
 | `pnpm build:deploy` | 一键全量构建并打 Linux 服务端部署包（输出至 `dist/deploy/`；仅打服务端可加 `--no-uploads`，复用已有产物加 `--skip-build`） |
-| `pnpm import:ui` | 启动外部能力导入 Web 工作台 |
-| `pnpm import:tui <来源>` | 启动外部能力导入终端交互向导 |
+| `pnpm convert:ui` | 启动外部能力转换 Web 工作台（兼容别名 `pnpm import:ui`） |
+| `pnpm convert:tui <来源>` | 启动外部能力转换终端交互向导（兼容别名 `pnpm import:tui`） |
 | `pnpm keygen [outDir]` | 生成 Ed25519 目录签名公私钥对（无需系统安装 OpenSSL） |
 | `pnpm cap:init <skill\|plugin\|composite> <id>` | 生成能力脚手架模板 |
 | `pnpm cap:validate <文件>` | 校验插件 `package.json` 或能力描述 `capability.json` |

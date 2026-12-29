@@ -1450,10 +1450,10 @@
                     <text class="arch-node-cmd" x="120" y="100" text-anchor="middle">pnpm build / cap:pack</text>
                     <text class="arch-node-sub" x="120" y="118" text-anchor="middle">官方能力、自研包、核心包</text>
                   </g>
-                  <g class="arch-node" data-node="importer" tabindex="0" role="button" aria-label="第三方能力导入">
+                  <g class="arch-node" data-node="importer" tabindex="0" role="button" aria-label="第三方能力转换">
                     <rect x="32" y="178" width="176" height="80" rx="9"></rect>
-                    <text class="arch-node-title" x="120" y="203" text-anchor="middle">第三方能力导入</text>
-                    <text class="arch-node-cmd" x="120" y="222" text-anchor="middle">import:ui / import:tui</text>
+                    <text class="arch-node-title" x="120" y="203" text-anchor="middle">第三方能力转换</text>
+                    <text class="arch-node-cmd" x="120" y="222" text-anchor="middle">convert:ui / convert:tui</text>
                     <text class="arch-node-sub" x="120" y="240" text-anchor="middle">外部包转离线 .upload.zip</text>
                   </g>
 
@@ -1620,7 +1620,7 @@
               <div>
                 <div class="step-meta"><span class="tag blue" id="publishStageTag">作者侧</span><span class="muted small" id="publishStageCount">1 / 4</span></div>
                 <h3 id="publishTitle">生成自包含上传包</h3>
-                <p id="publishText">官方能力运行 pnpm build &lt;目标&gt;（或 pnpm build all）；第三方或外部来源能力使用 pnpm import:ui / import:tui 一键导入，或用 pnpm cap:init + pnpm cap:pack 从零打包。</p>
+                <p id="publishText">官方能力运行 pnpm build &lt;目标&gt;（或 pnpm build all）；第三方或外部来源能力使用 pnpm convert:ui / convert:tui 一键导入，或用 pnpm cap:init + pnpm cap:pack 从零打包。</p>
                 <ul class="detail-list" id="publishPoints">
                   <li>版本一经发布不可覆盖。</li>
                   <li>npm 传递依赖放入 TGZ，Python 闭包放入 wheelhouse。</li>
@@ -1816,14 +1816,14 @@
           <div class="product-mock">
             <div class="mock-toolbar">
               <div class="tabs" role="tablist" aria-label="导入工具形态">
-                <button class="tab is-active" role="tab" aria-selected="true" data-import-tab="tui">TUI 终端向导（pnpm import:tui）</button>
-                <button class="tab" role="tab" aria-selected="false" data-import-tab="gui">GUI 本地工作台（pnpm import:ui）</button>
+                <button class="tab is-active" role="tab" aria-selected="true" data-import-tab="tui">TUI 终端向导（pnpm convert:tui）</button>
+                <button class="tab" role="tab" aria-selected="false" data-import-tab="gui">GUI 本地工作台（pnpm convert:ui）</button>
               </div>
               <span class="tag blue">构建机内部使用</span>
             </div>
             <div class="mock-body">
               <div class="import-panel is-active" data-import-panel="tui">
-                <div class="tui-screen"><span class="tui-prompt">$ pnpm import:tui ./external-skills/pdf-summary.zip</span>
+                <div class="tui-screen"><span class="tui-prompt">$ pnpm convert:tui ./external-skills/pdf-summary.zip</span>
 
 <span class="tui-dim">[1/3] 解析来源...</span> <span class="tui-ok">✓</span> 识别为 Skill 归档（已自动剥离 __MACOSX 与嵌套顶层目录）
 <span class="tui-dim">[2/3] 清单检查（已有字段默认保留，仅询问缺失项）：</span>
@@ -1868,7 +1868,7 @@
                     </div>
                   </div>
                 </div>
-                <div class="demo-note">GUI 运行在本地环回地址（pnpm import:ui），只负责把外部包规范化打包并下载到本地磁盘，仍由管理员在正式管理台上传发布。</div>
+                <div class="demo-note">GUI 运行在本地环回地址（pnpm convert:ui），只负责把外部包规范化打包并下载到本地磁盘，仍由管理员在正式管理台上传发布。</div>
               </div>
             </div>
           </div>
@@ -1940,15 +1940,15 @@ pnpm build:deploy</pre></div>
                 </div>
                 <ol class="detail-list" style="margin-bottom:12px">
                   <li><strong>官方能力升级</strong>：修改 <code>capabilities/&lt;目标&gt;/</code> 并递增版本后运行 <code>pnpm build &lt;目标&gt;</code>。</li>
-                  <li><strong>第三方能力转制品</strong>：运行 <code>pnpm import:ui</code> 或 <code>pnpm import:tui &lt;来源&gt;</code>（从零编写用 <code>cap:init</code> → <code>cap:validate</code> → <code>cap:pack</code>），再用 <code>pnpm cap:inspect</code> 核对。</li>
+                  <li><strong>第三方能力转制品</strong>：运行 <code>pnpm convert:ui</code> 或 <code>pnpm convert:tui &lt;来源&gt;</code>（从零编写用 <code>cap:init</code> → <code>cap:validate</code> → <code>cap:pack</code>），再用 <code>pnpm cap:inspect</code> 核对。</li>
                   <li><strong>上传发布</strong>：登录管理台「上传版本」拖入 <code>.upload.zip</code>（不可覆盖已发布同 ID 同版本），核对草稿并发布，终端自动同步更新。</li>
                 </ol>
                 <div class="command-block"><button class="copy-button" data-copy="#releaseCapCmd">复制</button><pre id="releaseCapCmd"># 官方能力升级
 pnpm build office-enhancement
 
 # 或第三方/外部能力导入并预检
-pnpm import:ui
-pnpm import:tui &lt;目录|zip|tgz|npm|github|url&gt;
+pnpm convert:ui
+pnpm convert:tui &lt;目录|zip|tgz|npm|github|url&gt;
 pnpm cap:inspect &lt;id&gt;-&lt;version&gt;.upload.zip</pre></div>
               </div>
 
@@ -2003,8 +2003,8 @@ CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
 pnpm build all
 pnpm build:deploy      # 输出至 dist/deploy/</pre></div>
                 <div class="command-block"><button class="copy-button" data-copy="#importCommand">复制</button><pre id="importCommand"># 第三方/外部能力转为 .upload.zip 并预检（随后在管理台「上传版本」上传发布）
-pnpm import:ui                 # 本地可视化导入工作台
-pnpm import:tui &lt;目录|zip|tgz|npm|github|url&gt;
+pnpm convert:ui                 # 本地可视化转换工作台
+pnpm convert:tui &lt;目录|zip|tgz|npm|github|url&gt;
 pnpm cap:init skill my-skill   # 或从零生成脚手架并 cap:validate / cap:pack
 pnpm cap:inspect my-skill-0.1.0.upload.zip</pre></div>
               </div>
@@ -2226,7 +2226,7 @@ pnpm cap:inspect my-skill-0.1.0.upload.zip</pre></div>
 
       const archData = {
         builder: { role: "自研构建", title: "自研与官方构建", text: "使用 pnpm build 构建仓库内官方插件、Skill、组合与核心更新包，或用 cap:init / cap:validate / cap:pack 规范开发并打包自研能力，统一输出标准离线 .upload.zip。", points: ["官方能力在构建机通过 .cache/deps 自动闭合 npm 与 Python wheelhouse 依赖。", "核心更新包与普通能力共用同一 .upload.zip 上传协议。", "产出的 dist/*.upload.zip 直接上传至管理台校验与发布。"] },
-        importer: { role: "外部转换", title: "第三方能力导入", text: "通过 pnpm import:ui（本地 Web GUI）或 pnpm import:tui（终端交互向导），将外部第三方 Skill 或 Plugin 规范化转换为离线 .upload.zip。", points: ["支持本地目录、.zip/.tgz、npm 包、GitHub 与 HTTP URL 等外部来源。", "自动检验 bundleDependencies、禁止安装钩子与保留前缀，并写入真实 SHA-256。", "转换后的上传包与自研包走完全一致的管理台审核与发布链路。"] },
+        importer: { role: "外部转换", title: "第三方能力转换", text: "通过 pnpm convert:ui（本地 Web GUI）或 pnpm convert:tui（终端交互向导），将外部第三方 Skill 或 Plugin 规范化转换为离线 .upload.zip。", points: ["支持本地目录、.zip/.tgz、npm 包、GitHub 与 HTTP URL 等外部来源。", "自动检验 bundleDependencies、禁止安装钩子与保留前缀，并写入真实 SHA-256。", "转换后的上传包与自研包走完全一致的管理台审核与发布链路。"] },
         admin: { role: "发布入口", title: "管理台", text: "由一体服务同源托管，管理员在这里上传自研或第三方 .upload.zip 及引导包、检查草稿、发布、一键下架、删除未发布草稿与触发一致性备份。", points: ["管理令牌只保护管理与发布 API，终端无需管理令牌。", "上传包由 worker_threads 异步校验，不阻塞目录分发。", "默认隐藏已下架能力（可切换筛选查看），已装终端仍可正常使用或卸载。"] },
         center: { role: "用户界面", title: "能力中心页面", text: "用户发现、搜索、安装、升级、回退和检查本机能力，支持安全清理过期缓存、导出脱敏诊断与重置目录缓存。", points: ["普通搜索在本地目录快照上即时执行。", "AI 筛选只在显式发送时调用 DSH 默认模型。", "已下架能力对未装终端不可见，已装终端在列表与详情中明确提示。"] },
         service: { role: "核心服务", title: "Node 一体服务", text: "单一进程同时提供管理台与管理 API、公开目录、核心索引、引导包分发和制品 Range/ETag/Gzip 下载，零外部运行时依赖。", points: ["通过 pnpm build:deploy 一键打出免 pnpm Linux 服务端部署包。", "支持零隐私累计下载统计（download_stats）。", "提供 HTTP，生产由外部反向代理提供 HTTPS 与访问控制。"] },
@@ -2307,7 +2307,7 @@ pnpm cap:inspect my-skill-0.1.0.upload.zip</pre></div>
       $$("[data-storage]").forEach((button) => button.addEventListener("click", () => selectStorage(button.dataset.storage)));
 
       const publishData = [
-        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm build <目标>（或 pnpm build all）；第三方或外部来源能力使用 pnpm import:ui / pnpm import:tui 一键导入，或用 pnpm cap:init + pnpm cap:pack 从零打包，再用 pnpm cap:inspect 预检。", points: ["版本一经发布不可覆盖，ID 不得使用保留前缀 dsh-cc-。", "npm 传递依赖放入 bundleDependencies TGZ（禁安装脚本），Python 闭包放入 wheelhouse。", "可用 pnpm keygen 免 OpenSSL 生成 Ed25519 密钥对。"] },
+        { tag: "作者侧", title: "生成自包含上传包", text: "官方能力运行 pnpm build <目标>（或 pnpm build all）；第三方或外部来源能力使用 pnpm convert:ui / pnpm convert:tui 一键导入，或用 pnpm cap:init + pnpm cap:pack 从零打包，再用 pnpm cap:inspect 预检。", points: ["版本一经发布不可覆盖，ID 不得使用保留前缀 dsh-cc-。", "npm 传递依赖放入 bundleDependencies TGZ（禁安装脚本），Python 闭包放入 wheelhouse。", "可用 pnpm keygen 免 OpenSSL 生成 Ed25519 密钥对。"] },
         { tag: "服务端", title: "工作线程异步校验", text: "管理台将上传包交给 worker_threads 解析 ZIP、声明字段、路径、文件数量、摘要与依赖闭包，期间完全不阻塞终端目录读取。", points: ["拒绝路径穿越、链接、重复文件和未声明 payload。", "校验 platform、DSH 版本与 Python 兼容条件。", "组合引用的版本必须已经发布。"] },
         { tag: "持久化", title: "保存原始 ZIP 和不可变制品", text: "原始上传包写入 uploads，主制品和运行资源写入 packages。版本元数据与上传回执写入 SQLite。", points: ["同 ID/version 只登记一次。", "从未发布的草稿支持安全删除并回收磁盘。", "草稿不会进入终端普通目录。"] },
         { tag: "发布", title: "推进单调目录 revision", text: "管理员确认草稿后点击发布，服务更新版本状态并将 revision 推进到不低于当前秒级时间戳的单调值，确保跨机迁移不倒退。", points: ["发布后终端同步目录。", "制品下载支持 Range/ETag 并累计零隐私分发计数。", "恢复旧备份时可点「提升修订号」刷新全网。"] }
@@ -2379,7 +2379,6 @@ pnpm cap:inspect my-skill-0.1.0.upload.zip</pre></div>
       const capabilities = [
         { id: "office-enhancement", name: "Office 增强", type: "Skill", description: "合并、拆分和提取 PDF，填充 Word/PPT 模板，并在 Windows 按需使用本机 Office 或 WPS 保持原生效果。", tags: ["办公", "本地文件", "PDF", "Word", "Excel", "PPT", "WPS"] },
         { id: "ofd-tools", name: "OFD 工具箱", type: "Skill", description: "离线解析、预览与转换国产 OFD 版式文档，内置锁定纯 Python wheel 依赖。", tags: ["OFD", "公文", "版式", "转换"] },
-        { id: "doc-search", name: "文档深度检索", type: "Skill", description: "对本地 Word、PDF、表格与演示文稿做离线全文检索与结构化摘要定位。", tags: ["检索", "文档", "离线", "Office"] },
         { id: "offline-ocr", name: "离线 OCR", type: "插件", description: "在本地识别图片和扫描文档中的中英文文字，不上传用户文件。", tags: ["识别", "图片", "扫描", "OCR", "文字"] }
       ];
       const capabilityGrid = $("#capabilityGrid");

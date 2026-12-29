@@ -108,6 +108,12 @@ export function matchesType(item: Capability, currentType: TypeFilter) {
   return item.type === currentType
 }
 
+export function matchesScenario(item: Capability, currentScenario: string) {
+  if (currentScenario === "all") return true
+  if (currentScenario === "__other__") return !item.scenarios || item.scenarios.length === 0
+  return Boolean(item.scenarios?.includes(currentScenario))
+}
+
 export function matchesStatus(
   item: Capability,
   currentStatus: StatusFilter,
@@ -129,6 +135,7 @@ export function searchScore(item: Capability, query: string) {
     item.description,
     item.id,
     item.version,
+    ...(item.scenarios ?? []),
     typeLabels[item.type],
     item.category === "mcp" ? "MCP" : "",
     item.usage?.inputs,
@@ -149,33 +156,34 @@ export function searchScore(item: Capability, query: string) {
   return score
 }
 
+function detectClientOs() {
+  if (typeof navigator === "undefined") return "未知"
+  const ua = navigator.userAgent || ""
+  if (/Windows NT 10\.0/iu.test(ua)) return "Windows 10/11"
+  if (/Windows NT 6\.1/iu.test(ua)) return "Windows 7"
+  if (/Windows/iu.test(ua)) return "Windows"
+  if (/Mac OS X|Macintosh/iu.test(ua)) return "macOS"
+  if (/Linux/iu.test(ua)) return "Linux"
+  return "未知"
+}
+
 export function buildFeedbackTemplate(coreVersion?: string | null) {
   return [
-    "反馈类型（问题 / 需求）",
+    "【反馈类型】问题反馈 / 新能力需求（请保留一项）",
     "",
+    "【涉及能力】能力名称（如不确定可填“能力中心”）",
     "",
-    "相关能力及版本",
+    "【具体情况 / 需求描述】",
+    "1. 我想做什么：",
+    "2. 实际发生了什么（如有报错请贴出提示文字）：",
+    "3. 期望效果：",
     "",
+    "【补充截图】",
+    "如有报错弹窗或页面截图，请直接作为邮件附件添加。",
     "",
-    "系统与终端环境",
-    "Windows 7 / Windows 10 / macOS / Linux：",
-    "",
-    "DSH 版本",
-    "",
-    "",
-    "复现步骤",
-    "",
-    "",
-    "实际结果",
-    "",
-    "",
-    "期望结果",
-    "",
-    "",
-    "截图",
-    "请在此说明并作为附件添加。",
-    "",
-    "能力中心版本",
-    coreVersion ? `v${coreVersion}` : "未知",
+    "--- 以下信息用于排查（可按需补充） ---",
+    `能力中心版本：${coreVersion ? `v${coreVersion}` : "未知"}`,
+    `操作系统：${detectClientOs()}`,
+    "DSH 版本：（如不清楚可留空）",
   ].join("\r\n").slice(0, 8_000)
 }

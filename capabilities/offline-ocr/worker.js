@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises'
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parentPort, workerData } from 'node:worker_threads'
 import { imageSize } from 'image-size'
@@ -34,34 +35,92 @@ async function readImage(path) {
   }
 }
 
-async function recognize(path) {
-  const { image, width, height } = await readImage(path)
-  const worker = await createWorker(['chi_sim', 'eng'], 1, {
+async function createOcrWorker(onError) {
+  return createWorker(['chi_sim', 'eng'], 1, {
     langPath: fileURLToPath(new URL('./tessdata', import.meta.url)),
     gzip: false,
     cacheMethod: 'none',
-    errorHandler: error => parentPort.postMessage({ error: String(error) }),
+    errorHandler: error => onError(String(error)),
+  })
+}
+
+async function recognizeWithWorker(worker, path, page = 1) {
+  const { image, width, height } = await readImage(path)
+  const { data } = await worker.recognize(image, {}, { text: true, tsv: true })
+  if (data.tsv.length > 4_000_000 || data.text.length > 1_000_000) {
+    throw new Error('识别结果过大，请裁剪图片后重试。')
+  }
+  const words = []
+  for (const row of data.tsv.split('\n')) {
+    const fields = row.split('\t')
+    if (fields[0] !== '5') continue
+    const [left, top, wordWidth, wordHeight, confidence] = fields.slice(6, 11).map(Number)
+    words.push({ text: fields.slice(11).join('\t'), left, top, width: wordWidth, height: wordHeight, confidence })
+  }
+  return { page, source: 'ocr', width, height, text: data.text, words }
+}
+
+async function recognizeSingle(path) {
+  let reportedError = false
+  const worker = await createOcrWorker(error => {
+    if (!reportedError) {
+      reportedError = true
+      parentPort.postMessage({ error })
+    }
   })
   try {
-    const { data } = await worker.recognize(image, {}, { text: true, tsv: true })
-    if (data.tsv.length > 4_000_000 || data.text.length > 1_000_000) {
-      throw new Error('识别结果过大，请裁剪图片后重试。')
+    return await recognizeWithWorker(worker, path, 1)
+  } finally {
+    await worker.terminate()
+  }
+}
+
+async function recognizeBatch(paths) {
+  let fatalError = null
+  const worker = await createOcrWorker(error => {
+    fatalError = error
+  })
+  const pages = []
+  const textParts = []
+  let succeeded = 0
+  let failed = 0
+  try {
+    for (let i = 0; i < paths.length; i++) {
+      const filePath = paths[i]
+      const page = i + 1
+      if (fatalError) {
+        failed++
+        pages.push({ page, file: filePath, source: 'ocr', ok: false, error: fatalError })
+        continue
+      }
+      try {
+        const result = await recognizeWithWorker(worker, filePath, page)
+        succeeded++
+        pages.push({ ...result, file: filePath, ok: true })
+        textParts.push(`--- 第 ${page} 页 (${basename(filePath)}) ---\n${result.text.trimEnd()}`)
+      } catch (error) {
+        failed++
+        pages.push({ page, file: filePath, source: 'ocr', ok: false, error: error.message || String(error) })
+      }
     }
-    const words = []
-    for (const row of data.tsv.split('\n')) {
-      const fields = row.split('\t')
-      if (fields[0] !== '5') continue
-      const [left, top, width, height, confidence] = fields.slice(6, 11).map(Number)
-      words.push({ text: fields.slice(11).join('\t'), left, top, width, height, confidence })
+    return {
+      source: 'ocr',
+      total: paths.length,
+      succeeded,
+      failed,
+      text: textParts.join('\n\n') + (textParts.length ? '\n' : ''),
+      pages,
     }
-    return { page: 1, source: 'ocr', width, height, text: data.text, words }
   } finally {
     await worker.terminate()
   }
 }
 
 try {
-  parentPort.postMessage({ value: await recognize(workerData.path) })
+  const value = Array.isArray(workerData.paths)
+    ? await recognizeBatch(workerData.paths)
+    : await recognizeSingle(workerData.path)
+  parentPort.postMessage({ value })
 } catch (error) {
   parentPort.postMessage({ error: error.message })
 }

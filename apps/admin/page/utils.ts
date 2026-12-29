@@ -64,7 +64,7 @@ export function routeFromHash(): AdminRoute {
     const id = decodeURIComponent(value.slice("capabilities/".length))
     return id ? { view: "detail", id } : { view: "capabilities" }
   }
-  if (["capabilities", "activity", "upload"].includes(value)) {
+  if (["capabilities", "activity", "upload", "settings"].includes(value)) {
     return { view: value as AdminView }
   }
   return { view: "overview" }

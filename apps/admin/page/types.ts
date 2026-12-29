@@ -1,15 +1,46 @@
 export type VersionState = "draft" | "published" | "delisted" | "revoked"
 export type ChangeAction = "publish" | "delist" | "revoke"
 
+export type PendingDelete =
+  | { mode: "versions"; group: CapabilityGroup; records: VersionRecord[] }
+  | { mode: "capability"; group: CapabilityGroup }
+
 export interface VersionItem {
   id: string
   type: "plugin" | "skill" | "composite" | "core"
   name?: string
   version: string
+  summary?: string
   description?: string
+  scenarios?: string[]
+  trial?: { prompt?: string; enabled?: boolean }
   install?: { packageName?: string }
   artifact?: { path: string; bytes: number; sha256: string }
   dependencies?: { id: string; version: string }[]
+}
+
+export interface AdminLlmSettings {
+  enabled: boolean
+  baseUrl: string
+  model: string
+  hasApiKey: boolean
+  apiKeyMasked: string
+}
+
+export interface AdminSettings {
+  catalogUrl: string
+  envCatalogUrl: string
+  effectiveCatalogUrl: string
+  scenarioPresets: string[]
+  scenarioCounts?: Record<string, number>
+  llm: AdminLlmSettings
+}
+
+export interface CapabilityOverride {
+  scenarios: string[] | null
+  trialEnabled: boolean | null
+  trialPrompt: string | null
+  updated?: string
 }
 
 export interface VersionRecord {
@@ -120,6 +151,7 @@ export interface AdminPayload {
   versions: VersionRecord[]
   audit: AuditRecord[]
   stats?: DownloadStats
+  overrides?: Record<string, CapabilityOverride>
 }
 
 export interface PublicCatalog {
@@ -181,7 +213,7 @@ export interface UploadQueueItem {
   error?: string
 }
 
-export type AdminView = "overview" | "capabilities" | "activity" | "upload" | "detail"
+export type AdminView = "overview" | "capabilities" | "activity" | "upload" | "settings" | "detail"
 
 export interface AdminRoute {
   view: AdminView
@@ -217,7 +249,13 @@ export const auditActionLabels: Record<string, string> = {
   delist: "下架",
   revoke: "安全撤回",
   "delete-draft": "删除草稿",
+  "delete-version": "删除版本",
+  "delete-capability": "删除能力",
   "upload-bootstrap": "上传引导包",
   backup: "一致性备份",
   "bump-revision": "提升目录修订号",
+  "update-settings": "更新系统设置",
+  "update-metadata": "更新能力运营配置",
+  "rename-scenario": "重命名业务分类",
+  "delete-scenario": "删除业务分类",
 }

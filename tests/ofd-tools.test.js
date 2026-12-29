@@ -55,19 +55,16 @@ async function uploadAndPublish(base, token, zipPath) {
   return staged
 }
 
-test('ofd-tools and doc-search pack into isolated output, publish, install, pass smoke/template/FTS5 checks, and uninstall cleanly', async () => {
-  const temp = await tempRoot('capability-center-ofd-docsearch-')
+test('ofd-tools packs into isolated output, publishes, installs, passes smoke/template checks, and uninstalls cleanly', async () => {
+  const temp = await tempRoot('capability-center-ofd-')
   const buildOut = join(temp, 'build-out')
   const adminData = join(temp, 'admin-data')
   const home = join(temp, 'dsh-home')
-  const token = 'test-admin-token-for-ofd-docsearch-1234'
+  const token = 'test-admin-token-for-ofd-1234567890'
 
-  const zipPaths = {}
-  for (const target of ['ofd-tools', 'doc-search']) {
-    zipPaths[target] = await packTargetIsolated(target, buildOut)
-    const parsed = readCapabilityUpload(await readFile(zipPaths[target]))
-    assert.equal(parsed.item.id, target)
-  }
+  const ofdZipPath = await packTargetIsolated('ofd-tools', buildOut)
+  const parsed = readCapabilityUpload(await readFile(ofdZipPath))
+  assert.equal(parsed.item.id, 'ofd-tools')
 
   const store = new Store(adminData)
   const server = createAdmin({ store, token })
@@ -84,15 +81,13 @@ test('ofd-tools and doc-search pack into isolated output, publish, install, pass
   })
 
   try {
-    await uploadAndPublish(base, token, zipPaths['ofd-tools'])
-    await uploadAndPublish(base, token, zipPaths['doc-search'])
+    await uploadAndPublish(base, token, ofdZipPath)
 
     const catRes = await fetch(new URL('catalog.json', base))
     assert.equal(catRes.status, 200)
     const published = await catRes.json()
     const ids = new Set(published.items.map(i => i.id))
     assert.ok(ids.has('ofd-tools'))
-    assert.ok(ids.has('doc-search'))
 
     await service.initialize()
 
@@ -100,7 +95,7 @@ test('ofd-tools and doc-search pack into isolated output, publish, install, pass
     const ofdOp = await service.waitForOperation(service.startAction(base, 'ofd-tools', 'install').id)
     assert.equal(ofdOp.status, 'ready', ofdOp.error)
     const ofdEntry = service.ledger.get('ofd-tools')
-    assert.equal(ofdEntry.version, '1.0.2')
+    assert.equal(ofdEntry.version, '1.0.3')
     assert.equal(ofdEntry.auxRuntime, undefined)
     const ofdSmokePath = join(home, 'skills', 'ofd-tools', 'scripts', 'ofd_smoke.py')
     const ofdSmoke = await runFile(runtime.python, [
@@ -134,31 +129,11 @@ test('ofd-tools and doc-search pack into isolated output, publish, install, pass
     ])
     assert.deepEqual(JSON.parse(tplCheck.stdout), { ok: true })
 
-    // 2. Install doc-search (isolated pypdf venv + SQLite FTS5) and run smoke (includes single-char + stale-index cleanup)
-    const dsOp = await service.waitForOperation(service.startAction(base, 'doc-search', 'install').id)
-    assert.equal(dsOp.status, 'ready', dsOp.error)
-    const dsEntry = service.ledger.get('doc-search')
-    assert.equal(dsEntry.version, '1.0.2')
-    assert.ok(dsEntry.auxRuntime?.python)
-    const dsSmokePath = join(home, 'skills', 'doc-search', 'scripts', 'doc_search_smoke.py')
-    const dsSmoke = await runFile(dsEntry.auxRuntime.python, [
-      '-I', '-B', '-c',
-      'import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_path(sys.argv[2], run_name="__main__")',
-      dirname(dsSmokePath),
-      dsSmokePath,
-    ])
-    const dsOut = JSON.parse(dsSmoke.stdout)
-    assert.equal(dsOut.ok, true)
-    assert.equal(dsOut.filesIndexed, 6)
-    assert.equal(dsOut.singleCharHits, 1)
-
-    // 3. Clean uninstall of both skills
-    for (const id of ['ofd-tools', 'doc-search']) {
-      const rmOp = await service.waitForOperation(service.startAction(base, id, 'uninstall').id)
-      assert.equal(rmOp.status, 'ready', rmOp.error)
-      assert.equal(service.ledger.get(id), undefined)
-      await assert.rejects(access(join(home, 'skills', id)), err => err.code === 'ENOENT')
-    }
+    // 2. Clean uninstall of ofd-tools
+    const rmOp = await service.waitForOperation(service.startAction(base, 'ofd-tools', 'uninstall').id)
+    assert.equal(rmOp.status, 'ready', rmOp.error)
+    assert.equal(service.ledger.get('ofd-tools'), undefined)
+    await assert.rejects(access(join(home, 'skills', 'ofd-tools')), err => err.code === 'ENOENT')
   } finally {
     await service.dispose()
     server.closeAllConnections?.()

@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   O["官方能力 (capabilities/)"] -->|pnpm build &lt;目标&gt; / all| Z["统一离线包 (*.upload.zip)"]
-  E["外部 / 第三方能力<br/>(目录 / zip / tgz / npm / GitHub / URL)"] -->|pnpm import:ui / import:tui<br/>或 cap:init + cap:pack| Z
+  E["外部 / 第三方能力<br/>(目录 / zip / tgz / npm / GitHub / URL)"] -->|pnpm convert:ui / convert:tui<br/>或 cap:init + cap:pack| Z
   Z --> U[管理台上传]
   U --> V[结构、身份、依赖及摘要校验]
   V --> S[草稿与制品存储]
@@ -54,7 +54,7 @@ ZIP 根目录必须有 capability.json，结构为 {"schemaVersion":1,"item":{..
 }
 ```
 
-独立能力还需要 artifact：path、bytes、sha256。plugin 增加 install.packageName 及 plugin-bundle 检查；skill 增加 skill-discovery 检查。所有能力都有固定 ID、SemVer、说明、使用方式和试用提示。兼容条件可声明 dsh、os、arch、python。构建工具根据真实字节填充摘要与大小。
+独立能力还需要 artifact：path、bytes、sha256。plugin 增加 install.packageName 及 plugin-bundle 检查；skill 增加 skill-discovery 检查。所有能力都有固定 ID、SemVer、说明、使用方式和试用提示，并支持可选业务场景分类 `scenarios`（字符串数组，供普通员工视图按业务场景筛选）与 `trial.enabled`（布尔值，设为 `false` 时隐藏终端「去使用」入口）。兼容条件可声明 dsh、os、arch、python。构建工具根据真实字节填充摘要与大小。管理台亦支持通过 `capability_overrides` 覆写 `scenarios`、`trial.enabled` 与 `trial.prompt`，覆写仅作用于签发目录并即时推进 `revision`，不修改已登记制品的 SHA-256。
 
 ### 第三方与外部能力转制品
 
@@ -62,7 +62,7 @@ ZIP 根目录必须有 capability.json，结构为 {"schemaVersion":1,"item":{..
 
 - **支持的外部来源**：本地目录、`.zip`、`.tgz`、npm 包名（含 `@scope/name`）、GitHub 仓库 URL 及 HTTP(S) 下载链接。
 - **两种转换入口**：
-  - **一键导入外部能力**：使用 `pnpm import:ui`（本地可视化导入页）或 `pnpm import:tui <来源>`（终端交互补齐缺失元数据，或加 `--yes` 非交互、`--dry-run` 预检），自动完成解压剥离（如 `__MACOSX`）、格式规范化与打包；
+  - **外部能力转换工作台**：使用 `pnpm convert:ui`（本地可视化转换工作台，兼容别名 `pnpm import:ui`）或 `pnpm convert:tui <来源>`（终端交互向导，兼容别名 `pnpm import:tui`；加 `--yes` 可非交互、`--dry-run` 仅预检），自动完成解压剥离（如 `__MACOSX`）、格式规范化与打包（业务分类归属统一在生产管理台维护，不在外网转换阶段录入）；
   - **从零自研能力**：使用 `pnpm cap:init <skill|plugin|composite> <id>` 生成脚手架，编辑后通过 `pnpm cap:validate`、`pnpm cap:pack` 生成 `.upload.zip`。
 - **自动校验与强制边界**：导入与打包阶段统一通过 `packages/publisher` 校验——Skill 自动规范化 `SKILL.md` frontmatter；Plugin 校验真实 `bundleDependencies` 完整传递闭包并禁止安装钩子（`preinstall`/`install`/`postinstall`）；禁止使用官方保留前缀 `dsh-cc-`；所有制品的真实 `bytes` 与 `sha256` 由工具自动计算写入，打包后可用 `pnpm cap:inspect <upload.zip>` 复核。
 

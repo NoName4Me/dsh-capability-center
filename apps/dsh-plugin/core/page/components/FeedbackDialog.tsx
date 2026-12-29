@@ -63,12 +63,12 @@ export function FeedbackDialog({
         <DialogFooter className="flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={onCopyTemplate}>
             <Clipboard />
-            复制邮箱与模板
+            复制模板
           </Button>
           {feedbackEmail && (
             <Button type="button" onClick={onOpenMail}>
               <Mail />
-              打开邮件应用
+              去发邮件
             </Button>
           )}
         </DialogFooter>

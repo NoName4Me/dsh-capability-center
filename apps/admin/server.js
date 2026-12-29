@@ -184,7 +184,87 @@ async function readJson(req){
   for await(const chunk of req){size+=chunk.length;if(size>64*1024)throw new Error('请求过大');chunks.push(chunk)}
   return JSON.parse(Buffer.concat(chunks).toString())
 }
-export function createAdmin({store,token,telemetryRateLimitMs=60_000}){
+
+async function callOpenAiChat({ baseUrl, model, apiKey, messages, maxTokens = 256, timeoutMs = 20_000 }) {
+  const cleanBase = String(baseUrl ?? '').trim().replace(/\/+$/u, '')
+  if (!cleanBase || !model) throw new Error('请先填写大模型接口地址与模型名称')
+  const endpoint = cleanBase.endsWith('/chat/completions') ? cleanBase : `${cleanBase}/chat/completions`
+  const headers = { 'content-type': 'application/json' }
+  if (typeof apiKey === 'string' && apiKey.trim() !== '') {
+    headers.authorization = `Bearer ${apiKey.trim()}`
+  }
+  const started = Date.now()
+  let response
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.2,
+        max_tokens: maxTokens,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (err) {
+    const reason = err?.name === 'TimeoutError' ? '请求超时（20 秒）' : String(err?.message ?? '网络连接失败')
+    throw new Error(`大模型请求失败：${reason}`)
+  }
+  const text = await response.text()
+  if (!response.ok) {
+    throw new Error(`大模型接口返回 ${response.status}：${text.slice(0, 180)}`)
+  }
+  let payload
+  try {
+    payload = JSON.parse(text)
+  } catch {
+    throw new Error('大模型返回内容不是有效的 JSON')
+  }
+  const content = payload?.choices?.[0]?.message?.content
+  if (typeof content !== 'string' || content.trim() === '') {
+    throw new Error('大模型未返回有效文本内容')
+  }
+  return { content: content.trim(), latencyMs: Date.now() - started }
+}
+
+function parseSuggestedTags(content, presets) {
+  const cleaned = String(content ?? '').replace(/^```(?:json)?\s*/iu, '').replace(/\s*```$/u, '').trim()
+  let parsed
+  try {
+    parsed = JSON.parse(cleaned)
+  } catch {
+    const match = /\[[\s\S]*?\]/u.exec(cleaned)
+    if (match) {
+      try { parsed = JSON.parse(match[0]) } catch { parsed = null }
+    }
+  }
+  const candidates = Array.isArray(parsed)
+    ? parsed
+    : cleaned.split(/[、,，\n]/u).map(s => s.replace(/^[-*\d.\s"'「」【】]+|["'「」【】\s]+$/gu, ''))
+  const presetSet = new Set(presets)
+  const result = []
+  const seen = new Set()
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue
+    const tag = raw.trim()
+    if (!tag || !presetSet.has(tag) || seen.has(tag)) continue
+    seen.add(tag)
+    result.push(tag)
+    if (result.length >= 3) break
+  }
+  return result
+}
+
+function cleanSuggestedTrialPrompt(content) {
+  return String(content ?? '')
+    .replace(/^```(?:text|markdown|md)?\s*/iu, '')
+    .replace(/\s*```$/u, '')
+    .replace(/^[「“"'`]+|[」”"'`]+$/gu, '')
+    .trim()
+    .slice(0, 4000)
+}
+export function createAdmin({store,token,telemetryRateLimitMs=60_000,getSuggestedUrl}){
   if(typeof token!=='string'||token.length<24)throw new Error('CAPABILITY_CENTER_ADMIN_TOKEN 至少 24 字符')
   const tokenDigest=hash('Bearer '+token)
   const authorized=req=>timingSafeEqual(hash(String(req.headers.authorization??'')),tokenDigest)
@@ -266,10 +346,12 @@ export function createAdmin({store,token,telemetryRateLimitMs=60_000}){
       }
       // 平台包通道：引导插件不进能力目录，支持固定无版本号 URL（始终返回最新版）与按版本号下载（找不到时回退最新版）。
       if(isRead&&path==='/bootstrap-index.json'){
+        const suggestedUrl=typeof getSuggestedUrl==='function'?getSuggestedUrl():undefined
         json(res,200,{
           schemaVersion:1,
           packages:store.platformPackages(),
           ...(store.catalogUrl?{catalogUrl:store.catalogUrl}:{}),
+          ...(suggestedUrl?{suggestedUrl}:{}),
         },{'cache-control':'no-cache'});return
       }
       if(isRead&&/^\/bootstrap\/dsh-cc-bootstrap(?:-[0-9A-Za-z.-]+)?\.tgz$/u.test(path)){
@@ -329,7 +411,118 @@ export function createAdmin({store,token,telemetryRateLimitMs=60_000}){
       if(retryAfter>0){json(res,429,{error:'认证失败次数过多，请稍后重试'},{'retry-after':String(retryAfter)});return}
       if(!authorized(req)){recordAuthFailure(ip);json(res,401,{error:'需要管理员凭据'});return}
       authFailures.delete(ip)
-      if(req.method==='GET'&&path==='/api/admin/versions'){json(res,200,{versions:store.list(),audit:store.auditList(),stats:store.downloadStats()});return}
+      if(req.method==='GET'&&path==='/api/admin/versions'){json(res,200,{versions:store.list(),audit:store.auditList(),stats:store.downloadStats(),overrides:store.getCapabilityOverridesObject()});return}
+      if(req.method==='GET'&&path==='/api/admin/settings'){json(res,200,store.getPublicSettings());return}
+      if(req.method==='POST'&&path==='/api/admin/settings'){
+        const body=await readJson(req);json(res,200,store.updateSettings(body));return
+      }
+      if(req.method==='POST'&&path==='/api/admin/capability-metadata'){
+        const body=await readJson(req);json(res,200,store.updateCapabilityMetadata(body?.id,body));return
+      }
+      if(req.method==='POST'&&path==='/api/admin/test-llm'){
+        const body=await readJson(req)
+        const saved=store.getRawSettings().llm
+        const baseUrl=String(body?.baseUrl??saved.baseUrl??'').trim()
+        const model=String(body?.model??saved.model??'').trim()
+        const apiKey=typeof body?.apiKey==='string'&&body.apiKey.trim()!==''
+          ?body.apiKey.trim()
+          :(body?.clearApiKey===true?'':saved.apiKey)
+        const { content, latencyMs }=await callOpenAiChat({
+          baseUrl,
+          model,
+          apiKey,
+          messages:[{ role:'user', content:'请只回复 OK' }],
+          maxTokens:16,
+        })
+        json(res,200,{ ok:true, model, reply:content.slice(0,40), latencyMs });return
+      }
+      if(req.method==='POST'&&path==='/api/admin/scenario-tag'){
+        const body=await readJson(req)
+        if(body?.action==='rename'){
+          json(res,200,store.renameScenarioTag(body?.oldTag,body?.newTag));return
+        }
+        if(body?.action==='delete'){
+          json(res,200,store.deleteScenarioTag(body?.tag,{removeFromCapabilities:body?.removeFromCapabilities===true}));return
+        }
+        throw new Error('不支持的分类操作')
+      }
+      if(req.method==='POST'&&path==='/api/admin/suggest-tags'){
+        const body=await readJson(req)
+        const settings=store.getRawSettings()
+        if(!settings.llm.enabled||!settings.llm.baseUrl||!settings.llm.model){
+          throw new Error('请先在「系统设置」中启用并配置大模型')
+        }
+        const capId=typeof body?.id==='string'?body.id.trim():''
+        const matched=capId?store.list().find(r=>r.id===capId)?.item:undefined
+        const name=String(body?.name??matched?.name??capId).trim()
+        const summary=String(body?.summary??matched?.summary??'').trim()
+        const description=String(body?.description??matched?.description??'').trim()
+        const usageSteps=Array.isArray(matched?.usage?.steps)?matched.usage.steps.join('；'):''
+        if(!name&&!summary&&!description)throw new Error('缺少能力名称或简介，无法生成标签建议')
+        const promptText=[
+          `能力名称：${name}`,
+          summary?`简介：${summary}`:'',
+          description?`详细说明：${description}`:'',
+          usageSteps?`使用方式：${usageSteps}`:'',
+        ].filter(Boolean).join('\n')
+        const { content }=await callOpenAiChat({
+          baseUrl:settings.llm.baseUrl,
+          model:settings.llm.model,
+          apiKey:settings.llm.apiKey,
+          messages:[
+            {
+              role:'system',
+              content:`你是企业 AI 能力中心的分类助手。请根据能力信息，严格仅从以下标准业务分类中选择 1 到 3 个最贴合的标签：${JSON.stringify(settings.scenarioPresets)}。禁止编造、改写或输出列表之外的任何标签。只输出一个 JSON 字符串数组，不要包含任何解释。`,
+            },
+            { role:'user', content:promptText },
+          ],
+          maxTokens:128,
+        })
+        const tags=parseSuggestedTags(content,settings.scenarioPresets)
+        if(tags.length===0)throw new Error('大模型未能从当前标准分类中匹配出有效标签，请检查分类列表或手动选择')
+        json(res,200,{ tags, presets:settings.scenarioPresets, packageScenarios:matched?.scenarios??[] });return
+      }
+      if(req.method==='POST'&&path==='/api/admin/suggest-trial'){
+        const body=await readJson(req)
+        const settings=store.getRawSettings()
+        if(!settings.llm.enabled||!settings.llm.baseUrl||!settings.llm.model){
+          throw new Error('请先在「系统设置」中启用并配置大模型')
+        }
+        const capId=typeof body?.id==='string'?body.id.trim():''
+        const matched=capId?store.list().find(r=>r.id===capId)?.item:undefined
+        const name=String(body?.name??matched?.name??capId).trim()
+        const summary=String(body?.summary??matched?.summary??'').trim()
+        const description=String(body?.description??matched?.description??'').trim()
+        const usageSteps=Array.isArray(matched?.usage?.steps)?matched.usage.steps.join('；'):''
+        if(!name&&!summary&&!description)throw new Error('缺少能力名称或简介，无法生成试用提示词建议')
+        const promptText=[
+          `能力名称：${name}`,
+          summary?`简介：${summary}`:'',
+          description?`详细说明：${description}`:'',
+          usageSteps?`使用方式：${usageSteps}`:'',
+        ].filter(Boolean).join('\n')
+        const { content }=await callOpenAiChat({
+          baseUrl:settings.llm.baseUrl,
+          model:settings.llm.model,
+          apiKey:settings.llm.apiKey,
+          messages:[
+            {
+              role:'system',
+              content:[
+                '你是企业 AI 能力中心的提示词撰写助手。当普通员工点击「去使用」时，系统会把这段提示词自动填入【员工的聊天输入框】，由【员工发送给 AI 助手】。',
+                '请严格站在【员工本人（第一人称“我”）向 AI 助手（“你”）发指令】的视角撰写这段中文提示词，绝对不要写成 AI 助手的自我介绍或开场白（禁止出现“我可以帮你”“请先告诉我”等助手口吻）。',
+                '要求：1）2~4 句话、简洁自然，面向普通非技术员工，不出现代码、命令、库名、参数或技术术语；2）开头请 AI 助手使用该能力协助“我”完成能力说明中真实支持的办公任务；3）结尾要求 AI 助手先向“我”询问要处理的文件、内容或具体目标，再开始执行；4）只输出提示词正文，不要加引号、标题或额外解释。',
+                '参考风格：请使用「XX」能力帮助我处理本地办公文档，可以协助我完成……等常见任务。请先询问我要处理什么文件以及希望得到什么结果，再根据我的需求开始处理。',
+              ].join('\n'),
+            },
+            { role:'user', content:promptText },
+          ],
+          maxTokens:320,
+        })
+        const prompt=cleanSuggestedTrialPrompt(content)
+        if(!prompt)throw new Error('大模型未能生成有效的试用提示词，请稍后重试')
+        json(res,200,{ prompt });return
+      }
       if(req.method==='GET'&&path==='/api/admin/stats'){json(res,200,store.downloadStats());return}
       if(req.method==='GET'&&path==='/api/admin/telemetry/overview'){json(res,200,store.telemetryOverview());return}
       if(req.method==='GET'&&path==='/api/admin/telemetry/capabilities'){json(res,200,store.telemetryCapabilities());return}
@@ -365,6 +558,15 @@ export function createAdmin({store,token,telemetryRateLimitMs=60_000}){
       }
       if(req.method==='POST'&&path==='/api/admin/delete-draft'){
         const body=await readJson(req);json(res,200,store.deleteDraft(body.id,body.version));return
+      }
+      if(req.method==='POST'&&path==='/api/admin/delete-version'){
+        const body=await readJson(req);json(res,200,store.deleteVersion(body?.id,body?.version));return
+      }
+      if(req.method==='POST'&&path==='/api/admin/delete-versions'){
+        const body=await readJson(req);json(res,200,store.deleteVersions(body?.id,body?.versions));return
+      }
+      if(req.method==='POST'&&path==='/api/admin/delete-capability'){
+        const body=await readJson(req);json(res,200,store.deleteCapability(body?.id));return
       }
       if(req.method==='POST'&&path==='/api/admin/backup'){
         json(res,201,store.createBackup());return
@@ -408,7 +610,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   const rawCatalogUrl=String(process.env.CAPABILITY_CENTER_CATALOG_URL??'').trim()
   const catalogUrl=rawCatalogUrl?normalizeServerUrl(rawCatalogUrl):undefined
   const store=new Store(dataRoot,{privateKey,catalogUrl})
-  const server=createAdmin({store,token:process.env.CAPABILITY_CENTER_ADMIN_TOKEN})
+  let suggestedUrl
+  const server=createAdmin({store,token:process.env.CAPABILITY_CENTER_ADMIN_TOKEN,getSuggestedUrl:()=>suggestedUrl})
   server.listen(Number(process.env.CAPABILITY_CENTER_ADMIN_PORT??8780),bindHost,()=>{
     const port=server.address().port
     const isWildcard=bindHost==='0.0.0.0'||bindHost==='::'
@@ -416,6 +619,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     const displayHost=lan??(isWildcard?'127.0.0.1':bindHost)
     const formatHost=h=>h.includes(':')?`[${h}]`:h
     const baseUrl=`http://${formatHost(displayHost)}:${port}/`
+    const isLoopbackHost=displayHost==='127.0.0.1'||displayHost==='localhost'||displayHost==='::1'
+    suggestedUrl=isLoopbackHost?undefined:baseUrl
     const publicBaseUrl=catalogUrl??baseUrl
     const localBaseUrl=`http://127.0.0.1:${port}/`
     console.log(`Distribution URL: http://${formatHost(bindHost)}:${port}/`)

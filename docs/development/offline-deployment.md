@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- | --- |
 | **首次发布（从 0 到 1）** | `pnpm keygen` + `pnpm build:deploy` | `dist/deploy/` | 启动加固后登录管理台，上传并发布 `uploads/*.upload.zip` | 首次启动 | 在 DSH 桌面端插件管理中填入引导包 URL 安装一次 |
 | **增量发能力（官方）** | 升能力版本号 → `pnpm build <目标>` | `dist/capabilities/<目标>/<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
-| **增量发能力（第三方）** | `pnpm import:ui` / `import:tui`（或 `cap:init` + `cap:pack`）→ `pnpm cap:inspect` | `<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
+| **增量发能力（第三方）** | `pnpm convert:ui` / `convert:tui`（或 `cap:init` + `cap:pack`）→ `pnpm cap:inspect` | `<id>-<ver>.upload.zip` | 管理台「上传版本」拖入 ZIP，核对草稿后发布 | **不停服** | **免重装**：目录自动同步更新 |
 | **增量发管理台 / 服务端** | `pnpm build:deploy --no-uploads` | `dist/deploy/` | 先在线备份 → 停服 → **保留 `data/` 与私钥/脚本配置**，整目录替换 `app/` → 启动 | 短暂重启 | **无感知** |
 | **增量发终端（核心热更新）** | 升 `core/manifest.json` 版本 → `pnpm build center` | `dsh-cc-core-<ver>.upload.zip` | 管理台「上传版本」拖入发布 | **不停服** | **免重装**：页面检测新核心并热切换（失败自动回退） |
 | **增量发终端（引导壳）** | 升 `bootstrap/package.json` 版本 → `pnpm build center` | `dsh-cc-bootstrap-<ver>.tgz` | 管理台「概览」点击「上传新引导包 (.tgz)」 | **不停服** | 新机直接装新包；存量机仅改引导壳时重跑一次 `dsh plugin add` |
@@ -34,7 +34,7 @@ CAPABILITY_CENTER_CATALOG_URL=https://capabilities.intranet.example/ \
 
 > - 引导包生成在 `dist/capabilities/center/dsh-cc-bootstrap-<版本>.tgz`，已自动拷入部署包的 `data/bootstrap/`。
 > - 若只需单独升级管理台服务端（不重打能力），可使用 `pnpm build:deploy --no-uploads`；若需复用已有 `dist/capabilities/` 产物，可加 `--skip-build`。
-> - 如需在首次上线时一并带上第三方能力，可提前用 `pnpm import:ui` 或 `pnpm import:tui` 打好 `.upload.zip` 放入部署包的 `uploads/` 目录。
+> - 如需在首次上线时一并带上第三方能力，可提前用 `pnpm convert:ui` 或 `pnpm convert:tui`（兼容别名 `import:ui` / `import:tui`）打好 `.upload.zip` 放入部署包的 `uploads/` 目录。
 
 ### 2. 拷贝到内网 Linux 服务器启动并加固
 
@@ -76,11 +76,11 @@ dsh plugin --profile web add --offline https://capabilities.intranet.example/boo
 - **第三方 / 外部能力转制品**（内网终端不直接拉取 npm/GitHub/外网资源，须先在构建机转为标准 `.upload.zip`）：
   - **已有外部能力**（支持本地目录、`.zip`、`.tgz`、npm 包名、GitHub URL 或 HTTP(S) URL）：
     ```sh
-    # 启动本地可视化导入工作台
-    pnpm import:ui
+    # 启动本地可视化转换工作台（兼容别名 pnpm import:ui）
+    pnpm convert:ui
 
-    # 或终端交互向导模式（自动识别并仅提示补齐缺失字段；加 --yes 可非交互，--dry-run 仅预检）
-    pnpm import:tui <来源>
+    # 或终端交互向导模式（兼容别名 pnpm import:tui；加 --yes 可非交互，--dry-run 仅预检）
+    pnpm convert:tui <来源>
     ```
   - **从零新建能力**：
     ```sh
@@ -164,7 +164,7 @@ pnpm dev
 
 | 路径 | 内容 | 说明 |
 | --- | --- | --- |
-| `catalog.sqlite`（含 `-wal`、`-shm`） | 版本状态、上传回执、下载统计（`download_stats`）、修订号与审计 | 事务持久化；同 ID/version 发布前可删草稿，发布后不可覆盖 |
+| `catalog.sqlite`（含 `-wal`、`-shm`） | 版本状态、上传回执、下载统计（`download_stats`）、遥测汇总、系统配置（`admin_settings`）、能力运营覆写（`capability_overrides`）、修订号与审计 | 事务持久化；同 ID/version 不可覆盖，可删除版本或整项能力后重新上传 |
 | `uploads/<能力 ID>/<版本>/source.zip` | 原始上传 `.upload.zip` | 权限 `0600`（Windows 需配合 `icacls` 收紧），仅服务端审计留存 |
 | `packages/<能力 ID>/<版本>/plugin.tgz \| skill.zip \| core.zip` | 主制品 | 同源 HTTP 下载，支持 `Range` 206 / `HEAD` / `ETag` |
 | `packages/<能力 ID>/<版本>/assets/<资源名>.<zip\|bin>` | 随包 wheelhouse 或离线模型等运行资源 | 按声明校验 SHA-256 与字节数 |
@@ -177,12 +177,17 @@ pnpm dev
 
 ## 六、日常运维、备份、迁移与终端自救
 
+0. **系统设置、业务分类字典与能力运营配置（即时生效）**
+   - **终端默认分发 URL**：可在管理台「系统设置」页在线维护默认分发服务器地址；保存后立即清空引导包内存缓存，新下载的 `dsh-cc-bootstrap.tgz` 自动嵌入最新地址（留空时回退到启动环境变量 `CAPABILITY_CENTER_CATALOG_URL`）。
+   - **标准业务分类字典治理**：在「系统设置」页统一维护普通员工看到的业务分类列表，支持查看各分类的关联能力数、行内重命名同步更新所有关联能力，以及删除时按需选择「仅从预设移除」或「删除并从能力中级联移除」（涉及已发布能力时自动推进 `revision` 并重新签名目录）。
+   - **能力标签与「去使用」配置**：在「上传版本」队列和「能力详情」页均可在不修改原制品 SHA-256 的前提下覆写业务场景标签、「去使用」开关及业务试用提示词；若该能力已发布，保存后会立即推进目录 `revision`，终端刷新或重新进入能力中心即可生效（含已安装能力）。
+   - **可选大模型运营辅助**：在「系统设置」接入 OpenAI 兼容接口（如内网 vLLM / Ollama / DeepSeek API）后，可一键获取基于标准分类字典的标签推荐与面向普通员工的「去使用」提示词建议；所有 AI 结果均需管理员点击采纳，不会自动覆盖，纯离线环境保持关闭即可。
 1. **在线一致性备份**
    - Web 方式：登录管理台「概览」页，在「存储与制品完整性」卡片点击 **「立即备份」**，服务端自动执行 SQLite 在线快照（`VACUUM INTO`）并整套拷贝制品与引导包至 `backups/`。
    - 定时任务方式：直接在部署机器调度 `node app/backup.js --data <数据目录> --out <备份输出目录>`，无需停服。
-2. **引导包更新与无用草稿清理**
+2. **引导包更新与包/版本清理**
    - 新的 `dsh-cc-bootstrap-*.tgz` 可直接在管理台「概览」页点击「上传新引导包 (.tgz)」上线；
-   - 仅上传检查但**从未发布过**的草稿版本，可在能力详情页点击「删除草稿」释放磁盘空间（已发布/已下架/已撤回版本禁止物理删除，保证审计可追溯）。
+   - 未发布草稿可点击「删除草稿」快速清理；需要清理测试引入的有问题版本或整项能力时，可在能力详情页执行单版本删除、勾选后「批量删除」或「删除该能力」。删除会同步清除数据库版本/回执/下载与遥测记录以及磁盘 `packages/` 与 `uploads/` 目录，并保留审计留痕；若目标版本仍被已发布的组合能力引用则会被阻止，需先下架或删除对应组合能力。
 3. **服务器迁移与备份恢复（防回滚兼容说明）**
    - **标准迁移**：停写后把整个 `CAPABILITY_CENTER_ADMIN_DATA`（含 `catalog.sqlite`、`packages/`、`uploads/`、`bootstrap/`）一起迁往新机即可，终端完全无感知。
    - **防回滚保护与恢复机制**：服务端每次发布变更都会将目录 `revision` 推进至不低于当前 Unix 秒级时间戳的单调值，防止跨机重装或恢复昨天的历史备份后出现「新库修订号比终端旧缓存还小」的问题；若恢复历史备份后未立即发布新版本，管理员只需在管理台「概览」右上角点击 **「提升修订号」**（`POST /api/admin/bump-revision`），所有已接入终端即自动无感重同步。
@@ -202,7 +207,7 @@ pnpm dev
 - **验证顺序**：
   1. 纯静态或无外部依赖插件安装、激活、提示刷新与卸载；
   2. 带随包 npm 与原生运行资产插件（如 `offline-ocr`）；
-  3. 带独立 Python wheelhouse 技能（`office-enhancement`、`ofd-tools`、`doc-search`）与宿主内置 Office/WPS 调用；
+  3. 带独立 Python wheelhouse 技能（`office-enhancement`）、纯 Python 技能（`ofd-tools`）与宿主内置 Office/WPS 调用；
   4. 组合能力依赖安装、共享所有权保护与卸载；
   5. 核心包（`dsh-cc-core`）在线热更新、失败回退与重启恢复；
   6. 安全撤回（`revoke`）、断网只读管理、签名校验拒绝篡改目录、恢复备份后「提升修订号」全量终端重同步。

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { ArrowLeft, Clipboard, EyeOff, PackageOpen, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -17,13 +17,17 @@ import { Button } from "@ui/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@ui/components/ui/tabs"
 import { copyText } from "@ui/lib/copy"
 import { formatBytes, formatDate } from "@ui/lib/format"
+import { CapabilityMetadataEditor, type CapabilityMetadataSavePayload } from "../components/CapabilityMetadataEditor"
 import { StateBadge, TypeGlyph } from "../components/Shared"
 import {
   type AdminRoute,
   type AuditRecord,
   type CapabilityGroup,
+  type CapabilityOverride,
   type CapabilityTelemetryDetail,
   type ChangeAction,
+  type PendingDelete,
+  type VersionItem,
   type VersionRecord,
   actionLabels,
   auditActionLabels,
@@ -40,10 +44,17 @@ interface DetailViewProps {
   capabilityNameById: Map<string, string>
   downloadsByVersion: Map<string, number>
   detailTelemetry: CapabilityTelemetryDetail | null
+  override?: CapabilityOverride | null
+  scenarioPresets: string[]
+  llmEnabled: boolean
+  onSaveMetadata: (id: string, payload: CapabilityMetadataSavePayload) => Promise<void>
+  onSuggestTags: (id: string, item: VersionItem) => Promise<string[]>
+  onSuggestTrial: (id: string, item: VersionItem) => Promise<string>
   onNavigate: (next: AdminRoute) => void
   onSelectDeclaration: (record: VersionRecord) => void
   onOpenChangeModal: (record: VersionRecord, action: ChangeAction) => void
   onDeleteDraft: (record: VersionRecord) => void
+  onOpenDeleteModal: (target: PendingDelete) => void
   onDelistCapability: (group: CapabilityGroup) => Promise<void>
 }
 
@@ -56,13 +67,37 @@ export function DetailView({
   capabilityNameById,
   downloadsByVersion,
   detailTelemetry,
+  override,
+  scenarioPresets,
+  llmEnabled,
+  onSaveMetadata,
+  onSuggestTags,
+  onSuggestTrial,
   onNavigate,
   onSelectDeclaration,
   onOpenChangeModal,
   onDeleteDraft,
+  onOpenDeleteModal,
   onDelistCapability,
 }: DetailViewProps) {
   const [delistBusy, setDelistBusy] = useState(false)
+  const [selectedVersions, setSelectedVersions] = useState<string[]>([])
+  const capabilityId = selectedCapability?.id ?? null
+  const detailVersionsKey = selectedCapability
+    ? selectedCapability.versions.map(record => record.version).join("\n")
+    : ""
+
+  useEffect(() => {
+    setSelectedVersions([])
+  }, [capabilityId])
+
+  useEffect(() => {
+    const valid = new Set(detailVersionsKey ? detailVersionsKey.split("\n") : [])
+    setSelectedVersions(prev => {
+      const next = prev.filter(version => valid.has(version))
+      return next.length === prev.length ? prev : next
+    })
+  }, [detailVersionsKey])
   if (!selectedCapability) {
     return (
       <section className="dsh-surface grid min-h-64 place-items-center px-6 py-10 text-center">
@@ -83,6 +118,18 @@ export function DetailView({
   const detailVersions = selectedCapability.versions
   const currentPublished = selectedCapability.published
   const publishedVersions = detailVersions.filter(record => record.state === "published")
+  const nonPublishedVersions = detailVersions.filter(record => record.state !== "published")
+  const selectedVersionSet = new Set(selectedVersions)
+  const selectedRecords = detailVersions.filter(record => selectedVersionSet.has(record.version))
+  const allVersionsSelected = detailVersions.length > 0 && selectedRecords.length === detailVersions.length
+
+  function toggleVersionSelection(version: string) {
+    setSelectedVersions(prev => (
+      prev.includes(version)
+        ? prev.filter(item => item !== version)
+        : [...prev, version]
+    ))
+  }
 
   return (
     <div className="space-y-4">
@@ -166,6 +213,15 @@ export function DetailView({
               <Upload />
               上传新版本
             </Button>
+            <Button
+              variant="outline"
+              className="text-destructive hover:bg-[var(--destructive-bg)] hover:text-destructive"
+              onClick={() => onOpenDeleteModal({ mode: "capability", group: selectedCapability })}
+              title="永久删除该能力及全部版本记录和磁盘制品"
+            >
+              <Trash2 />
+              删除该能力
+            </Button>
           </div>
         </div>
 
@@ -222,6 +278,21 @@ export function DetailView({
         )}
       </section>
 
+      {selectedCapability.item.type !== "core" && (
+        <CapabilityMetadataEditor
+          capabilityId={selectedCapability.id}
+          item={selectedCapability.published?.item ?? selectedCapability.latest.item}
+          override={override}
+          scenarioPresets={scenarioPresets}
+          llmEnabled={llmEnabled}
+          isPublished={publishedVersions.length > 0}
+          onSave={onSaveMetadata}
+          onSuggestTags={onSuggestTags}
+          onSuggestTrial={onSuggestTrial}
+          onGoSettings={() => onNavigate({ view: "settings" })}
+        />
+      )}
+
       <Tabs value={detailTab} onValueChange={onDetailTabChange}>
         <TabsList>
           <TabsTrigger value="versions" className="h-8">版本历史</TabsTrigger>
@@ -232,10 +303,64 @@ export function DetailView({
 
       {detailTab === "versions" && (
         <section className="dsh-surface overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5 text-xs">
+            <span className="text-muted-foreground tabular-nums">
+              {selectedRecords.length > 0
+                ? `已选 ${selectedRecords.length} / ${detailVersions.length} 个版本`
+                : `共 ${detailVersions.length} 个版本`}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {nonPublishedVersions.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setSelectedVersions(nonPublishedVersions.map(record => record.version))}
+                >
+                  选中非发布版本 ({nonPublishedVersions.length})
+                </Button>
+              )}
+              {selectedRecords.length > 0 && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => setSelectedVersions([])}
+                  >
+                    取消选择
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => onOpenDeleteModal({ mode: "versions", group: selectedCapability, records: selectedRecords })}
+                  >
+                    <Trash2 className="size-3.5" />
+                    批量删除 ({selectedRecords.length})
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
           <div className="overflow-x-auto">
-            <table className="detail-table w-full min-w-[740px] border-collapse text-sm">
+            <table className="detail-table w-full min-w-[780px] border-collapse text-sm">
               <thead className="bg-[var(--muted)]">
                 <tr>
+                  <th className="w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="全选版本"
+                      className="size-3.5 cursor-pointer accent-primary align-middle"
+                      checked={allVersionsSelected}
+                      onChange={event => setSelectedVersions(
+                        event.target.checked ? detailVersions.map(record => record.version) : [],
+                      )}
+                    />
+                  </th>
                   <th>版本</th>
                   <th>状态</th>
                   <th>上传时间</th>
@@ -252,8 +377,18 @@ export function DetailView({
                   const actions = actionsFor(record.state)
                   const downloads = downloadsByVersion.get(`${record.id}@${record.version}`) ?? 0
                   const canDeleteDraft = record.state === "draft" && !record.first_published
+                  const isSelected = selectedVersionSet.has(record.version)
                   return (
                     <tr key={record.version} className="transition-colors hover:bg-[var(--row-hover)]">
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`选择版本 v${record.version}`}
+                          className="size-3.5 cursor-pointer accent-primary align-middle"
+                          checked={isSelected}
+                          onChange={() => toggleVersionSelection(record.version)}
+                        />
+                      </td>
                       <td>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <strong className="font-medium tabular-nums">v{record.version}</strong>
@@ -306,6 +441,18 @@ export function DetailView({
                               title="高危不可逆操作：永久禁用该版本并通知已安装终端撤回"
                             >
                               安全撤回
+                            </Button>
+                          )}
+                          {!canDeleteDraft && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive hover:bg-[var(--destructive-bg)] hover:text-destructive"
+                              onClick={() => onOpenDeleteModal({ mode: "versions", group: selectedCapability, records: [record] })}
+                              title="永久删除该版本的记录与磁盘制品"
+                            >
+                              <Trash2 className="size-3.5" />
+                              删除
                             </Button>
                           )}
                         </div>

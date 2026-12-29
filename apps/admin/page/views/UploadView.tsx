@@ -1,11 +1,19 @@
 import { useState } from "react"
-import { FileArchive, Trash2, Upload } from "lucide-react"
+import { FileArchive, SlidersHorizontal, Trash2, Upload } from "lucide-react"
 import { Badge } from "@ui/components/ui/badge"
 import { Button } from "@ui/components/ui/button"
 import { Progress } from "@ui/components/ui/progress"
 import { formatBytes } from "@ui/lib/format"
 import { cn } from "@ui/lib/utils"
-import { stateLabels, type AdminRoute, type UploadQueueItem } from "../types"
+import { CapabilityMetadataEditor, type CapabilityMetadataSavePayload } from "../components/CapabilityMetadataEditor"
+import {
+  stateLabels,
+  type AdminRoute,
+  type CapabilityOverride,
+  type UploadQueueItem,
+  type VersionItem,
+  type VersionRecord,
+} from "../types"
 
 interface UploadViewProps {
   queue: UploadQueueItem[]
@@ -13,6 +21,13 @@ interface UploadViewProps {
   batchPublishing: boolean
   pendingUploadCount: number
   stagedQueueCount: number
+  versionMap: Map<string, VersionRecord>
+  overrides: Record<string, CapabilityOverride>
+  scenarioPresets: string[]
+  llmEnabled: boolean
+  onSaveMetadata: (id: string, payload: CapabilityMetadataSavePayload) => Promise<void>
+  onSuggestTags: (id: string, item: VersionItem) => Promise<string[]>
+  onSuggestTrial: (id: string, item: VersionItem) => Promise<string>
   onEnqueueFiles: (incoming: FileList | File[] | null) => void
   onStartUploadQueue: () => void
   onPublishQueueItem: (entry: UploadQueueItem) => void
@@ -28,6 +43,13 @@ export function UploadView({
   batchPublishing,
   pendingUploadCount,
   stagedQueueCount,
+  versionMap,
+  overrides,
+  scenarioPresets,
+  llmEnabled,
+  onSaveMetadata,
+  onSuggestTags,
+  onSuggestTrial,
   onEnqueueFiles,
   onStartUploadQueue,
   onPublishQueueItem,
@@ -37,6 +59,11 @@ export function UploadView({
   onNavigate,
 }: UploadViewProps) {
   const [dragging, setDragging] = useState(false)
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
+
+  function toggleExpanded(key: string) {
+    setExpandedKeys(prev => ({ ...prev, [key]: !prev[key] }))
+  }
 
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
@@ -115,77 +142,114 @@ export function UploadView({
             </div>
 
             <ul className="divide-y divide-border rounded-xl border border-border">
-              {queue.map(entry => (
-                <li key={entry.key} className="space-y-2 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <strong className="truncate text-sm font-medium">{entry.file.name}</strong>
-                        <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(entry.file.size)}</span>
-                        {entry.resultId && entry.resultVersion && (
-                          <span className="dsh-code text-xs text-muted-foreground">
-                            → {entry.resultId}@{entry.resultVersion}
-                          </span>
+              {queue.map(entry => {
+                const stagedRecord = entry.resultId && entry.resultVersion
+                  ? versionMap.get(`${entry.resultId}@${entry.resultVersion}`)
+                  : undefined
+                const canEditMetadata = Boolean(
+                  stagedRecord
+                  && stagedRecord.item.type !== "core"
+                  && (entry.status === "staged" || entry.status === "published"),
+                )
+                const isExpanded = Boolean(expandedKeys[entry.key])
+                return (
+                  <li key={entry.key} className="space-y-2.5 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <strong className="truncate text-sm font-medium">{entry.file.name}</strong>
+                          <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(entry.file.size)}</span>
+                          {entry.resultId && entry.resultVersion && (
+                            <span className="dsh-code text-xs text-muted-foreground">
+                              → {entry.resultId}@{entry.resultVersion}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {entry.status === "pending" && entry.existingState && (
+                          <Badge variant="warning">版本已登记（{stateLabels[entry.existingState]}）</Badge>
+                        )}
+                        {entry.status === "pending" && <Badge variant="secondary">待上传</Badge>}
+                        {entry.status === "uploading" && <Badge variant="default">正在上传 {entry.progress}%</Badge>}
+                        {entry.status === "verifying" && <Badge variant="warning">正在校验摘要…</Badge>}
+                        {entry.alreadyExists && (entry.status === "staged" || entry.status === "published") && (
+                          <Badge variant="secondary">已存在（内容一致）</Badge>
+                        )}
+                        {canEditMetadata && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isExpanded ? "secondary" : "outline"}
+                            onClick={() => toggleExpanded(entry.key)}
+                          >
+                            <SlidersHorizontal className="size-3.5" />
+                            {isExpanded ? "收起配置" : "标签与去使用"}
+                          </Button>
+                        )}
+                        {entry.status === "staged" && (
+                          <>
+                            <Badge variant="warning">草稿已就绪</Badge>
+                            <Button size="sm" onClick={() => onPublishQueueItem(entry)}>
+                              立即发布
+                            </Button>
+                          </>
+                        )}
+                        {entry.status === "published" && <Badge variant="success">已发布</Badge>}
+                        {entry.status === "error" && <Badge variant="destructive">校验失败</Badge>}
+                        {entry.resultId && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onNavigate({ view: "detail", id: entry.resultId })}
+                          >
+                            详情
+                          </Button>
+                        )}
+                        {(entry.status === "pending" || entry.status === "error") && !uploading && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-8 text-muted-foreground"
+                            aria-label={`移除 ${entry.file.name}`}
+                            onClick={() => onRemoveQueueItem(entry.key)}
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {entry.status === "pending" && entry.existingState && (
-                        <Badge variant="warning">版本已登记（{stateLabels[entry.existingState]}）</Badge>
-                      )}
-                      {entry.status === "pending" && <Badge variant="secondary">待上传</Badge>}
-                      {entry.status === "uploading" && <Badge variant="default">正在上传 {entry.progress}%</Badge>}
-                      {entry.status === "verifying" && <Badge variant="warning">正在校验摘要…</Badge>}
-                      {entry.alreadyExists && (entry.status === "staged" || entry.status === "published") && (
-                        <Badge variant="secondary">已存在（内容一致）</Badge>
-                      )}
-                      {entry.status === "staged" && (
-                        <>
-                          <Badge variant="warning">草稿已就绪</Badge>
-                          <Button size="sm" onClick={() => onPublishQueueItem(entry)}>
-                            立即发布
-                          </Button>
-                        </>
-                      )}
-                      {entry.status === "published" && <Badge variant="success">已发布</Badge>}
-                      {entry.status === "error" && <Badge variant="destructive">校验失败</Badge>}
-                      {entry.resultId && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onNavigate({ view: "detail", id: entry.resultId })}
-                        >
-                          详情
-                        </Button>
-                      )}
-                      {(entry.status === "pending" || entry.status === "error") && !uploading && (
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-8 text-muted-foreground"
-                          aria-label={`移除 ${entry.file.name}`}
-                          onClick={() => onRemoveQueueItem(entry.key)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {(entry.status === "uploading" || entry.status === "verifying") && (
-                    <Progress value={entry.progress} />
-                  )}
-                  {entry.status === "pending" && entry.existingState && (
-                    <p className="text-xs text-[var(--warning)]">
-                      版本 {entry.existingId}@{entry.existingVersion} 已登记（{stateLabels[entry.existingState]}）：若内容完全一致将保持原样，若代码已修改会被拒绝，请递增版本号后重新打包。
-                    </p>
-                  )}
-                  {entry.error && (
-                    <p className="text-xs text-destructive">{entry.error}</p>
-                  )}
-                </li>
-              ))}
+                    {(entry.status === "uploading" || entry.status === "verifying") && (
+                      <Progress value={entry.progress} />
+                    )}
+                    {entry.status === "pending" && entry.existingState && (
+                      <p className="text-xs text-[var(--warning)]">
+                        版本 {entry.existingId}@{entry.existingVersion} 已登记（{stateLabels[entry.existingState]}）：若内容完全一致将保持原样，若代码已修改会被拒绝，请递增版本号后重新打包。
+                      </p>
+                    )}
+                    {entry.error && (
+                      <p className="text-xs text-destructive">{entry.error}</p>
+                    )}
+                    {canEditMetadata && isExpanded && stagedRecord && entry.resultId && (
+                      <CapabilityMetadataEditor
+                        compact
+                        capabilityId={entry.resultId}
+                        item={stagedRecord.item}
+                        override={overrides[entry.resultId]}
+                        scenarioPresets={scenarioPresets}
+                        llmEnabled={llmEnabled}
+                        isPublished={entry.status === "published"}
+                        onSave={onSaveMetadata}
+                        onSuggestTags={onSuggestTags}
+                        onSuggestTrial={onSuggestTrial}
+                        onGoSettings={() => onNavigate({ view: "settings" })}
+                      />
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )}

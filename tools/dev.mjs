@@ -271,7 +271,6 @@ async function seedDevelopmentCatalog({ adminUrl, token, runChild, home }) {
     'offline-ocr',
     'office-enhancement',
     'ofd-tools',
-    'doc-search',
   ]
   for (const target of targets) {
     await runChild(process.execPath, [join(root, 'tools', 'build.mjs'), '--target', target])

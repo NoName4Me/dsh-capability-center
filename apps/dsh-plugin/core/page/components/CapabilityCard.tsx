@@ -39,6 +39,7 @@ interface CapabilityCardProps {
   refreshRequired: Map<string, RequiredRefresh>
   hasConfig: boolean
   downloadCount?: number
+  advancedMode?: boolean
   onSelect: (id: string) => void
   onToggle: (item: Capability, enabled: boolean) => void
   onRunAction: (item: Capability, action: Action) => void
@@ -69,6 +70,7 @@ export const CapabilityCard = memo(function CapabilityCard({
   refreshRequired,
   hasConfig,
   downloadCount,
+  advancedMode = false,
   onSelect,
   onToggle,
   onRunAction,
@@ -108,10 +110,21 @@ export const CapabilityCard = memo(function CapabilityCard({
                     {isUnread && <Badge variant="new">上新</Badge>}
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-                    {item.category === "mcp" ? "MCP" : typeLabels[item.type]}
-                    {" · "}
-                    {hasUpdate ? `v${currentVer} → v${item.version}` : `v${currentVer}`}
-                    {typeof downloadCount === "number" && downloadCount > 0 ? ` · 累计下载 ${downloadCount} 次` : ""}
+                    {advancedMode ? (
+                      <>
+                        {item.category === "mcp" ? "MCP" : typeLabels[item.type]}
+                        {" · "}
+                        {hasUpdate ? `v${currentVer} → v${item.version}` : `v${currentVer}`}
+                        {item.scenarios?.length ? ` · ${item.scenarios.join(" / ")}` : ""}
+                        {typeof downloadCount === "number" && downloadCount > 0 ? ` · 累计下载 ${downloadCount} 次` : ""}
+                      </>
+                    ) : (
+                      <>
+                        {item.scenarios?.length ? item.scenarios.join(" · ") : (item.category === "mcp" ? "MCP" : typeLabels[item.type])}
+                        {hasUpdate ? " · 有新版本" : ""}
+                        {typeof downloadCount === "number" && downloadCount > 0 ? ` · ${downloadCount} 次安装` : ""}
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -238,7 +251,7 @@ export const CapabilityCard = memo(function CapabilityCard({
               {!refresh && local.installed && local.ready && !item.revoked && item.trialAvailable !== false && (
                 <Button size="sm" variant="outline" onClick={() => onOpenTrial(item)} disabled={draft?.status === "pending"}>
                   <ExternalLink />
-                  去使用
+                  {draft?.status === "pending" ? "正在打开…" : "去使用"}
                 </Button>
               )}
             </div>

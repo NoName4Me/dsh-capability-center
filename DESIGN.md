@@ -4,7 +4,7 @@
 
 ## 目标与兼容边界
 
-当前能力中心核心版本是 `1.0.6`。这里的 `1.0.6` 是能力中心发布版本，不是 DSH 宿主版本。核心协议继续以 DSH `0.2.1-rc.2` 作为内部兼容兜底标记（实际运行时自动探测 `runtime`、`DSH_HOST_VERSION` 或通过 Cordis `ctx.get('app')` 探测真实宿主版本），稳定引导与官方能力的 DSH 兼容声明为 `>=0.2.1-rc.2 <0.4.0`，覆盖 Win7（`0.2.1-rc.5-win7`）、Win10（`0.2.1-rc.2`）、macOS Web（`0.2.2-rc.3`）以及最新的 `0.3.0-rc.4`（及 `0.3.x` 系列）。稳定引导包名为 `dsh-cc-bootstrap`，可替换核心包名为 `dsh-cc-core`。产品不访问公共 npm、GitHub、pip 或模型；所有运行制品和依赖闭包由内网只读服务提供。
+当前能力中心核心版本是 `1.1.0`。这里的 `1.1.0` 是能力中心发布版本，不是 DSH 宿主版本。核心协议继续以 DSH `0.2.1-rc.2` 作为内部兼容兜底标记（实际运行时自动探测 `runtime`、`DSH_HOST_VERSION`、Cordis `ctx.get('app')`、`profileContext.installAnchor` / `pluginManager.profile.installAnchor` 以及 `process.argv` 来读取真实宿主版本），稳定引导与官方能力的 DSH 兼容声明为 `>=0.2.1-rc.2 <0.4.0`，覆盖 Win7（`0.2.1-rc.5-win7`）、Win10（`0.2.1-rc.2`）、macOS Web（`0.2.2-rc.3`）以及最新的 `0.3.0-rc.4`（及 `0.3.x` 系列）；官方 Python 技能兼容范围声明为 `>=3.11.0 <4.0.0`（覆盖 Python 3.11～3.14）。稳定引导包名为 `dsh-cc-bootstrap`，可替换核心包名为 `dsh-cc-core`。产品不访问公共 npm、GitHub、pip 或模型；所有运行制品和依赖闭包由内网只读服务提供。
 
 设计参考了 [dsh-market](https://github.com/dsh-market/dsh-market/tree/88de9575946485c1dac5e1a5fbe57fa1f3c3988c)。对该仓库 `88de9575946485c1dac5e1a5fbe57fa1f3c3988c`（`dshmarket@1.73.20`，MIT）仅借鉴目录/本机分离、变更前日志、明确更新状态和失败码，以及 `shell.overlay` 全局提示/`sessionStorage` 一次性消费等架构模式，没有复制其大段实现或品牌资产。其官方桌面原位更新在宿主提供 package manager 时可用，但依赖公共包通道；本产品改用稳定引导与版本化核心，以适配隔离内网。
 
@@ -44,9 +44,9 @@ DSH native plugin: dsh-cc-bootstrap
 
 ## 目录与能力模型
 
-目录 schema v2 的每个条目包含稳定 ID、类型、名称、语义版本、兼容矩阵、描述、用法、试用提示和类型化检查。可选 `hidden: true` 只用于组合的内部组件：服务端校验布尔类型，Web UI 过滤隐藏行，安装、诊断、试用和卸载入口拒绝组件直接动作。制品路径必须与目录同源。组合条目不含制品，只包含固定 `{id, version}` 引用。
+目录 schema v2 的每个条目包含稳定 ID、类型、名称、语义版本、兼容矩阵、描述、用法、可选业务场景标签 `scenarios`、试用提示 `trial`（含可选 `enabled` 开关）和类型化检查。可选 `hidden: true` 只用于组合的内部组件：服务端校验布尔类型，Web UI 过滤隐藏行，安装、诊断、试用和卸载入口拒绝组件直接动作。制品路径必须与目录同源。组合条目不含制品，只包含固定 `{id, version}` 引用。
 
-可见顶层分类为技能、插件、MCP 和能力包。MCP 不是 Python 的别名，而是插件条目上可选的 `category: "mcp"` 标注，只有未来条目确实随 DSH 插件注册 MCP 时才使用；manifest 校验拒绝非插件类型携带该字段。Python wheel 随技能或插件交付，由本机账本检查和卸载。官方 Office 增强是带 wheelhouse 的 Skill。组合包引用其他独立发布的能力。
+前端提供**普通视图**与**高级视图**两层体验（仅影响展示，不改变底层权限与安全边界）：普通视图默认面向日常员工，按业务场景标签（如文档办公、信息检索、图像识字、数据处理、效率工具）浏览，详情弹窗优先呈现业务用法与「去使用」入口，并将技术规格、版本切换、诊断信息及外部技能管理收纳到折叠区与设置页；高级视图保留完整的技术类型筛选（技能、插件、MCP、能力包）、运行态与排障能力。MCP 不是 Python 的别名，而是插件条目上可选的 `category: "mcp"` 标注，只有未来条目确实随 DSH 插件注册 MCP 时才使用；manifest 校验拒绝非插件类型携带该字段。Python wheel 随技能或插件交付，由本机账本检查和卸载。官方 Office 增强是带 wheelhouse 的 Skill。组合包引用其他独立发布的能力。
 
 可见插件条目使用现有本地 TGZ、`installBundle`、账本和回滚路径。安装时显式请求启用；`plugin-bundle` 检查从目录条目派生包名和版本，再读取宿主 `listBundles()` 与 `listPlugins()`，分别报告已激活、停用、缺失、启动失败和待重启。只有对应 Loader 行的 `fiberPhase` 为 `active` 时才清除 `restart-required` 状态。
 
@@ -98,7 +98,7 @@ DSH 顶层刷新不会保留能力中心 panel。当前客户端在 `shell.overl
 
 ## 可信草稿桥
 
-网页只向同源 `window.parent` 发送 `requestId`、item ID、受限 prompt 和 origin。客户端闭包再次验证消息键、类型、ID、长度、origin 和 frame source；会话创建、retain 和 `requestDraftInitialization` 均在 DSH 客户端服务内完成。随后打开正常会话视图并回传 ack。流程不调用发送接口，源码测试断言不存在自动 `.submit()`。
+网页只向同源 `window.parent` 发送 `requestId`、item ID、受限 prompt 和 origin。客户端闭包再次验证消息键、类型、ID、长度、origin 和 frame source；会话创建、retain 和 `requestDraftInitialization` 均在 DSH 客户端服务内完成。随后打开正常会话视图并回传 `OPEN_DRAFT_ACK`。前端点击「去使用」后会等待宿主返回 `OPEN_DRAFT_ACK` 成功再关闭详情弹窗并给出成功提示；若宿主返回失败或超时，保留详情弹窗并展示明确错误与重试入口。`trial.enabled === false` 时终端隐藏「去使用」按钮，且已安装能力会优先合并在线目录最新的 `trial` 开关与业务试用提示词。流程不调用发送接口，源码测试断言不存在自动 `.submit()`。
 
 ## 页面与反馈
 
@@ -106,7 +106,7 @@ DSH 顶层刷新不会保留能力中心 panel。当前客户端在 `shell.overl
 
 AI 筛选采用显式提交。输入框右侧的发送按钮和回车键触发模型请求；请求期间按钮切换为停止，输入内容变化会取消旧请求。成功后按钮切换为清空，输入框下方以绿色小字显示筛出的能力数量；失败时在该行显示错误，可重新发送。
 
-`CAPABILITY_CENTER_FEEDBACK_EMAIL` 可通过 DSH 进程环境和构建注入。构建优先读取环境变量，其次读取 git 忽略的 `.env`，只把合法地址写入不可跟踪的 bootstrap 生成配置；构建和预览日志不输出地址。`/api/config` 只返回通过格式和长度校验的地址。点击反馈创建同 frame 的普通 `<a href="mailto:...">` 并触发一次，不使用 `window.open`、`_blank` 或 `_top`，正文以 CRLF 预填问题/需求、能力及版本、Win7/Win10、DSH 版本、步骤、实际/期望、截图和核心版本；附件由用户在邮件客户端添加。Win7 `0.2.1-rc.5-win7` 只把 http/https 交给 shell，mailto 路径和设备行为仍需实机验收。
+`CAPABILITY_CENTER_FEEDBACK_EMAIL` 可通过 DSH 进程环境和构建注入。构建优先读取环境变量，其次读取 git 忽略的 `.env`，只把合法地址写入不可跟踪的 bootstrap 生成配置；构建和预览日志不输出地址。`/api/config` 只返回通过格式和长度校验的地址。反馈弹窗提供「复制模板」与「去发邮件」按钮，点击「去发邮件」创建同 frame 的普通 `<a href="cmmailto:...">` 并触发一次（带主题与 CRLF 预填模板正文），不使用 `window.open`、`_blank` 或 `_top`；附件由用户在邮件客户端添加。Win7 `0.2.1-rc.5-win7` 与企业内网客户端的 `cmmailto:` 拉起行为仍需实机验收。
 
 侧栏与 favicon 使用同一轨道/罗盘 SVG，跟随宿主 currentColor tint，并为 16px sidebar、小 favicon 和暗色主题保持清晰轮廓。
 

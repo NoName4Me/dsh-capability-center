@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
-  Blocks,
+  ArrowLeft,
   CircleAlert,
   CircleHelp,
   Download,
@@ -49,6 +49,7 @@ import { SettingsDialog } from "./components/SettingsDialog"
 import { StatusBanners } from "./components/StatusBanners"
 import { useHostTheme } from "./hooks/useHostTheme"
 import {
+  ADVANCED_MODE_KEY,
   AI_FILTER_KEY,
   CLIENT_SYNC_STATE,
   CONFIGURABLE_PLUGINS,
@@ -93,6 +94,7 @@ import {
   devDistributionUrl,
   hasCapabilityUpdate,
   isUpdateAvailable,
+  matchesScenario,
   matchesStatus as matchStatusFilter,
   matchesType,
   readRequiredRefreshes,
@@ -112,14 +114,23 @@ function App() {
   const [preview, setPreview] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [defaultServerUrl, setDefaultServerUrl] = useState(() => devDistributionUrl() || "")
   const [serverUrl, setServerUrl] = useState(() => (localStorage.getItem(STORAGE_KEY) || "").trim() || devDistributionUrl() || "")
   const [draftServerUrl, setDraftServerUrl] = useState("")
+  const [advancedMode, setAdvancedMode] = useState(() => {
+    try {
+      return localStorage.getItem(ADVANCED_MODE_KEY) === "true"
+    } catch {
+      return false
+    }
+  })
   const [configurablePackages, setConfigurablePackages] = useState<Set<string>>(() => new Set())
   const [activeView, setActiveView] = useState<"catalog" | "external-skills">("catalog")
   const [externalSkills, setExternalSkills] = useState<ExternalSkill[]>([])
   const [externalSkillsLoading, setExternalSkillsLoading] = useState(false)
   const [externalSkillsError, setExternalSkillsError] = useState<string | null>(null)
   const [query, setQuery] = useState("")
+  const [scenarioFilter, setScenarioFilter] = useState<string>("all")
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all")
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [aiFilter, setAiFilter] = useState(() => {
@@ -174,7 +185,7 @@ function App() {
   const [backupBusy, setBackupBusy] = useState(false)
   const [catalogResetBusy, setCatalogResetBusy] = useState(false)
   const [catalogResetConfirmOpen, setCatalogResetConfirmOpen] = useState(false)
-  const pendingDrafts = useRef(new Map<string, { itemId: string; timer: number }>())
+  const pendingDrafts = useRef(new Map<string, { itemId: string; itemName: string; timer: number }>())
   const aiSearchAbort = useRef<AbortController | null>(null)
   const operationsRef = useRef(operations)
   operationsRef.current = operations
@@ -278,7 +289,10 @@ function App() {
           headers: { accept: "application/json" },
         })
         if (cancelled) return
-        if (config.catalogUrl) setServerUrl(previous => previous || config.catalogUrl || "")
+        if (config.catalogUrl) {
+          setDefaultServerUrl(config.catalogUrl)
+          setServerUrl(previous => previous || config.catalogUrl || "")
+        }
         setFeedbackEmail(typeof config.feedbackEmail === "string" && config.feedbackEmail.trim()
           ? config.feedbackEmail.trim()
           : null)
@@ -399,12 +413,15 @@ function App() {
             message: "提示词已填入新会话，草稿尚未发送。",
           },
         }))
+        setSelectedId(current => (current === pending.itemId ? null : current))
+        toast.success(`已为「${pending.itemName}」打开新会话并填入引导语，确认后发送即可`)
       } else {
         const detail = "error" in message && typeof message.error === "string" ? message.error.slice(0, 240) : "宿主未创建会话。"
         setDraftAttempts(previous => ({
           ...previous,
           [pending.itemId]: { status: "error", message: detail },
         }))
+        toast.error(detail)
       }
     }
     window.addEventListener("message", handleHostMessage)
@@ -442,6 +459,29 @@ function App() {
       return true
     })
   }, [publicCatalog, typeFilter])
+
+  const availableScenarioFilters = useMemo(() => {
+    const preferredOrder = ["文档办公", "信息检索", "图像识字", "数据处理", "效率工具"]
+    const seen = new Set<string>()
+    let hasUncategorized = false
+    for (const item of publicCatalog) {
+      if (item.scenarios && item.scenarios.length > 0) {
+        for (const tag of item.scenarios) seen.add(tag)
+      } else {
+        hasUncategorized = true
+      }
+    }
+    if (seen.size === 0) return [] as { value: string; label: string }[]
+    const ordered = [
+      ...preferredOrder.filter(tag => seen.has(tag)),
+      ...[...seen].filter(tag => !preferredOrder.includes(tag)).sort((a, b) => a.localeCompare(b, "zh-CN")),
+    ]
+    return [
+      { value: "all", label: "全部" },
+      ...ordered.map(tag => ({ value: tag, label: tag })),
+      ...(hasUncategorized ? [{ value: "__other__", label: "其他" }] : []),
+    ]
+  }, [publicCatalog])
 
   const statusCounts = useMemo(() => ({
     installed: publicCatalog.filter(item => Boolean(localStates[item.id]?.installed)).length,
@@ -521,6 +561,17 @@ function App() {
     }
   }
 
+  function changeAdvancedMode(enabled: boolean) {
+    setAdvancedMode(enabled)
+    if (!enabled) setTypeFilter("all")
+    else setScenarioFilter("all")
+    try {
+      localStorage.setItem(ADVANCED_MODE_KEY, String(enabled))
+    } catch {
+      // Ignore storage restriction.
+    }
+  }
+
   function changeAiFilter(enabled: boolean) {
     aiSearchAbort.current?.abort()
     aiSearchAbort.current = null
@@ -541,7 +592,7 @@ function App() {
     const searchQuery = query.trim()
     const normalized = searchQuery.toLocaleLowerCase("zh-CN")
     const filtered = publicCatalog.filter(item => (
-      matchesType(item, typeFilter) && matchesStatus(item, statusFilter)
+      matchesScenario(item, scenarioFilter) && matchesType(item, typeFilter) && matchesStatus(item, statusFilter)
     ))
     if (!normalized) {
       if (sortByDownloads) {
@@ -558,14 +609,11 @@ function App() {
       }
       return filtered
     }
-    if (aiFilter) {
-      if (aiSearch.query === searchQuery && aiSearch.status === "ready") {
-        const rank = new Map(aiSearch.ids.map((id, index) => [id, index]))
-        return filtered
-          .filter(item => rank.has(item.id))
-          .sort((left, right) => rank.get(left.id)! - rank.get(right.id)!)
-      }
+    if (aiFilter && aiSearch.query === searchQuery && aiSearch.status === "ready") {
+      const rank = new Map(aiSearch.ids.map((id, index) => [id, index]))
       return filtered
+        .filter(item => rank.has(item.id))
+        .sort((left, right) => rank.get(left.id)! - rank.get(right.id)!)
     }
     return filtered.filter(item => searchScore(item, normalized) > 0)
       .sort((left, right) => {
@@ -576,7 +624,7 @@ function App() {
         const delta = searchScore(right, normalized) - searchScore(left, normalized)
         return delta || left.name.localeCompare(right.name, "zh-CN")
       })
-  }, [aiFilter, aiSearch, publicCatalog, typeFilter, statusFilter, localStates, query, updates, refreshRequired, online, sortByDownloads, downloads])
+  }, [aiFilter, aiSearch, publicCatalog, scenarioFilter, typeFilter, statusFilter, localStates, query, updates, refreshRequired, online, sortByDownloads, downloads])
 
   function notifyHost() {
     if (window.parent !== window) {
@@ -627,6 +675,24 @@ function App() {
       setServerUrl(normalized)
     } else {
       await loadStatus(normalized)
+    }
+  }
+
+  async function restoreDefaultServer() {
+    if (!defaultServerUrl) return
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // Ignore storage restriction.
+    }
+    setSettingsError("")
+    setDraftServerUrl(defaultServerUrl)
+    setSettingsOpen(false)
+    toast.success("已恢复默认分发服务器地址")
+    if (defaultServerUrl !== serverUrl) {
+      setServerUrl(defaultServerUrl)
+    } else {
+      await loadStatus(defaultServerUrl)
     }
   }
 
@@ -1075,25 +1141,29 @@ function App() {
 
   const openTrial = useCallback(async (item: Capability) => {
     if (window.parent === window) {
+      const message = "请从 DSH 侧栏打开能力中心后再使用。"
       setDraftAttempts(previous => ({
         ...previous,
-        [item.id]: { status: "error", message: "请从 DSH 侧栏打开能力中心后再试用。" },
+        [item.id]: { status: "error", message },
       }))
+      toast.error(message)
       return
     }
     const requestId = crypto.randomUUID?.().replaceAll("-", "_") ?? `req_${Date.now().toString(36)}`
     const timer = window.setTimeout(() => {
       if (!pendingDrafts.current.has(requestId)) return
       pendingDrafts.current.delete(requestId)
+      const message = "等待宿主确认超时，请稍后重试。"
       setDraftAttempts(previous => ({
         ...previous,
-        [item.id]: { status: "error", message: "等待宿主确认超时。" },
+        [item.id]: { status: "error", message },
       }))
+      toast.error(message)
     }, DRAFT_ACK_TIMEOUT_MS)
-    pendingDrafts.current.set(requestId, { itemId: item.id, timer })
+    pendingDrafts.current.set(requestId, { itemId: item.id, itemName: item.name, timer })
     setDraftAttempts(previous => ({
       ...previous,
-      [item.id]: { status: "pending", message: "正在创建会话草稿。" },
+      [item.id]: { status: "pending", message: "正在创建会话草稿…" },
     }))
     try {
       const payload = await requestJson<{ prompt: string }>("/dsh-cc/api/trials/prepare", {
@@ -1108,14 +1178,15 @@ function App() {
         prompt: payload.prompt,
         origin: window.location.origin,
       }, window.location.origin)
-      setSelectedId(null)
     } catch (cause) {
       window.clearTimeout(timer)
       pendingDrafts.current.delete(requestId)
+      const message = cause instanceof Error ? cause.message : String(cause)
       setDraftAttempts(previous => ({
         ...previous,
-        [item.id]: { status: "error", message: cause instanceof Error ? cause.message : String(cause) },
+        [item.id]: { status: "error", message },
       }))
+      toast.error(message)
     }
   }, [activeServerUrl])
 
@@ -1269,12 +1340,12 @@ function App() {
     if (!feedbackEmail) return
     const body = buildFeedbackTemplate(core?.activeVersion)
     const anchor = document.createElement("a")
-    anchor.href = `mailto:${feedbackEmail}?subject=${encodeURIComponent("[能力中心反馈] 问题或需求")}&body=${encodeURIComponent(body)}`
+    anchor.href = `cmmailto:${feedbackEmail}?subject=${encodeURIComponent("[能力中心反馈] 问题或需求")}&body=${encodeURIComponent(body)}`
     anchor.style.display = "none"
     document.body.append(anchor)
     anchor.click()
     anchor.remove()
-    setFeedbackHint("已尝试拉起系统默认邮件应用；若内网终端未弹出邮件窗口，请点击“复制邮箱与模板”通过内网邮箱发送。")
+    setFeedbackHint("已尝试拉起邮件客户端；若未弹出写信窗口，可点击“复制模板”手动发送。")
   }
 
   async function copyFeedbackTemplate() {
@@ -1285,7 +1356,7 @@ function App() {
       buildFeedbackTemplate(core?.activeVersion),
     ].filter(Boolean).join("\r\n")
     if (await copyText(content)) {
-      setFeedbackHint("反馈邮箱与模板已复制到剪贴板。")
+      setFeedbackHint("反馈模板已复制到剪贴板。")
       toast.success("反馈模板已复制")
     } else {
       setFeedbackHint("当前环境限制自动复制，请手动记录上方邮箱地址。")
@@ -1347,10 +1418,37 @@ function App() {
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="grid size-10 place-items-center rounded-xl border border-border bg-card text-foreground">
-              <Blocks className="size-5" />
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="size-5"
+                aria-hidden="true"
+              >
+                <path
+                  transform="translate(2.2 -2)"
+                  d="M9.6 11C7.3 8.9 4.8 8 2.2 8.4c.8 3.9 3 6 6.4 6.1.8 2.2.8 4.4-.1 6.7l3.5-.7c.8-2.1.7-4.3-.4-6.7 3.5-.8 5.5-3.3 5.8-6.9-3.5.2-6 1.5-7.8 4.1Z"
+                />
+              </svg>
             </span>
             <div>
-              <h1 className="text-xl font-semibold tracking-[-0.025em]">能力中心</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-semibold tracking-[-0.025em]">能力中心</h1>
+                {advancedMode && (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="rounded-md border border-[var(--info-border)] bg-[var(--info-bg)] px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-[var(--info-bg)]/80"
+                    title="当前处于高级视图，点击打开设置可切换回普通视图"
+                  >
+                    高级视图
+                  </button>
+                )}
+              </div>
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <span className={cn("size-1.5 rounded-full", online ? "bg-[var(--success)]" : "bg-muted-foreground")} />
                 {preview ? "本地预览" : loading ? "正在同步" : online ? "目录已连接" : "目录不可用"}
@@ -1456,106 +1554,34 @@ function App() {
         />
 
         <section className="mt-6">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5" role="tablist" aria-label="能力视图">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === "catalog"}
-                  onClick={() => setActiveView("catalog")}
-                  className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    activeView === "catalog"
-                      ? "bg-card font-semibold text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <span>能力目录</span>
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] leading-none tabular-nums">
-                    {publicCatalog.length}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === "external-skills"}
-                  onClick={() => {
-                    setActiveView("external-skills")
-                    if (!preview) void loadExternalSkills(externalSkills.length > 0)
-                  }}
-                  className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    activeView === "external-skills"
-                      ? "bg-card font-semibold text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <span>外部技能</span>
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] leading-none tabular-nums">
+          {activeView === "external-skills" ? (
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setActiveView("catalog")}
+                  >
+                    <ArrowLeft className="size-3.5" />
+                    返回能力中心
+                  </Button>
+                  <h2 className="text-sm font-semibold">本机外部技能</h2>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
                     {externalSkills.length}
                   </span>
-                </button>
+                </div>
               </div>
-              {activeView === "catalog" && (
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {loading
-                    ? "正在读取…"
-                    : error
-                      ? "读取失败"
-                      : `显示 ${visibleItems.length} / ${publicCatalog.length} 项`}
-                </span>
-              )}
-            </div>
-            {activeView === "catalog" && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(statusFilter === "installed" || statusFilter === "updates") && updatableItems.length > 1 && !recoveryRequired && (
-                  <Button
-                    size="sm"
-                    className="h-7 px-2.5 text-xs"
-                    disabled={batchUpdating}
-                    onClick={() => void updateAllCapabilities()}
-                  >
-                    {batchUpdating ? "正在批量更新…" : `全部更新 (${updatableItems.length})`}
-                  </Button>
-                )}
-                {statusFilter === "new" && unread > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                    onClick={() => void markNewRead()}
-                  >
-                    全部已读
-                  </Button>
-                )}
-                {(typeFilter !== "all" || statusFilter !== "all" || normalizedQuery !== "") && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                    onClick={() => {
-                      setTypeFilter("all")
-                      setStatusFilter("all")
-                      clearAiSearch()
-                    }}
-                  >
-                    重置筛选
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-
-          {activeView === "external-skills" ? (
-            <ExternalSkillsSection
-              skills={externalSkills}
-              loading={externalSkillsLoading}
-              error={externalSkillsError}
-              preview={preview}
-              onRefresh={() => void loadExternalSkills()}
-              onSkillsChange={setExternalSkills}
-            />
+              <ExternalSkillsSection
+                skills={externalSkills}
+                loading={externalSkillsLoading}
+                error={externalSkillsError}
+                preview={preview}
+                onRefresh={() => void loadExternalSkills()}
+                onSkillsChange={setExternalSkills}
+              />
+            </>
           ) : (<>
 
           <div className="grid gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
@@ -1581,7 +1607,7 @@ function App() {
                     if (event.key === "Escape") clearAiSearch()
                   }}
                   aria-describedby={aiFilter ? "ai-search-status" : undefined}
-                  placeholder={aiFilter ? "描述任务，按回车让 AI 筛选" : "按名称、能力 ID 或用途搜索（快捷键 /）"}
+                  placeholder={aiFilter ? "描述任务，按回车让 AI 筛选" : "搜索能力或描述用途（如“合并 PDF”“识别发票”）"}
                 />
                 {aiFilter ? (
                   <Button
@@ -1681,17 +1707,73 @@ function App() {
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <Tabs value={typeFilter} onValueChange={value => setTypeFilter(value as TypeFilter)}>
-              <TabsList className="h-auto flex-wrap justify-start">
-                {availableTypeFilters.map(entry => (
-                  <TabsTrigger key={entry.value} value={entry.value} className="h-8 px-3">
-                    {entry.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            <div className="flex flex-wrap items-center gap-2">
+              {advancedMode ? (
+                <Tabs value={typeFilter} onValueChange={value => setTypeFilter(value as TypeFilter)}>
+                  <TabsList className="h-auto flex-wrap justify-start">
+                    {availableTypeFilters.map(entry => (
+                      <TabsTrigger key={entry.value} value={entry.value} className="h-8 px-3">
+                        {entry.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              ) : availableScenarioFilters.length > 0 ? (
+                <Tabs value={scenarioFilter} onValueChange={setScenarioFilter}>
+                  <TabsList className="h-auto flex-wrap justify-start">
+                    {availableScenarioFilters.map(entry => (
+                      <TabsTrigger key={entry.value} value={entry.value} className="h-8 px-3">
+                        {entry.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              ) : null}
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {loading
+                  ? "正在读取…"
+                  : error
+                    ? "读取失败"
+                    : `共 ${visibleItems.length} / ${publicCatalog.length} 项`}
+              </span>
+            </div>
 
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按本机状态筛选">
+              {(statusFilter === "installed" || statusFilter === "updates") && updatableItems.length > 1 && !recoveryRequired && (
+                <Button
+                  size="sm"
+                  className="h-8 px-2.5 text-xs"
+                  disabled={batchUpdating}
+                  onClick={() => void updateAllCapabilities()}
+                >
+                  {batchUpdating ? "正在批量更新…" : `全部更新 (${updatableItems.length})`}
+                </Button>
+              )}
+              {statusFilter === "new" && unread > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 px-2 text-xs text-muted-foreground"
+                  onClick={() => void markNewRead()}
+                >
+                  全部已读
+                </Button>
+              )}
+              {(scenarioFilter !== "all" || typeFilter !== "all" || statusFilter !== "all" || normalizedQuery !== "") && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 px-2 text-xs text-muted-foreground"
+                  onClick={() => {
+                    setScenarioFilter("all")
+                    setTypeFilter("all")
+                    setStatusFilter("all")
+                    clearAiSearch()
+                  }}
+                >
+                  重置筛选
+                </Button>
+              )}
               {statusFilters.map(entry => {
                 const count = statusCounts[entry.value]
                 const active = statusFilter === entry.value
@@ -1800,6 +1882,7 @@ function App() {
                   refreshRequired={refreshRequired}
                   hasConfig={Boolean(item.type === "plugin" && item.install?.packageName && configurablePackages.has(item.install.packageName))}
                   downloadCount={downloads[item.id] ?? 0}
+                  advancedMode={advancedMode}
                   onSelect={openCapabilityDetail}
                   onToggle={(item, enabled) => void toggleCapability(item, enabled)}
                   onRunAction={(target, action) => void runAction(target, action)}
@@ -1821,9 +1904,19 @@ function App() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         serverUrl={draftServerUrl}
+        defaultServerUrl={defaultServerUrl}
         onServerUrlChange={setDraftServerUrl}
+        onRestoreDefaultServer={() => void restoreDefaultServer()}
         preview={preview}
         settingsError={settingsError}
+        advancedMode={advancedMode}
+        onAdvancedModeChange={changeAdvancedMode}
+        externalSkillsCount={externalSkills.length}
+        onOpenExternalSkills={() => {
+          setSettingsOpen(false)
+          setActiveView("external-skills")
+          if (!preview) void loadExternalSkills(externalSkills.length > 0)
+        }}
         activeCoreVersion={activeCoreVersion}
         coreError={coreError}
         coreCheckSummary={coreCheckSummary}
@@ -1862,6 +1955,7 @@ function App() {
         catalogById={catalogById}
         configurablePackages={configurablePackages}
         downloads={downloads}
+        advancedMode={advancedMode}
         onClose={() => setSelectedId(null)}
         onToggle={(item, enabled) => void toggleCapability(item, enabled)}
         onRunAction={(target, action) => void runAction(target, action)}

@@ -1,6 +1,6 @@
 {
   "name": "dsh-cc-offline-ocr",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Offline Chinese and English image OCR for DSH",
   "type": "module",
   "main": "plugin.js",
@@ -38,7 +38,8 @@
   "capability": {
     "id": "offline-ocr",
     "title": "离线文字识别",
-    "description": "在本机识别简体中文及英文图片文字，扫描 PDF 可逐页渲染后识别。",
+    "scenarios": ["图像识字", "文档办公"],
+    "description": "在本机离线识别简体中文及英文图片文字，支持单图或整个文件夹批量识别，扫描版 PDF/OFD 导出图片后可一键连续识别。",
     "checks": [
       {
         "type": "named-tool-readonly-call",
@@ -47,12 +48,16 @@
     ],
     "usage": {
       "steps": [
-        "安装后在 DSH 对话中提供本地图片。",
-        "使用 offline-ocr 技能获取识别结果。"
+        "在能力中心安装并启用后，即可在 DSH 对话中直接调用。",
+        "提供需要识别的本地图片（PNG/JPEG）、图片文件夹，或扫描版 PDF/OFD 文件路径，并说明需要纯文本还是包含位置信息的结构化结果。",
+        "助手会在本机离线完成中英文文字识别并输出结果（多页图片或扫描件会自动复用单引擎连续批量识别）。"
       ],
-      "inputs": "PNG、JPEG 或 PDF 页面",
-      "output": "UTF-8 文本及可选坐标",
-      "example": "识别本地截图并输出文字。"
+      "inputs": "本地 PNG、JPEG 图片、包含多张图片的本地文件夹，或扫描版 PDF/OFD 文件路径。",
+      "output": "识别出的纯文本（可另存为 TXT）或包含页码、坐标与置信度的结构化 JSON 结果。",
+      "example": "识别本地截图、整批扫描图片目录或扫描版 PDF 中的中英文文字，并整理为可复制文本。"
+    },
+    "trial": {
+      "prompt": "请使用离线文字识别能力，帮助我提取本地图片、图片文件夹或扫描版 PDF 中的中英文文字。\n请先询问我要识别的文件或目录路径（如为扫描版 PDF 可确认页码范围），以及需要输出纯文本还是包含位置信息的结构化结果。"
     },
     "os": [
       "win32",

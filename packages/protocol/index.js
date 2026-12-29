@@ -69,6 +69,7 @@ export function pluginDescriptor(manifest, overlay = {}) {
     ...(runtime ? { runtime } : {}),
     trial: { prompt: meta.trial?.prompt ?? '请介绍已安装能力 ' + name + ' 的使用方法。' },
     ...(meta.category === 'mcp' ? { category: 'mcp' } : {}),
+    ...(Array.isArray(meta.scenarios) && meta.scenarios.length > 0 ? { scenarios: meta.scenarios } : {}),
     ...(typeof meta.changelog === 'string' ? { changelog: meta.changelog.slice(0, 4000) } : {}),
   }
 }

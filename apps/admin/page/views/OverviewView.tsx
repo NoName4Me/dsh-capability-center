@@ -39,6 +39,7 @@ interface OverviewViewProps {
   capabilityTelemetry: Record<string, CapabilityTelemetrySummary>
   latestBootstrap: PlatformPackage | null
   bootstrapCatalogUrl: string | null
+  bootstrapSuggestedUrl: string | null
   latestCoreRelease: CoreReleaseIndex["releases"][number] | null
   audit: AuditRecord[]
   health: AdminHealthReport | null
@@ -63,6 +64,7 @@ export function OverviewView({
   capabilityTelemetry,
   latestBootstrap,
   bootstrapCatalogUrl,
+  bootstrapSuggestedUrl,
   latestCoreRelease,
   audit,
   health,
@@ -182,7 +184,11 @@ export function OverviewView({
                 </Badge>
               </div>
               {latestBootstrap ? (() => {
-                const publicOrigin = bootstrapCatalogUrl ? bootstrapCatalogUrl.replace(/\/+$/u, "") : window.location.origin
+                const isLoopback = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(window.location.hostname)
+                const preferredBase = bootstrapCatalogUrl
+                  || (isLoopback ? bootstrapSuggestedUrl : null)
+                  || window.location.origin
+                const publicOrigin = preferredBase.replace(/\/+$/u, "")
                 const bootstrapUrl = `${publicOrigin}/bootstrap/dsh-cc-bootstrap.tgz`
                 return (
                   <>

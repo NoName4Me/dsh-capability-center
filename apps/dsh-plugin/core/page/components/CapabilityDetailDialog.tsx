@@ -46,6 +46,7 @@ interface CapabilityDetailDialogProps {
   catalogById: Map<string, Capability>
   configurablePackages: Set<string>
   downloads?: Record<string, number>
+  advancedMode?: boolean
   onClose: () => void
   onToggle: (item: Capability, enabled: boolean) => void
   onRunAction: (item: Capability, action: Action) => void
@@ -74,6 +75,7 @@ export function CapabilityDetailDialog({
   catalogById,
   configurablePackages,
   downloads,
+  advancedMode = false,
   onClose,
   onToggle,
   onRunAction,
@@ -124,6 +126,7 @@ export function CapabilityDetailDialog({
             && switchableVersions.length > 0,
           )
           const chosenVersion = switchableVersions.includes(targetVersion) ? targetVersion : (switchableVersions[0] ?? "")
+          const sourceLabel = local.source || (selected.delisted ? "本机缓存（已下架）" : "内网能力目录")
 
           return (
             <>
@@ -136,10 +139,21 @@ export function CapabilityDetailDialog({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <DialogDescription className="tabular-nums">
-                    {selected.category === "mcp" ? "MCP" : typeLabels[selected.type]}
-                    {" · "}
-                    {hasUpdate ? `本机 v${currentVer} → 最新 v${selected.version}` : `v${currentVer}`}
-                    {downloadCount > 0 ? ` · 累计下载 ${downloadCount} 次` : ""}
+                    {advancedMode ? (
+                      <>
+                        {selected.category === "mcp" ? "MCP" : typeLabels[selected.type]}
+                        {" · "}
+                        {hasUpdate ? `本机 v${currentVer} → 最新 v${selected.version}` : `v${currentVer}`}
+                        {downloadCount > 0 ? ` · 累计下载 ${downloadCount} 次` : ""}
+                      </>
+                    ) : (
+                      <>
+                        {selected.scenarios?.length ? selected.scenarios.join(" · ") : (selected.category === "mcp" ? "MCP" : typeLabels[selected.type])}
+                        {" · "}
+                        {hasUpdate ? `当前 v${currentVer}（可更新至 v${selected.version}）` : `v${currentVer}`}
+                        {downloadCount > 0 ? ` · ${downloadCount} 次安装` : ""}
+                      </>
+                    )}
                   </DialogDescription>
                   {local.installed && local.togglable !== false && !selected.revoked && !lockedByComposite && (
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -169,23 +183,20 @@ export function CapabilityDetailDialog({
                     <AlertDescription>该能力已下架，本机仍可正常使用或卸载</AlertDescription>
                   </Alert>
                 )}
-                <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
-                {selected.changelog?.trim() && (
-                  <section
-                    className={
-                      hasUpdate
-                        ? "rounded-lg border border-[var(--info-border)] bg-[var(--info-bg)] p-3.5 text-sm space-y-1.5"
-                        : "rounded-lg border p-3.5 text-sm space-y-1.5"
-                    }
-                  >
-                    <h3 className={hasUpdate ? "text-xs font-semibold text-primary" : "text-xs font-semibold text-foreground"}>
-                      {hasUpdate ? `v${selected.version} 更新内容` : `v${selected.version} 更新日志`}
-                    </h3>
-                    <p className="whitespace-pre-line text-xs leading-5 text-muted-foreground">
-                      {selected.changelog.trim()}
-                    </p>
-                  </section>
-                )}
+
+                {/* 第一层：业务信息 */}
+                <section className="space-y-3">
+                  <p className="text-sm leading-6 text-muted-foreground">{selected.description}</p>
+                  {selected.scenarios?.length ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">适用场景：</span>
+                      {selected.scenarios.map(tag => (
+                        <Badge key={tag} variant="secondary" className="font-normal">{tag}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+
                 {operation && (
                   <div className="rounded-lg border p-4">
                     <div className="mb-2 flex justify-between gap-2 text-sm">
@@ -224,6 +235,41 @@ export function CapabilityDetailDialog({
                     ) : null}
                   </div>
                 )}
+
+                {selected.usage && (
+                  <section className="rounded-lg border p-4 space-y-3">
+                    <h3 className="text-sm font-semibold">使用说明</h3>
+                    {selected.usage.steps?.length ? (
+                      <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-6 text-muted-foreground">
+                        {selected.usage.steps.map(step => <li key={step}>{step}</li>)}
+                      </ol>
+                    ) : null}
+                    <dl className="grid gap-2.5 border-t border-border/70 pt-3 text-sm sm:grid-cols-[72px_minmax(0,1fr)]">
+                      {selected.usage.inputs && <><dt className="text-muted-foreground">输入</dt><dd>{selected.usage.inputs}</dd></>}
+                      {selected.usage.output && <><dt className="text-muted-foreground">输出</dt><dd>{selected.usage.output}</dd></>}
+                      {selected.usage.example && <><dt className="text-muted-foreground">示例</dt><dd>{selected.usage.example}</dd></>}
+                    </dl>
+                  </section>
+                )}
+
+                {/* 第二层：运行与管理信息 */}
+                {selected.changelog?.trim() && (
+                  <section
+                    className={
+                      hasUpdate
+                        ? "rounded-lg border border-[var(--info-border)] bg-[var(--info-bg)] p-3.5 text-sm space-y-1.5"
+                        : "rounded-lg border p-3.5 text-sm space-y-1.5"
+                    }
+                  >
+                    <h3 className={hasUpdate ? "text-xs font-semibold text-primary" : "text-xs font-semibold text-foreground"}>
+                      {hasUpdate ? `v${selected.version} 更新内容` : `v${selected.version} 更新日志`}
+                    </h3>
+                    <p className="whitespace-pre-line text-xs leading-5 text-muted-foreground">
+                      {selected.changelog.trim()}
+                    </p>
+                  </section>
+                )}
+
                 {selected.dependencies?.length ? (
                   <section>
                     <h3 className="mb-2 text-sm font-semibold">
@@ -248,41 +294,30 @@ export function CapabilityDetailDialog({
                     </ul>
                   </section>
                 ) : null}
-                {selected.usage && (
-                  <section>
-                    <h3 className="mb-2 text-sm font-semibold">使用说明</h3>
-                    {selected.usage.steps?.length ? (
-                      <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-muted-foreground">
-                        {selected.usage.steps.map(step => <li key={step}>{step}</li>)}
-                      </ol>
-                    ) : null}
-                    <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-[90px_minmax(0,1fr)]">
-                      {selected.usage.inputs && <><dt className="text-muted-foreground">输入</dt><dd>{selected.usage.inputs}</dd></>}
-                      {selected.usage.output && <><dt className="text-muted-foreground">输出</dt><dd>{selected.usage.output}</dd></>}
-                      {selected.usage.example && <><dt className="text-muted-foreground">示例</dt><dd>{selected.usage.example}</dd></>}
-                    </dl>
-                  </section>
-                )}
+
                 {selected.permissions && (
                   <section className="rounded-lg border p-4 text-sm space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 font-medium">
                         <ShieldCheck className="size-4 text-muted-foreground" />
-                        <span>权限与运行边界</span>
+                        <span>发布来源 · 权限与运行边界</span>
                       </div>
-                      <Badge
-                        variant={selected.permissions.level === "elevated"
-                          ? "warning"
-                          : selected.permissions.level === "medium"
-                            ? "secondary"
-                            : "success"}
-                      >
-                        {selected.permissions.level === "elevated"
-                          ? "宿主扩展级"
-                          : selected.permissions.level === "medium"
-                            ? "本地受管环境"
-                            : "纯目录低风险"}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline">{sourceLabel}</Badge>
+                        <Badge
+                          variant={selected.permissions.level === "elevated"
+                            ? "warning"
+                            : selected.permissions.level === "medium"
+                              ? "secondary"
+                              : "success"}
+                        >
+                          {selected.permissions.level === "elevated"
+                            ? "宿主扩展级"
+                            : selected.permissions.level === "medium"
+                              ? "本地受管环境"
+                              : "纯目录低风险"}
+                        </Badge>
+                      </div>
                     </div>
                     <p className="text-xs leading-5 text-muted-foreground">{selected.permissions.summary}</p>
                     {selected.permissions.badges.length > 0 && (
@@ -308,13 +343,17 @@ export function CapabilityDetailDialog({
                     )}
                   </section>
                 )}
-                <details className="rounded-lg border p-4 text-sm">
-                  <summary className="cursor-pointer font-medium">制品与依赖校验</summary>
+
+                {/* 第三层：高级诊断与版本管理 */}
+                <details className="rounded-lg border p-4 text-sm" open={advancedMode}>
+                  <summary className="cursor-pointer font-medium">高级诊断 · 制品与依赖校验</summary>
                   <dl className="mt-3 grid gap-3 sm:grid-cols-[96px_minmax(0,1fr)]">
                     <dt className="text-muted-foreground">能力 ID</dt>
                     <dd className="dsh-code break-all text-xs">{selected.id}</dd>
+                    <dt className="text-muted-foreground">能力类型</dt>
+                    <dd className="text-xs">{selected.category === "mcp" ? "MCP 插件" : typeLabels[selected.type]}</dd>
                     <dt className="text-muted-foreground">来源</dt>
-                    <dd>{local.source || (selected.delisted ? "本机缓存" : "目录")}</dd>
+                    <dd className="text-xs">{sourceLabel}</dd>
                     <dt className="text-muted-foreground">制品路径</dt>
                     <dd className="dsh-code break-all text-xs">{selected.artifact?.path ?? "组合引用，无独立制品"}</dd>
                     {selected.artifact?.sha256 && (
@@ -400,6 +439,24 @@ export function CapabilityDetailDialog({
                   </details>
                 )}
               </div>
+
+              {draft && (
+                <Alert variant={draft.status === "error" ? "destructive" : "info"}>
+                  <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
+                    <span>{draft.message}</span>
+                    {draft.status === "error" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onOpenTrial(selected)}
+                      >
+                        重试
+                      </Button>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
 
               <DialogFooter className="flex-wrap items-center justify-between gap-2 sm:justify-between">
                 <div className="flex flex-wrap items-center gap-2">
@@ -488,7 +545,7 @@ export function CapabilityDetailDialog({
                       disabled={draft?.status === "pending"}
                     >
                       <ExternalLink />
-                      去使用
+                      {draft?.status === "pending" ? "正在打开…" : "去使用"}
                     </Button>
                   )}
                 </div>

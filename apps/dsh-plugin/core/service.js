@@ -628,7 +628,7 @@ export class CoreService {
           currentVersion: this.ledger.get(item.id)?.version ?? null,
           availableVersions: versionsById.get(item.id) ?? [item.version],
           permissions: summarizeCapabilityPermissions(item, catalogById),
-      trialAvailable: typeof item.trial?.prompt === 'string' && item.trial.prompt.trim() !== '',
+      trialAvailable: item.trial?.enabled !== false && typeof item.trial?.prompt === 'string' && item.trial.prompt.trim() !== '',
           delisted: online !== undefined && !online.items.some(candidate => candidate.id === item.id),
           revoked: summary.revoked.some(candidate => candidate.id === item.id),
           artifact: item.artifact === undefined ? undefined : {
@@ -1957,8 +1957,9 @@ export class CoreService {
     let online
     try { online = await this.catalog(serverUrl) } catch { online = undefined }
     const managed = this.ledger.get(itemId)
+    const onlineItem = online?.items.find(candidate => candidate.id === itemId)
     const item = managed === undefined
-      ? online?.items.find(candidate => candidate.id === itemId)
+      ? onlineItem
       : localDisplayItem(managed)
     if (item === undefined) throw new CapabilityError('unknown-item', '没有可用的试用定义。')
     if (item.hidden === true) {
@@ -1970,7 +1971,11 @@ export class CoreService {
     const entry = this.ledger.get(itemId)
     const state = await this.quickState(item, entry)
     if (!state.ready) throw new CapabilityError('not-ready', state.detail || '能力尚未通过检查。')
-    const prompt = item.trial?.prompt
+    const effectiveTrial = onlineItem?.trial ?? item.trial
+    if (effectiveTrial?.enabled === false) {
+      throw new CapabilityError('trial-disabled', '该能力当前未开放去使用入口。')
+    }
+    const prompt = effectiveTrial?.prompt
     if (typeof prompt !== 'string' || prompt.trim() === '' || prompt.length > MAX_PROMPT_LENGTH
       || prompt.includes('\0')) {
       throw new CapabilityError('invalid-trial', '试用提示词未通过长度与内容检查。')

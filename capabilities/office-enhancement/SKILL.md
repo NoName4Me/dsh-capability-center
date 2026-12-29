@@ -9,6 +9,20 @@ description: Local offline PDF, Word, Excel, and PowerPoint processing (PDF merg
 
 本技能继承 DSH `0.2.1-rc.2` 随包的 `python-docx 1.2.0`、`openpyxl 3.1.5`、`python-pptx 1.0.2`、`Pillow 12.3.0` 和 `lxml 6.1.3`，并在独立环境中安装固定版本 `pypdf 7.1.0`。DSH 原生 Office 库不会被修改。
 
+## 与 DSH 内置 Office 技能的分工路由
+
+不要用本技能重复造轮子；接到 Office / PDF 任务时按下面边界分工：
+
+| 任务类型 | 优先使用 | 说明 |
+|---|---|---|
+| 常规新建或精细排版 Word / Excel / PPT | DSH 内置 `office-docx` / `office-xlsx` / `office-pptx` | 复杂样式、图表、批注、新建文档与演示文稿优先走内置技能 |
+| 常规导出 PDF / 页面渲染 / 公式重算 | DSH 内置 `office-export-pdf` / `office-render` / `office-recalculate` | 无须启动桌面 Office/WPS，跨平台可用 |
+| PDF 合并加书签、拆分、旋转、水印、页码、文本/启发式表格提取 | 本技能 `office_tools.py pdf ...` | 填补 DSH 无原生 PDF 编辑与处理脚本的空白 |
+| Word 版本比对（含修订标记）、中文合规校对（大写金额/证件号/编号/占位符）、模板循环/条件填充 | 本技能 `office_tools.py docx ...` | 面向中文办公与合同/公文批处理的确定性脚本 |
+| Excel 深度审计、按列保样式拆分、三表对账看板、批量合并/去重/拆表 | 本技能 `office_tools.py excel ...` | 适合台账、财务核对与按部门分发 |
+| PPTX 文本与图片占位符批量填充 | 本技能 `office_tools.py pptx fill` | 在现有母版上批量替换，不重建整套演示文稿 |
+| Windows 旧格式转换（`.doc/.xls/.ppt/.wps/.et/.dps/.rtf`）或源应用高保真域更新/PDF 导出 | 本技能 `office_native.py`（仅 Windows） | 仅在内置引擎无法保真或遇到旧版二进制格式时调用 |
+
 ## 安全约束
 
 - 输入文件只读。输出必须是全新的本地路径；脚本会拒绝覆盖任何已存在文件、符号链接，以及模板、数据 JSON、图片等输入路径。
@@ -41,7 +55,7 @@ description: Local offline PDF, Word, Excel, and PowerPoint processing (PDF merg
 & $DSH_PYTHON -s "$OFFICE_SKILL/scripts/office_native.py" export pdf --input in.pptx --output out.pdf
 ```
 
-脚本会拒绝已有输出、宏、ActiveX 和外部数据关系，复制输入后启动应用并优先隐藏窗口，禁用交互提示、宏和链接刷新，并在成功后检查 OOXML 或 PDF 文件结构。若同类 Office/WPS 进程已经在运行，或 COM 复用到已打开文档的用户会话，脚本立即拒绝，不隐藏或退出现有应用。超时会终止本次 PowerShell 进程树，不强制结束用户已有的 Office/WPS 进程。旧版二进制文件无法做完整包结构审计；遇到权限保护、模态框或自动化接口不可用时保留原文件并报告错误。探测成功不等于目标机实机已验收，`automationVerifiedOnThisHost` 在完成真实文件回归前保持 `false`。
+脚本会拒绝已有输出、宏、ActiveX 和外部数据关系，复制输入后启动应用并优先隐藏窗口，禁用交互提示、宏和链接刷新，并在成功后检查 OOXML 或 PDF 文件结构。若同类 Office/WPS 进程已经在运行，或 COM 复用到已打开文档的用户会话，脚本立即拒绝，不隐藏或退出现有应用——此时应明确告知用户当前有正在运行的 Office/WPS 窗口（为保护未保存文档已中止原生自动化），请用户保存并关闭对应应用后重试，或询问是否改用 DSH 内置技能（`office-export-pdf` / `office-recalculate`）或纯 Python 模式处理。超时会终止本次 PowerShell 进程树，不强制结束用户已有的 Office/WPS 进程。旧版二进制文件无法做完整包结构审计；遇到权限保护、模态框或自动化接口不可用时保留原文件并报告错误。探测成功不等于目标机实机已验收，`automationVerifiedOnThisHost` 在完成真实文件回归前保持 `false`。
 
 ## PDF
 

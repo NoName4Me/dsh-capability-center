@@ -17,8 +17,8 @@ const USAGE = [
   '  dsh-cc validate <package.json|capability.json>',
   '  dsh-cc pack <capability.json> <output.zip>',
   '  dsh-cc inspect <upload.zip>',
-  '  dsh-cc import [source: dir|zip|tgz|npm-pkg|url|github] [--id <id>] [--name <title>] [--version <semver>] [--description <desc>] [--category mcp] [--dsh-range <range>] [--changelog <text>] [--out <file.upload.zip>] [--force] [--yes|-y] [--dry-run]',
-  '  dsh-cc import-ui [--port <4319>] [--no-open]',
+  '  dsh-cc convert [source: dir|zip|tgz|npm-pkg|url|github] [--id <id>] [--name <title>] [--version <semver>] [--description <desc>] [--category mcp] [--dsh-range <range>] [--changelog <text>] [--out <file.upload.zip>] [--force] [--yes|-y] [--dry-run]',
+  '  dsh-cc convert-ui [--port <4319>] [--no-open]',
 ].join('\n')
 
 function assertValidId(id) {
@@ -242,7 +242,7 @@ try {
         runtimeAssets: parsed.blobs.map(blob => ({ path: blob.path, bytes: blob.body.length })),
       },
     }, null, 2))
-  } else if (command === 'import') {
+  } else if (command === 'convert' || command === 'import') {
     const { source, options } = parseImportArgs(process.argv.slice(3))
     const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY && !options.yes && !options.dryRun)
     if (interactive) {
@@ -258,7 +258,7 @@ try {
         ...(options.dryRun ? { item } : {}),
       }, null, 2))
     }
-  } else if (command === 'import-ui') {
+  } else if (command === 'convert-ui' || command === 'import-ui') {
     const argv = process.argv.slice(3)
     const uiOpts = { port: Number(process.env.PORT || 4319), noOpen: false }
     for (let i = 0; i < argv.length; i += 1) {

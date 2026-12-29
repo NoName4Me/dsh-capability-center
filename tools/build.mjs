@@ -263,7 +263,7 @@ async function buildCenter(ctx) {
     filter: source => basename(source) !== 'node_modules',
   })
   const bootstrapProtocolDir = join(bootstrapPack, 'lib', 'protocol')
-  await copyProtocolSubset(['archive.js', 'semver.js', 'signature.js'], bootstrapProtocolDir)
+  await copyProtocolSubset(['archive.js', 'host-env.js', 'semver.js', 'signature.js'], bootstrapProtocolDir)
   await rewriteProtocolImports(bootstrapPack, bootstrapProtocolDir)
 
   await cp(coreBuild, join(bootstrapPack, 'engine-seed'), { recursive: true })
@@ -399,6 +399,7 @@ async function buildSkillCapability(ctx, entry) {
     name: meta.name,
     version: meta.version,
     description: meta.description,
+    ...(Array.isArray(meta.scenarios) && meta.scenarios.length > 0 ? { scenarios: meta.scenarios } : {}),
     compatibility: meta.compatibility,
     artifact: {},
     ...(runtime ? { runtime } : {}),

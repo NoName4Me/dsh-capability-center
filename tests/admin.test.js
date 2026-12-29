@@ -613,3 +613,142 @@ test('服务端配置 CAPABILITY_CENTER_CATALOG_URL 时动态注入引导包默�
   rmSync(root,{recursive:true,force:true})
  }
 })
+
+test('删除单版本、批量删除与整项能力删除：校验组合引用、清理文件统计遥测并允许重传',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'dsh-admin-delete-all-')),store=new Store(root),server=createAdmin({store,token})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ const base='http://127.0.0.1:'+server.address().port
+ const auth={authorization:'Bearer '+token,'content-type':'application/json'}
+ const uploadZip=bytes=>fetch(base+'/api/admin/upload',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/zip'},body:bytes})
+ const changeState=(id,version,action)=>fetch(base+'/api/admin/change',{method:'POST',headers:auth,body:JSON.stringify({id,version,action})})
+ const postJson=(path,body)=>fetch(base+path,{method:'POST',headers:auth,body:JSON.stringify(body)})
+ try{
+  // 1. 删除已发布版本：目录回退到剩余已发布版本、修订号递增、清理磁盘与下载统计、可重新上传同版本
+  const v100=fixture('clean-skill','1.0.0')
+  const v110=fixture('clean-skill','1.1.0')
+  const v120=fixture('clean-skill','1.2.0')
+  const v130=fixture('clean-skill','1.3.0')
+  assert.equal((await uploadZip(v100.upload)).status,201)
+  assert.equal((await uploadZip(v110.upload)).status,201)
+  assert.equal((await uploadZip(v120.upload)).status,201)
+  assert.equal((await uploadZip(v130.upload)).status,201)
+  assert.equal((await changeState('clean-skill','1.0.0','publish')).status,200)
+  assert.equal((await changeState('clean-skill','1.1.0','publish')).status,200)
+  assert.equal((await changeState('clean-skill','1.2.0','publish')).status,200)
+  assert.equal((await changeState('clean-skill','1.2.0','delist')).status,200)
+  assert.equal((await changeState('clean-skill','1.2.0','revoke')).status,200)
+
+  // 下载一次 1.1.0 记录统计
+  assert.equal((await fetch(base+'/packages/clean-skill/1.1.0/skill.zip')).status,200)
+  assert.equal((await (await fetch(base+'/download-stats.json')).json()).byCapability['clean-skill'],1)
+
+  const revBefore=store.currentRevision()
+  // 校验权限
+  assert.equal((await fetch(base+'/api/admin/delete-version',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:'clean-skill',version:'1.1.0'})})).status,401)
+  // 删除已发布的 1.1.0
+  const delPubRes=await postJson('/api/admin/delete-version',{id:'clean-skill',version:'1.1.0'})
+  assert.equal(delPubRes.status,200)
+  const delPub=await delPubRes.json()
+  assert.deepEqual(delPub,{id:'clean-skill',deletedVersions:['1.1.0'],remainingVersions:3,deletedCapability:false})
+  assert.ok(store.currentRevision()>revBefore)
+  assert.equal((await fetch(base+'/packages/clean-skill/1.1.0/skill.zip')).status,404)
+  assert.equal(existsSync(join(root,'packages','clean-skill','1.1.0')),false)
+  assert.equal(existsSync(join(root,'uploads','clean-skill','1.1.0')),false)
+  assert.equal((await (await fetch(base+'/download-stats.json')).json()).byCapability['clean-skill'],undefined)
+  assert.equal(store.downloadStats().byVersion.some(r=>r.id==='clean-skill'&&r.version==='1.1.0'),false)
+  const catAfterDel110=await (await fetch(base+'/catalog.json')).json()
+  assert.equal(catAfterDel110.items.find(i=>i.id==='clean-skill')?.version,'1.0.0')
+  assert.equal(store.verifyIntegrity().ok,true)
+  assert.ok(store.auditList().some(entry=>entry.action==='delete-version'&&entry.id==='clean-skill'&&entry.version==='1.1.0'))
+
+  // 重新上传不同内容的 1.1.0 应该成功
+  const v110NewBody=zipFiles(new Map([['clean-skill/SKILL.md',Buffer.from('---\nname: clean-skill\ndescription: 修复版\n---\nfixed 1.1.0')]]))
+  const v110NewItem={...desc('clean-skill','1.1.0'),name:'修复版',artifact:ref('payload/skill.zip',v110NewBody)}
+  const v110NewUpload=makeCapabilityZip(v110NewItem,new Map([[v110NewItem.artifact.path,v110NewBody]]))
+  assert.equal((await uploadZip(v110NewUpload)).status,201)
+  assert.equal((await changeState('clean-skill','1.1.0','publish')).status,200)
+  assert.deepEqual(Buffer.from(await (await fetch(base+'/packages/clean-skill/1.1.0/skill.zip')).arrayBuffer()),v110NewBody)
+
+  // 2. 组合引用保护：测试 dependency-version-mismatch（保留其他版本）和 missing-dependency（删整项能力）
+  const combo={...desc('del-combo','1.0.0'),type:'composite',checks:[{type:'dependencies-ready'}],dependencies:[{id:'clean-skill',version:'1.0.0'}]}
+  assert.equal((await uploadZip(makeCapabilityZip(combo,new Map()))).status,201)
+  assert.equal((await changeState('del-combo','1.0.0','publish')).status,200)
+
+  const blockedVer=await postJson('/api/admin/delete-version',{id:'clean-skill',version:'1.0.0'})
+  assert.equal(blockedVer.status,400)
+  assert.match((await blockedVer.json()).error,/组合能力/u)
+  assert.equal(existsSync(join(root,'packages','clean-skill','1.0.0','skill.zip')),true)
+  assert.equal(store.list().some(v=>v.id==='clean-skill'&&v.version==='1.0.0'),true)
+
+  const blockedCap=await postJson('/api/admin/delete-capability',{id:'clean-skill'})
+  assert.equal(blockedCap.status,400)
+  assert.match((await blockedCap.json()).error,/组合能力/u)
+  assert.equal(store.list().filter(v=>v.id==='clean-skill').length,4)
+
+  // 删除组合能力本身后再批量删除 clean-skill 的 revoked (1.2.0) + draft (1.3.0) + published (1.1.0)
+  assert.equal((await postJson('/api/admin/delete-capability',{id:'del-combo'})).status,200)
+  const catBeforeBatch=await (await fetch(base+'/catalog.json')).json()
+  assert.equal(catBeforeBatch.revocations.some(r=>r.id==='clean-skill'&&r.version==='1.2.0'),true)
+
+  const batchRes=await postJson('/api/admin/delete-versions',{id:'clean-skill',versions:['1.2.0','1.3.0','1.1.0']})
+  assert.equal(batchRes.status,200)
+  assert.deepEqual(await batchRes.json(),{id:'clean-skill',deletedVersions:['1.2.0','1.3.0','1.1.0'],remainingVersions:1,deletedCapability:false})
+  const catAfterBatch=await (await fetch(base+'/catalog.json')).json()
+  assert.equal(catAfterBatch.revocations.some(r=>r.id==='clean-skill'&&r.version==='1.2.0'),false)
+  assert.equal(catAfterBatch.items.find(i=>i.id==='clean-skill')?.version,'1.0.0')
+  assert.equal(existsSync(join(root,'packages','clean-skill','1.2.0')),false)
+  assert.equal(existsSync(join(root,'packages','clean-skill','1.3.0')),false)
+  assert.equal(existsSync(join(root,'packages','clean-skill','1.1.0')),false)
+  assert.equal(existsSync(join(root,'packages','clean-skill','1.0.0')),true)
+
+  // 参数校验
+  assert.equal((await postJson('/api/admin/delete-versions',{id:'clean-skill',versions:[]})).status,400)
+  assert.equal((await postJson('/api/admin/delete-versions',{id:'clean-skill',versions:['9.9.9']})).status,400)
+
+  // 3. 整项能力删除：清理剩余版本、目录、download_stats 以及全部遥测记录，但保留 delete-capability 审计
+  const today=new Date().toISOString().slice(0,10)
+  const terminalId='11111111-1111-4111-8111-111111111111'
+  store.recordTelemetryReport({
+   schemaVersion:1,
+   terminalId,
+   seq:1,
+   env:{platform:'darwin',arch:'arm64',dsh:'0.2.2-rc.3',core:'1.0.6',bootstrap:'1.0.6'},
+   state:{items:[{id:'clean-skill',version:'1.0.0',enabled:true,health:'ready'}]},
+   usage:[{date:today,id:'clean-skill',version:'1.0.0',calls:3,errors:0,sessions:1}],
+   failures:[{at:new Date().toISOString(),id:'clean-skill',version:'1.0.0',action:'install',code:'TEST_ERR'}],
+  })
+  assert.equal((await fetch(base+'/packages/clean-skill/1.0.0/skill.zip')).status,200)
+  assert.equal(store.telemetryCapabilities().byCapability['clean-skill']?.installedTerminals,1)
+
+  const delCapRes=await postJson('/api/admin/delete-capability',{id:'clean-skill'})
+  assert.equal(delCapRes.status,200)
+  assert.deepEqual(await delCapRes.json(),{id:'clean-skill',deletedVersions:['1.0.0'],remainingVersions:0,deletedCapability:true})
+  assert.equal(existsSync(join(root,'packages','clean-skill')),false)
+  assert.equal(existsSync(join(root,'uploads','clean-skill')),false)
+  assert.equal(store.list().some(v=>v.id==='clean-skill'),false)
+  assert.equal(store.telemetryCapabilities().byCapability['clean-skill'],undefined)
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS c FROM terminal_items WHERE item_id=?').get('clean-skill').c,0)
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS c FROM usage_daily WHERE item_id=?').get('clean-skill').c,0)
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS c FROM terminal_failures WHERE item_id=?').get('clean-skill').c,0)
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS c FROM download_stats WHERE id=?').get('clean-skill').c,0)
+  assert.ok(store.auditList().some(entry=>entry.action==='delete-capability'&&entry.id==='clean-skill'&&entry.version==='1.0.0'))
+  assert.equal(store.verifyIntegrity().ok,true)
+
+  // 4. 删除已发布核心版本：从 core-release-index.json 移除且下载返回 404
+  const m={name:'dsh-cc-core',version:'9.0.0',schemaVersion:1,protocolVersion:1,entry:'engine/index.js',compatibility:{dsh:'0.2.1-rc.2',os:['darwin'],arch:['arm64']}}
+  const coreZip=zipFiles(new Map([['manifest.json',Buffer.from(JSON.stringify(m))],['package.json',Buffer.from('{"type":"module"}')],['engine/index.js',Buffer.from('export {}')],['page/index.html',Buffer.from('<html></html>')]]))
+  const coreItem={id:m.name,version:m.version,type:'core',artifact:ref('payload/core.zip',coreZip)}
+  assert.equal((await uploadZip(makeCapabilityZip(coreItem,new Map([[coreItem.artifact.path,coreZip]])))).status,201)
+  assert.equal((await changeState('dsh-cc-core','9.0.0','publish')).status,200)
+  assert.equal((await (await fetch(base+'/core-release-index.json')).json()).releases.length,1)
+  assert.equal((await fetch(base+'/core/dsh-cc-core-9.0.0.zip')).status,200)
+  assert.equal((await postJson('/api/admin/delete-version',{id:'dsh-cc-core',version:'9.0.0'})).status,200)
+  assert.equal((await (await fetch(base+'/core-release-index.json')).json()).releases.length,0)
+  assert.equal((await fetch(base+'/core/dsh-cc-core-9.0.0.zip')).status,404)
+  assert.equal(existsSync(join(root,'packages','dsh-cc-core')),false)
+ }finally{
+  await new Promise(r=>server.close(r))
+  store.close()
+  rmSync(root,{recursive:true,force:true})
+ }
+})

@@ -21,7 +21,11 @@ export function ActivityView({ audit, capabilities, onNavigate }: ActivityViewPr
   const filteredAudit = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("zh-CN")
     return audit.filter(entry => {
-      if (actionFilter !== "all" && entry.action !== actionFilter) return false
+      if (actionFilter === "delete") {
+        if (!["delete-draft", "delete-version", "delete-capability"].includes(entry.action)) return false
+      } else if (actionFilter !== "all" && entry.action !== actionFilter) {
+        return false
+      }
       if (!normalized) return true
       return `${entry.id}@${entry.version} ${auditActionLabels[entry.action] ?? entry.action}`
         .toLocaleLowerCase("zh-CN")
@@ -61,6 +65,7 @@ export function ActivityView({ audit, capabilities, onNavigate }: ActivityViewPr
             <TabsTrigger value="publish" className="h-8">发布</TabsTrigger>
             <TabsTrigger value="delist" className="h-8">下架</TabsTrigger>
             <TabsTrigger value="revoke" className="h-8">安全撤回</TabsTrigger>
+            <TabsTrigger value="delete" className="h-8">删除</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>

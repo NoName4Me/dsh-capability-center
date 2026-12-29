@@ -9,6 +9,7 @@ import {
   Moon,
   Package,
   RefreshCw,
+  Settings,
   Sun,
   Upload,
 } from "lucide-react"
@@ -18,8 +19,10 @@ import { Button } from "@ui/components/ui/button"
 import { cn } from "@ui/lib/utils"
 import "@ui/styles.css"
 
+import { type CapabilityMetadataSavePayload } from "./components/CapabilityMetadataEditor"
 import { ChangeConfirmDialog } from "./components/ChangeConfirmDialog"
 import { DeclarationDialog } from "./components/DeclarationDialog"
+import { DeleteConfirmDialog } from "./components/DeleteConfirmDialog"
 import { Login } from "./components/Login"
 import { useAdminTheme } from "./hooks/useAdminTheme"
 import {
@@ -29,19 +32,23 @@ import {
   type AdminHealthReport,
   type AdminPayload,
   type AdminRoute,
+  type AdminSettings,
   type AdminView,
   type AuditRecord,
   type BackupResult,
   type CapabilityGroup,
+  type CapabilityOverride,
   type CapabilityTelemetryDetail,
   type CapabilityTelemetrySummary,
   type ChangeAction,
   type CoreReleaseIndex,
   type DownloadStats,
+  type PendingDelete,
   type PlatformPackage,
   type PublicCatalog,
   type TelemetryOverview,
   type UploadQueueItem,
+  type VersionItem,
   type VersionRecord,
 } from "./types"
 import {
@@ -58,6 +65,7 @@ import { ActivityView } from "./views/ActivityView"
 import { CapabilitiesView } from "./views/CapabilitiesView"
 import { DetailView } from "./views/DetailView"
 import { OverviewView } from "./views/OverviewView"
+import { SettingsView, type SaveSettingsPayload } from "./views/SettingsView"
 import { UploadView } from "./views/UploadView"
 
 function App() {
@@ -66,9 +74,12 @@ function App() {
   const [initialLoading, setInitialLoading] = useState(() => Boolean(sessionStorage.getItem(TOKEN_KEY)))
   const [versions, setVersions] = useState<VersionRecord[]>([])
   const [audit, setAudit] = useState<AuditRecord[]>([])
+  const [overrides, setOverrides] = useState<Record<string, CapabilityOverride>>({})
+  const [settings, setSettings] = useState<AdminSettings | null>(null)
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null)
   const [bootstrapPackages, setBootstrapPackages] = useState<PlatformPackage[]>([])
   const [bootstrapCatalogUrl, setBootstrapCatalogUrl] = useState<string | null>(null)
+  const [bootstrapSuggestedUrl, setBootstrapSuggestedUrl] = useState<string | null>(null)
   const [coreReleases, setCoreReleases] = useState<CoreReleaseIndex["releases"]>([])
   const [health, setHealth] = useState<AdminHealthReport | null>(null)
   const [healthBusy, setHealthBusy] = useState(false)
@@ -88,6 +99,10 @@ function App() {
   const [pendingChange, setPendingChange] = useState<{ record: VersionRecord; action: ChangeAction } | null>(null)
   const [revokeConfirmText, setRevokeConfirmText] = useState("")
   const [changeBusy, setChangeBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+  const [deleteConfirmText, setDeleteConfirmText] = useState("")
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [telemetryRefreshKey, setTelemetryRefreshKey] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [queue, setQueue] = useState<UploadQueueItem[]>([])
   const [uploading, setUploading] = useState(false)
@@ -107,13 +122,14 @@ function App() {
   }
 
   async function load(authToken = token) {
-    const [admin, publicCatalog, bootstrapInfo, coreInfo, overviewData, capTelemetryData] = await Promise.all([
+    const [admin, adminSettings, publicCatalog, bootstrapInfo, coreInfo, overviewData, capTelemetryData] = await Promise.all([
       request<AdminPayload>("versions", undefined, authToken),
+      request<AdminSettings>("settings", undefined, authToken).catch(() => null),
       fetch("/catalog.json", { cache: "no-store" })
         .then(readJson<PublicCatalog>)
         .catch(() => null),
       fetch("/bootstrap-index.json", { cache: "no-store" })
-        .then(readJson<{ packages?: PlatformPackage[]; catalogUrl?: string }>)
+        .then(readJson<{ packages?: PlatformPackage[]; catalogUrl?: string; suggestedUrl?: string }>)
         .catch(() => null),
       fetch("/core-release-index.json", { cache: "no-store" })
         .then(readJson<CoreReleaseIndex>)
@@ -123,10 +139,13 @@ function App() {
     ])
     setVersions(admin.versions)
     setAudit(admin.audit)
+    setOverrides(admin.overrides ?? {})
+    setSettings(adminSettings)
     setStats(admin.stats ?? null)
     setCatalog(publicCatalog)
     setBootstrapPackages(Array.isArray(bootstrapInfo?.packages) ? bootstrapInfo.packages : [])
     setBootstrapCatalogUrl(typeof bootstrapInfo?.catalogUrl === "string" && bootstrapInfo.catalogUrl.trim() !== "" ? bootstrapInfo.catalogUrl : null)
+    setBootstrapSuggestedUrl(typeof bootstrapInfo?.suggestedUrl === "string" && bootstrapInfo.suggestedUrl.trim() !== "" ? bootstrapInfo.suggestedUrl : null)
     setCoreReleases(Array.isArray(coreInfo?.releases) ? coreInfo.releases : [])
     setTelemetryOverview(overviewData)
     setCapabilityTelemetry(capTelemetryData?.byCapability ?? {})
@@ -143,7 +162,7 @@ function App() {
       .then(data => { if (!cancelled) setDetailTelemetry(data) })
       .catch(() => { if (!cancelled) setDetailTelemetry(null) })
     return () => { cancelled = true }
-  }, [token, route.view, route.id])
+  }, [token, route.view, route.id, telemetryRefreshKey])
 
   async function checkHealth() {
     if (healthBusy) return
@@ -232,6 +251,58 @@ function App() {
     }
   }
 
+  function openDeleteModal(target: PendingDelete) {
+    setDeleteConfirmText("")
+    setPendingDelete(target)
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || deleteBusy) return
+    setDeleteBusy(true)
+    try {
+      type DeleteResult = {
+        id: string
+        deletedVersions: string[]
+        remainingVersions: number
+        deletedCapability: boolean
+      }
+      let result: DeleteResult
+      if (pendingDelete.mode === "capability") {
+        result = await request<DeleteResult>("delete-capability", { id: pendingDelete.group.id })
+        toast.success(`已删除能力 ${pendingDelete.group.displayName}（共清理 ${result.deletedVersions.length} 个版本）`)
+      } else if (pendingDelete.records.length === 1) {
+        const target = pendingDelete.records[0]
+        result = await request<DeleteResult>("delete-version", { id: pendingDelete.group.id, version: target.version })
+        toast.success(
+          result.deletedCapability
+            ? `已删除最后一个版本 v${target.version}，能力 ${pendingDelete.group.displayName} 已移除`
+            : `已永久删除 ${pendingDelete.group.displayName} v${target.version}`,
+        )
+      } else {
+        const versionsToDelete = pendingDelete.records.map(record => record.version)
+        result = await request<DeleteResult>("delete-versions", { id: pendingDelete.group.id, versions: versionsToDelete })
+        toast.success(
+          result.deletedCapability
+            ? `已删除全部 ${result.deletedVersions.length} 个版本，能力 ${pendingDelete.group.displayName} 已移除`
+            : `已批量删除 ${result.deletedVersions.length} 个版本`,
+        )
+      }
+      const shouldLeaveDetail = pendingDelete.mode === "capability" || result.deletedCapability
+      setPendingDelete(null)
+      setDeleteConfirmText("")
+      if (shouldLeaveDetail) {
+        navigate({ view: "capabilities" })
+      } else {
+        setTelemetryRefreshKey(value => value + 1)
+      }
+      await load()
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
   async function delistCapability(group: CapabilityGroup) {
     try {
       const result = await request<{ id: string; delistedVersions: string[] }>("delist-capability", { id: group.id })
@@ -249,11 +320,103 @@ function App() {
     sessionStorage.setItem(TOKEN_KEY, candidate)
   }
 
+  async function saveSettings(payload: SaveSettingsPayload) {
+    try {
+      const updated = await request<AdminSettings>("settings", payload)
+      setSettings(updated)
+      await load()
+      toast.success("系统设置已保存")
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  async function testLlm(payload: { baseUrl: string; model: string; apiKey?: string; clearApiKey?: boolean }) {
+    return await request<{ ok: boolean; model: string; reply: string; latencyMs: number }>("test-llm", payload)
+  }
+
+  async function saveCapabilityMetadata(id: string, payload: CapabilityMetadataSavePayload) {
+    try {
+      const result = await request<{ id: string; override: CapabilityOverride | null; revision: number; liveUpdated: boolean }>(
+        "capability-metadata",
+        { id, ...payload },
+      )
+      await load()
+      if (payload.reset) {
+        toast.success(result.liveUpdated ? `已恢复能力包默认配置并刷新目录（#${result.revision}）` : "已恢复能力包默认配置")
+      } else {
+        toast.success(result.liveUpdated ? `运营配置已保存，目录已更新至 #${result.revision}，终端刷新即可生效` : "运营配置已保存，将在发布时随目录生效")
+      }
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  async function suggestTags(id: string, item: VersionItem) {
+    const result = await request<{ tags: string[] }>("suggest-tags", {
+      id,
+      name: item.name,
+      summary: item.summary,
+      description: item.description,
+    })
+    return Array.isArray(result.tags) ? result.tags : []
+  }
+
+  async function suggestTrial(id: string, item: VersionItem) {
+    const result = await request<{ prompt: string }>("suggest-trial", {
+      id,
+      name: item.name,
+      summary: item.summary,
+      description: item.description,
+    })
+    return typeof result.prompt === "string" ? result.prompt : ""
+  }
+
+  async function renameScenario(oldTag: string, newTag: string) {
+    try {
+      const result = await request<{ settings: AdminSettings; affectedIds: string[]; liveUpdated: boolean; revision: number }>(
+        "scenario-tag",
+        { action: "rename", oldTag, newTag },
+      )
+      setSettings(result.settings)
+      await load()
+      const affected = result.affectedIds.length
+      toast.success(
+        affected > 0
+          ? `已将「${oldTag}」重命名为「${newTag}」，同步更新 ${affected} 个能力${result.liveUpdated ? `（目录 #${result.revision}）` : ""}`
+          : `已将分类「${oldTag}」重命名为「${newTag}」`,
+      )
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  async function deleteScenario(tag: string, removeFromCapabilities: boolean) {
+    try {
+      const result = await request<{ settings: AdminSettings; affectedIds: string[]; liveUpdated: boolean; revision: number }>(
+        "scenario-tag",
+        { action: "delete", tag, removeFromCapabilities },
+      )
+      setSettings(result.settings)
+      await load()
+      const affected = result.affectedIds.length
+      toast.success(
+        removeFromCapabilities && affected > 0
+          ? `已删除分类「${tag}」，并从 ${affected} 个能力中级联移除${result.liveUpdated ? `（目录 #${result.revision}）` : ""}`
+          : `已从标准预设中移除分类「${tag}」`,
+      )
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
   function logout(message?: string) {
     setToken("")
     setInitialLoading(false)
     setVersions([])
     setAudit([])
+    setOverrides({})
+    setSettings(null)
     setCatalog(null)
     setBootstrapPackages([])
     setCoreReleases([])
@@ -533,6 +696,15 @@ function App() {
     [capabilities, declaration],
   )
 
+  const pendingDeleteInstalledTerminals = useMemo(() => {
+    if (!pendingDelete || !detailTelemetry || detailTelemetry.id !== pendingDelete.group.id) return 0
+    if (pendingDelete.mode === "capability") return detailTelemetry.installedTerminals
+    const targetVersions = new Set(pendingDelete.records.map(record => record.version))
+    return detailTelemetry.versionDistribution
+      .filter(row => targetVersions.has(row.version))
+      .reduce((sum, row) => sum + row.installedTerminals, 0)
+  }, [pendingDelete, detailTelemetry])
+
   function navigate(next: AdminRoute) {
     const hash = hashForRoute(next)
     if (window.location.hash !== hash) window.history.pushState({}, "", hash)
@@ -561,7 +733,10 @@ function App() {
     { view: "capabilities", label: "能力", icon: Boxes, badge: metrics.draft > 0 ? metrics.draft : undefined },
     { view: "activity", label: "操作记录", icon: History },
     { view: "upload", label: "上传版本", icon: Upload },
+    { view: "settings", label: "系统设置", icon: Settings },
   ]
+  const scenarioPresets = settings?.scenarioPresets ?? ["文档办公", "信息检索", "图像识字", "数据处理", "效率工具"]
+  const llmEnabled = settings?.llm.enabled === true
   const activeView = route.view === "detail" ? "capabilities" : route.view
   const pageTitle = route.view === "detail"
     ? (selectedCapability?.displayName ?? "能力详情")
@@ -715,6 +890,7 @@ function App() {
                     capabilityTelemetry={capabilityTelemetry}
                     latestBootstrap={latestBootstrap}
                     bootstrapCatalogUrl={bootstrapCatalogUrl}
+                    bootstrapSuggestedUrl={bootstrapSuggestedUrl}
                     latestCoreRelease={latestCoreRelease}
                     audit={audit}
                     health={health}
@@ -760,6 +936,13 @@ function App() {
                     batchPublishing={batchPublishing}
                     pendingUploadCount={pendingUploadCount}
                     stagedQueueCount={stagedQueueCount}
+                    versionMap={versionMap}
+                    overrides={overrides}
+                    scenarioPresets={scenarioPresets}
+                    llmEnabled={llmEnabled}
+                    onSaveMetadata={saveCapabilityMetadata}
+                    onSuggestTags={suggestTags}
+                    onSuggestTrial={suggestTrial}
                     onEnqueueFiles={enqueueFiles}
                     onStartUploadQueue={() => void startUploadQueue()}
                     onPublishQueueItem={entry => void publishQueueItem(entry)}
@@ -767,6 +950,17 @@ function App() {
                     onRemoveQueueItem={key => setQueue(previous => previous.filter(item => item.key !== key))}
                     onClearQueue={() => setQueue([])}
                     onNavigate={navigate}
+                  />
+                )}
+
+                {route.view === "settings" && (
+                  <SettingsView
+                    settings={settings}
+                    suggestedUrl={bootstrapSuggestedUrl}
+                    onSaveSettings={saveSettings}
+                    onTestLlm={testLlm}
+                    onRenameScenario={renameScenario}
+                    onDeleteScenario={deleteScenario}
                   />
                 )}
 
@@ -780,10 +974,17 @@ function App() {
                     capabilityNameById={capabilityNameById}
                     downloadsByVersion={downloadsByVersion}
                     detailTelemetry={detailTelemetry}
+                    override={selectedCapability ? overrides[selectedCapability.id] : undefined}
+                    scenarioPresets={scenarioPresets}
+                    llmEnabled={llmEnabled}
+                    onSaveMetadata={saveCapabilityMetadata}
+                    onSuggestTags={suggestTags}
+                    onSuggestTrial={suggestTrial}
                     onNavigate={navigate}
                     onSelectDeclaration={setDeclaration}
                     onOpenChangeModal={openChangeModal}
                     onDeleteDraft={record => void deleteDraft(record)}
+                    onOpenDeleteModal={openDeleteModal}
                     onDelistCapability={delistCapability}
                   />
                 )}
@@ -807,6 +1008,16 @@ function App() {
         onRevokeTextChange={setRevokeConfirmText}
         onCancel={() => setPendingChange(null)}
         onConfirm={() => void change()}
+      />
+
+      <DeleteConfirmDialog
+        pendingDelete={pendingDelete}
+        deleteBusy={deleteBusy}
+        confirmText={deleteConfirmText}
+        installedTerminals={pendingDeleteInstalledTerminals}
+        onConfirmTextChange={setDeleteConfirmText}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void confirmDelete()}
       />
 
       <Toaster theme={theme} richColors position="top-right" closeButton />

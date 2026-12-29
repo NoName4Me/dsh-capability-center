@@ -20,11 +20,12 @@ import {
 } from './fs-safe.js'
 import { readBoundedUrl, requestBounded } from './http-transport.js'
 import { assertTrustedSource, trustedPayload } from '../../../../packages/protocol/signature.js'
+import { DEFAULT_TARGET_DSH, detectHostDshVersion } from '../../../../packages/protocol/host-env.js'
 import { compareVersions, parseVersion, satisfies } from '../../../../packages/protocol/semver.js'
 
 export const CORE_PROTOCOL_VERSION = 1
 export const CORE_PACKAGE_NAME = 'dsh-cc-core'
-export const TARGET_DSH_VERSION = '0.2.1-rc.2'
+export const TARGET_DSH_VERSION = DEFAULT_TARGET_DSH
 const INDEX_MAX_BYTES = 1024 * 1024
 const CORE_ARCHIVE_MAX_BYTES = 96 * 1024 * 1024
 const DEV_DISTRIBUTION_META_ENV = 'CAPABILITY_CENTER_DEV_DISTRIBUTION_URL'
@@ -40,28 +41,8 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-function safeReadCtx(ctx, key) {
-  if (!ctx || typeof ctx !== 'object') return undefined
-  try {
-    if (typeof ctx.get === 'function') return ctx.get(key)
-    return ctx[key]
-  } catch {
-    return undefined
-  }
-}
-
-function detectHostVersion(ctx) {
-  return process.env.DSH_HOST_VERSION
-    || safeReadCtx(ctx, 'app')?.version
-    || safeReadCtx(ctx, 'dshVersion')
-    || undefined
-}
-
 function hostDshVersion(ctx) {
-  const detected = detectHostVersion(ctx)
-  return typeof detected === 'string' && parseVersion(detected.trim()) !== null
-    ? detected.trim()
-    : TARGET_DSH_VERSION
+  return detectHostDshVersion(ctx).version
 }
 
 export function normalizeServerUrl(raw) {
@@ -467,12 +448,13 @@ export class EngineSupervisor {
         throw new Error('DSH rc.2 未提供 ctx.plugin，不能建立独立引擎生命周期。')
       }
       let candidateEngine
+      const detectedHost = detectHostDshVersion(this.ctx)
       const runtime = {
         version: manifest.version,
         bootstrapVersion: this.bootstrapVersion,
         dataRoot: this.root,
         http: this.http,
-        hostVersion: detectHostVersion(this.ctx),
+        hostVersion: detectedHost.detected ? detectedHost.version : undefined,
         devDistributionUrl: this.devDistributionUrl,
         defaultCatalogUrl: this.defaultCatalogUrl,
         setEngine: engine => { candidateEngine = engine },

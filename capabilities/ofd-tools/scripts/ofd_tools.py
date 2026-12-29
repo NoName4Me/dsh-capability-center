@@ -177,6 +177,7 @@ def _ofd_structure(archive: zipfile.ZipFile) -> dict[str, Any]:
 
     page_paths: list[str] = []
     template_pages: dict[str, str] = {}
+    res_paths: list[str] = []
     attachments_rel: str | None = None
     for elem in doc_xml.iter():
         tag = _local(elem.tag)
@@ -189,8 +190,42 @@ def _ofd_structure(archive: zipfile.ZipFile) -> dict[str, Any]:
             base_loc = elem.attrib.get("BaseLoc")
             if tpl_id and base_loc:
                 template_pages[tpl_id] = _norm_zip_path(doc_dir, base_loc)
+        elif tag in {"PublicRes", "DocumentRes"} and elem.text and elem.text.strip():
+            res_paths.append(_norm_zip_path(doc_dir, elem.text.strip()))
         elif tag == "Attachments" and elem.text and elem.text.strip():
             attachments_rel = _norm_zip_path(doc_dir, elem.text.strip())
+
+    media_map: dict[str, dict[str, str]] = {}
+    for res_path in dict.fromkeys(res_paths):
+        if _find_entry(archive, res_path) is None:
+            continue
+        res_xml = _read_xml(archive, res_path)
+        res_dir = posixpath.dirname(res_path)
+        res_base = (res_xml.attrib.get("BaseLoc") or "").strip()
+        for elem in res_xml.iter():
+            if _local(elem.tag) != "MultiMedia":
+                continue
+            media_id = (elem.attrib.get("ID") or "").strip()
+            if not media_id:
+                continue
+            media_file = None
+            for child in elem:
+                if _local(child.tag) == "MediaFile" and child.text and child.text.strip():
+                    media_file = child.text.strip()
+                    break
+            if not media_file:
+                continue
+            candidate = _norm_zip_path(res_dir, posixpath.join(res_base, media_file) if res_base else media_file)
+            if _find_entry(archive, candidate) is None and res_base:
+                fallback = _norm_zip_path(res_dir, media_file)
+                if _find_entry(archive, fallback) is not None:
+                    candidate = fallback
+            media_map[media_id] = {
+                "id": media_id,
+                "type": (elem.attrib.get("Type") or "Image").strip(),
+                "format": (elem.attrib.get("Format") or Path(candidate).suffix.lstrip(".")).strip(),
+                "path": candidate,
+            }
 
     attachments: list[dict[str, Any]] = []
     if attachments_rel and _find_entry(archive, attachments_rel) is not None:
@@ -226,6 +261,7 @@ def _ofd_structure(archive: zipfile.ZipFile) -> dict[str, Any]:
         "docRoot": doc_root_path,
         "pages": page_paths,
         "templatePages": template_pages,
+        "mediaMap": media_map,
         "attachments": attachments,
         "signaturesCount": signatures_count,
     }
@@ -339,6 +375,11 @@ def ofd_extract_text(
                 }
             )
 
+    next_step_hint = (
+        "检测到疑似纯图像/扫描页，建议先运行 ofd_tools.py extract-images 导出页内嵌图片，再交给 offline-ocr 识别文字。"
+        if scanned_pages
+        else None
+    )
     if fmt == "json":
         payload = {
             "operation": "ofd-extract-text",
@@ -349,6 +390,8 @@ def ofd_extract_text(
             "customDatas": struct["customDatas"],
             "pageContents": pages_data,
         }
+        if next_step_hint:
+            payload["nextStepHint"] = next_step_hint
         atomic_target(
             target,
             lambda path: path.write_text(
@@ -367,7 +410,7 @@ def ofd_extract_text(
             ".txt",
         )
 
-    return {
+    summary: dict[str, Any] = {
         "operation": "ofd-extract-text",
         "format": fmt,
         "pages": len(pages_data),
@@ -375,6 +418,9 @@ def ofd_extract_text(
         "scannedPagesLikely": scanned_pages,
         "output": str(target),
     }
+    if next_step_hint:
+        summary["nextStepHint"] = next_step_hint
+    return summary
 
 
 def _safe_filename(name: str) -> str:
@@ -435,6 +481,126 @@ def ofd_extract_attachments(input_path: str, output_dir: str) -> dict[str, Any]:
     }
 
 
+def _parse_page_selection(spec: str | None, total_pages: int) -> list[int]:
+    if not spec:
+        return list(range(1, total_pages + 1))
+    selected: list[int] = []
+    seen: set[int] = set()
+    for part in spec.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if "-" in token:
+            pieces = token.split("-", 1)
+            if not (pieces[0].strip().isdigit() and pieces[1].strip().isdigit()):
+                raise OfdToolError(f"invalid page range: {token}")
+            start, end = int(pieces[0].strip()), int(pieces[1].strip())
+            if start < 1 or end < start or end > total_pages:
+                raise OfdToolError(f"page range out of bounds (1..{total_pages}): {token}")
+            for p in range(start, end + 1):
+                if p not in seen:
+                    seen.add(p)
+                    selected.append(p)
+        else:
+            if not token.isdigit():
+                raise OfdToolError(f"invalid page number: {token}")
+            p = int(token)
+            if p < 1 or p > total_pages:
+                raise OfdToolError(f"page number out of bounds (1..{total_pages}): {p}")
+            if p not in seen:
+                seen.add(p)
+                selected.append(p)
+    if not selected:
+        raise OfdToolError("no valid pages selected")
+    return selected
+
+
+def ofd_extract_images(
+    input_path: str,
+    output_dir: str,
+    *,
+    pages: str | None = None,
+) -> dict[str, Any]:
+    """Extract embedded page images from an OFD file for downstream OCR (e.g. offline-ocr)."""
+    source = require_file(input_path, "OFD input")
+    destination = Path(output_dir).expanduser().resolve()
+    extracted: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    ocr_formats = {"png", "jpg", "jpeg"}
+
+    with _open_ofd(source) as archive:
+        struct = _ofd_structure(archive)
+        total_pages = len(struct["pages"])
+        selected_pages = _parse_page_selection(pages, total_pages) if total_pages else []
+        media_map = struct["mediaMap"]
+
+        planned: list[tuple[int, str, str, str, Path]] = []
+        for page_num in selected_pages:
+            page_xml = _read_xml(archive, struct["pages"][page_num - 1])
+            page_img_idx = 0
+            seen_res_on_page: set[str] = set()
+            for elem in page_xml.iter():
+                if _local(elem.tag) != "ImageObject":
+                    continue
+                res_id = (elem.attrib.get("ResourceID") or "").strip()
+                if not res_id or res_id in seen_res_on_page:
+                    continue
+                seen_res_on_page.add(res_id)
+                media = media_map.get(res_id)
+                if not media:
+                    warnings.append(f"第 {page_num} 页引用的图片资源 ID={res_id} 未在资源清单中找到。")
+                    continue
+                entry_name = _find_entry(archive, media["path"])
+                if entry_name is None:
+                    warnings.append(f"第 {page_num} 页图片资源文件缺失：{media['path']}。")
+                    continue
+                info = archive.getinfo(entry_name)
+                if info.file_size > MAX_ATTACH_EXTRACT_BYTES:
+                    raise OfdToolError(f"embedded image exceeds 64 MiB limit: {entry_name}")
+                fmt = (media["format"] or Path(entry_name).suffix.lstrip(".") or "bin").lower()
+                ext = "jpg" if fmt == "jpeg" else re.sub(r"[^a-z0-9]", "", fmt) or "bin"
+                page_img_idx += 1
+                out_path = destination / f"page-{page_num:03d}-img-{page_img_idx:02d}.{ext}"
+                if out_path.resolve() == source:
+                    raise OfdToolError("image output must differ from the input")
+                if os.path.lexists(out_path):
+                    raise OfdToolError(f"refusing to overwrite existing output: {out_path}")
+                planned.append((page_num, res_id, ext, entry_name, out_path))
+
+        if planned:
+            destination.mkdir(parents=True, exist_ok=True)
+            for page_num, res_id, ext, entry_name, out_path in planned:
+                data = archive.read(entry_name)
+                atomic_target(out_path, lambda path, b=data: path.write_bytes(b), out_path.suffix)
+                ocr_ready = ext in ocr_formats
+                if not ocr_ready:
+                    warnings.append(
+                        f"第 {page_num} 页导出的图片格式为 .{ext}（非 PNG/JPEG），offline-ocr 无法直接识别。"
+                    )
+                extracted.append(
+                    {
+                        "page": page_num,
+                        "resourceId": res_id,
+                        "format": ext,
+                        "bytes": len(data),
+                        "ocrReady": ocr_ready,
+                        "output": str(out_path),
+                    }
+                )
+
+    result: dict[str, Any] = {
+        "operation": "ofd-extract-images",
+        "input": str(source),
+        "pagesScanned": len(selected_pages),
+        "count": len(extracted),
+        "ocrReadyCount": sum(1 for item in extracted if item["ocrReady"]),
+        "outputs": extracted,
+    }
+    if warnings:
+        result["warnings"] = warnings
+    return result
+
+
 def _parse_money(value: str | None) -> Decimal | None:
     if not value:
         return None
@@ -448,7 +614,7 @@ def _parse_money(value: str | None) -> Decimal | None:
 
 
 def _parse_invoice_xml(xml_bytes: bytes) -> dict[str, Any]:
-    """Extract fields from standard Chinese e-invoice XML (original_invoice.xml / e_invoice.xml)."""
+    """Extract fields from legacy e-invoice XML, 数电票 (fully digitalized) XML, and rail/air e-ticket XML."""
     result: dict[str, Any] = {}
     try:
         root = ET.fromstring(xml_bytes)
@@ -456,35 +622,54 @@ def _parse_invoice_xml(xml_bytes: bytes) -> dict[str, Any]:
         return result
 
     tag_map = {
+        "InvoiceType": "invoiceType",
+        "InvoiceTypeName": "invoiceType",
+        "TypeName": "invoiceType",
         "InvoiceCode": "invoiceCode",
         "InvoiceNo": "invoiceNumber",
         "InvoiceNumber": "invoiceNumber",
+        "EIid": "invoiceNumber",
+        "TicketNumber": "invoiceNumber",
+        "ElectronicTicketNum": "invoiceNumber",
         "IssueDate": "issueDate",
         "IssueTime": "issueDate",
+        "RequestTime": "issueDate",
+        "BillingDate": "issueDate",
         "InvoiceCheckCode": "checkCode",
         "BuyerName": "buyerName",
         "BuyerTaxID": "buyerTaxId",
         "BuyerTaxpayerNumber": "buyerTaxId",
+        "BuyerIdNum": "buyerTaxId",
         "SellerName": "sellerName",
         "SellerTaxID": "sellerTaxId",
         "SellerTaxpayerNumber": "sellerTaxId",
+        "SellerIdNum": "sellerTaxId",
         "TaxExclusiveTotalAmount": "amountExclTax",
+        "TotalAmWithoutTax": "amountExclTax",
         "TaxTotalAmount": "taxAmount",
         "TotalTax": "taxAmount",
+        "TotalTaxAm": "taxAmount",
         "TaxInclusiveTotalAmount": "totalAmount",
         "TotalTaxIncludedAmount": "totalAmount",
+        "TotalTax-includedAmount": "totalAmount",
+        "Fare": "totalAmount",
+        "TotalPrice": "totalAmount",
         "Note": "remarks",
         "Remark": "remarks",
         "ItemName": "itemName",
         "GoodsName": "itemName",
     }
     items: list[str] = []
+    passenger_name: str | None = None
     ambiguous_total: str | None = None
     for elem in root.iter():
         local = _local(elem.tag)
         if not elem.text or not elem.text.strip():
             continue
         val = elem.text.strip()
+        if local == "PassengerName" and passenger_name is None:
+            passenger_name = val
+            continue
         if local == "TotalAmount" and ambiguous_total is None:
             ambiguous_total = val
             continue
@@ -495,6 +680,8 @@ def _parse_invoice_xml(xml_bytes: bytes) -> dict[str, Any]:
             items.append(val)
         elif field not in result:
             result[field] = val
+    if "buyerName" not in result and passenger_name:
+        result["buyerName"] = passenger_name
     # Disambiguate generic TotalAmount: only assign when the companion field makes its meaning certain.
     if ambiguous_total is not None:
         if "amountExclTax" not in result and "totalAmount" in result:
@@ -509,18 +696,34 @@ def _parse_invoice_xml(xml_bytes: bytes) -> dict[str, Any]:
 def _parse_invoice_from_text(text: str) -> dict[str, Any]:
     """Regex fallback extraction from rendered OFD page text."""
     result: dict[str, Any] = {}
+    type_match = re.search(
+        r"(电子发票[（(](?:增值税专用发票|普通发票)[）)]|增值税电子(?:专用|普通)发票|铁路电子客票|航空运输电子客票行程单)",
+        text,
+    )
+    if type_match:
+        result["invoiceType"] = type_match.group(1)
     patterns = {
         "invoiceCode": r"发票代码[：:]\s*([0-9]{10,12})",
         "invoiceNumber": r"发票号码[：:]\s*([0-9]{8,20})",
         "issueDate": r"开票日期[：:]\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}[-/]\d{1,2}[-/]\d{1,2})",
         "checkCode": r"校\s*验\s*码[：:]\s*([0-9\s]{16,25})",
-        "totalAmount": r"(?:价税合计|（小写）|\(小写\))[：:\s]*[¥￥]?\s*([0-9,]+\.\d{2})",
+        "totalAmount": r"(?:价税合计|（小写）|\(小写\)|票价)[：:\s]*[¥￥]?\s*([0-9,]+\.\d{2})",
     }
     for key, pattern in patterns.items():
         match = re.search(pattern, text)
         if match:
             result[key] = re.sub(r"\s+", "", match.group(1))
-    tax_ids = re.findall(r"(?:纳税人识别号|统一社会信用代码)[：:]\s*([0-9A-Za-z]{15,20})", text)
+    subtotal_match = re.search(
+        r"合\s*计\s*[¥￥]\s*([0-9,]+\.\d{2})\s+[¥￥]\s*([0-9,]+\.\d{2})",
+        text,
+    )
+    if subtotal_match:
+        result["amountExclTax"] = subtotal_match.group(1)
+        result["taxAmount"] = subtotal_match.group(2)
+    tax_ids = re.findall(
+        r"(?:统一社会信用代码/纳税人识别号|纳税人识别号|统一社会信用代码)[：:]\s*([0-9A-Za-z]{15,20})",
+        text,
+    )
     if len(tax_ids) >= 1:
         result["buyerTaxId"] = tax_ids[0]
     if len(tax_ids) >= 2:
@@ -541,6 +744,7 @@ def ofd_extract_invoice(input_path: str, output: str | None = None) -> dict[str,
     fields: dict[str, Any] = {
         "file": source.name,
         "path": str(source),
+        "invoiceType": "",
         "invoiceCode": "",
         "invoiceNumber": "",
         "issueDate": "",
@@ -572,9 +776,11 @@ def ofd_extract_invoice(input_path: str, output: str | None = None) -> dict[str,
                             if not fields.get(k):
                                 fields[k] = v
 
-        # Layer 2: DocInfo CustomDatas
+        # Layer 2: DocInfo CustomDatas & Title
         custom = struct["customDatas"]
         custom_map = {
+            "发票类型": "invoiceType",
+            "票种": "invoiceType",
             "发票代码": "invoiceCode",
             "发票号码": "invoiceNumber",
             "开票日期": "issueDate",
@@ -589,6 +795,9 @@ def ofd_extract_invoice(input_path: str, output: str | None = None) -> dict[str,
             "备注": "remarks",
             "货物或应税劳务名称": "itemName",
         }
+        doc_title = struct["docInfo"].get("Title", "")
+        if not fields["invoiceType"] and doc_title and ("发票" in doc_title or "客票" in doc_title or "行程单" in doc_title):
+            fields["invoiceType"] = doc_title
         used_custom = False
         for cn_key, target_key in custom_map.items():
             if cn_key in custom and custom[cn_key] and not fields.get(target_key):
@@ -676,8 +885,10 @@ def ofd_batch_invoices(
     for raw in inputs:
         p = Path(raw).expanduser().resolve()
         if p.is_dir():
-            iterator = p.rglob("*.ofd") if recursive else p.glob("*.ofd")
-            ofd_files.extend(sorted(f for f in iterator if f.is_file()))
+            iterator = p.rglob("*") if recursive else p.iterdir()
+            ofd_files.extend(
+                sorted(f for f in iterator if f.is_file() and f.suffix.lower() == ".ofd")
+            )
         elif p.is_file():
             ofd_files.append(p)
         else:
@@ -691,12 +902,15 @@ def ofd_batch_invoices(
 
     records: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
+    unrecognized_files: list[str] = []
     seen_numbers: dict[str, list[str]] = {}
 
     for ofd_file in unique_files:
         try:
             rec = ofd_extract_invoice(str(ofd_file))
             records.append(rec)
+            if not rec.get("recognized"):
+                unrecognized_files.append(ofd_file.name)
             inv_key = f"{rec.get('invoiceCode', '')}:{rec.get('invoiceNumber', '')}".strip(":")
             if inv_key:
                 seen_numbers.setdefault(inv_key, []).append(ofd_file.name)
@@ -715,11 +929,13 @@ def ofd_batch_invoices(
     header_fill = PatternFill("solid", fgColor="1F4E78")
     header_font = Font(bold=True, color="FFFFFF")
     dup_fill = PatternFill("solid", fgColor="FCE8E6")
+    warn_fill = PatternFill("solid", fgColor="FEF7E0")
     total_fill = PatternFill("solid", fgColor="F0F4F8")
     bold_font = Font(bold=True)
 
     columns = [
         ("文件名", "file"),
+        ("发票类型", "invoiceType"),
         ("发票代码", "invoiceCode"),
         ("发票号码", "invoiceNumber"),
         ("开票日期", "issueDate"),
@@ -731,7 +947,7 @@ def ofd_batch_invoices(
         ("不含税金额", "amountExclTax"),
         ("税额", "taxAmount"),
         ("价税合计", "totalAmount"),
-        ("是否重复", "_duplicate"),
+        ("状态提示", "_status"),
         ("备注", "remarks"),
     ]
     for c_idx, (label, _key) in enumerate(columns, 1):
@@ -747,6 +963,7 @@ def ofd_batch_invoices(
     for r_idx, rec in enumerate(records, 2):
         inv_key = f"{rec.get('invoiceCode', '')}:{rec.get('invoiceNumber', '')}".strip(":")
         is_dup = inv_key in duplicates
+        is_unrecognized = not rec.get("recognized")
         if isinstance(rec.get("amountExclTax"), (int, float)):
             sum_excl += Decimal(str(rec["amountExclTax"]))
         if isinstance(rec.get("taxAmount"), (int, float)):
@@ -754,8 +971,9 @@ def ofd_batch_invoices(
         if isinstance(rec.get("totalAmount"), (int, float)):
             sum_total += Decimal(str(rec["totalAmount"]))
 
+        status_label = "重复发票号" if is_dup else ("未识别为发票" if is_unrecognized else "")
         for c_idx, (_label, key) in enumerate(columns, 1):
-            val = "重复发票号" if key == "_duplicate" and is_dup else ("" if key == "_duplicate" else rec.get(key))
+            val = status_label if key == "_status" else rec.get(key)
             cell = ws.cell(r_idx, c_idx, val)
             if isinstance(val, str) and val.startswith("="):
                 cell.data_type = "s"
@@ -764,13 +982,15 @@ def ofd_batch_invoices(
                 cell.number_format = "#,##0.00"
             if is_dup:
                 cell.fill = dup_fill
+            elif is_unrecognized:
+                cell.fill = warn_fill
 
     # Summary row
     total_row = len(records) + 2
     ws.cell(total_row, 1, "合计").font = bold_font
-    ws.cell(total_row, 10, float(sum_excl.quantize(Decimal("0.01")))).number_format = "#,##0.00"
-    ws.cell(total_row, 11, float(sum_tax.quantize(Decimal("0.01")))).number_format = "#,##0.00"
-    ws.cell(total_row, 12, float(sum_total.quantize(Decimal("0.01")))).number_format = "#,##0.00"
+    ws.cell(total_row, 11, float(sum_excl.quantize(Decimal("0.01")))).number_format = "#,##0.00"
+    ws.cell(total_row, 12, float(sum_tax.quantize(Decimal("0.01")))).number_format = "#,##0.00"
+    ws.cell(total_row, 13, float(sum_total.quantize(Decimal("0.01")))).number_format = "#,##0.00"
     for c_idx in range(1, len(columns) + 1):
         cell = ws.cell(total_row, c_idx)
         cell.fill = total_fill
@@ -800,6 +1020,11 @@ def ofd_batch_invoices(
         ws_alerts.cell(alert_row, 2, inv_key).border = border
         ws_alerts.cell(alert_row, 3, f"重复出现在：{', '.join(files)}").border = border
         alert_row += 1
+    for fname in unrecognized_files:
+        ws_alerts.cell(alert_row, 1, "未识别为发票").border = border
+        ws_alerts.cell(alert_row, 2, fname).border = border
+        ws_alerts.cell(alert_row, 3, "未提取到有效发票号码或金额（可能为纯图扫描版或非发票 OFD，可先 extract-images 再用 offline-ocr 核对）").border = border
+        alert_row += 1
     for err in errors:
         ws_alerts.cell(alert_row, 1, "解析失败").border = border
         ws_alerts.cell(alert_row, 2, err["file"]).border = border
@@ -808,7 +1033,7 @@ def ofd_batch_invoices(
     if alert_row == 2:
         ws_alerts.cell(2, 1, "正常")
         ws_alerts.cell(2, 2, "-")
-        ws_alerts.cell(2, 3, "未发现重复发票或解析失败文件")
+        ws_alerts.cell(2, 3, "未发现重复发票、未识别文件或解析失败文件")
 
     def write(path: Path) -> None:
         wb.save(str(path))
@@ -824,6 +1049,8 @@ def ofd_batch_invoices(
         "invoicesExtracted": len(records),
         "duplicateCount": len(duplicates),
         "duplicates": duplicates,
+        "unrecognizedCount": len(unrecognized_files),
+        "unrecognizedFiles": unrecognized_files,
         "errorCount": len(errors),
         "errors": errors,
         "totalAmountSum": float(sum_total.quantize(Decimal("0.01"))),
@@ -857,6 +1084,11 @@ def build_parser() -> argparse.ArgumentParser:
     att = sub.add_parser("extract-attachments")
     att.add_argument("--input", required=True)
     att.add_argument("--output-dir", required=True)
+
+    imgs = sub.add_parser("extract-images")
+    imgs.add_argument("--input", required=True)
+    imgs.add_argument("--output-dir", required=True)
+    imgs.add_argument("--pages", help="Optional 1-based page selection, e.g. 1,3-5")
     return parser
 
 
@@ -871,6 +1103,8 @@ def main(argv: list[str] | None = None) -> int:
             result = ofd_extract_invoice(args.input, args.output)
         elif args.command == "batch-invoices":
             result = ofd_batch_invoices(args.inputs, args.output, recursive=args.recursive)
+        elif args.command == "extract-images":
+            result = ofd_extract_images(args.input, args.output_dir, pages=args.pages)
         else:
             result = ofd_extract_attachments(args.input, args.output_dir)
         print(json.dumps(result, ensure_ascii=False, indent=2))

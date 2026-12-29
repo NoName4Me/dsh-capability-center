@@ -148,9 +148,16 @@ function validateItem(item, index, base) {
     || !item.checks.every(validCheck)
     || (item.hidden !== undefined && typeof item.hidden !== 'boolean')
     || (item.category !== undefined && item.category !== 'mcp')
+    || (item.scenarios !== undefined && (
+      !Array.isArray(item.scenarios)
+      || item.scenarios.length === 0
+      || item.scenarios.length > 8
+      || !item.scenarios.every(tag => typeof tag === 'string' && tag.trim().length > 0 && tag.trim().length <= 32)
+    ))
     || (item.dependencies !== undefined && (!Array.isArray(item.dependencies) || item.dependencies.length > 32
       || !item.dependencies.every(validDependency)))
     || typeof item.trial !== 'object' || item.trial === null || Array.isArray(item.trial)
+    || (item.trial.enabled !== undefined && typeof item.trial.enabled !== 'boolean')
     || typeof item.trial.prompt !== 'string' || item.trial.prompt.trim() === ''
     || item.trial.prompt.length > MAX_PROMPT_LENGTH || item.trial.prompt.includes('\0')
   ) {
@@ -212,6 +219,7 @@ function validateItem(item, index, base) {
   }
   return Object.freeze({
     ...item,
+    ...(item.scenarios ? { scenarios: Object.freeze([...new Set(item.scenarios.map(tag => tag.trim()))]) } : {}),
     ...(runtime ? { runtime } : {}),
     artifact: artifactUrl === undefined
       ? undefined
